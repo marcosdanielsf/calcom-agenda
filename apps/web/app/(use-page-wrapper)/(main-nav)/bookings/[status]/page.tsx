@@ -1,4 +1,6 @@
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
+import { PermissionCheckService } from "@calcom/features/membership/permissionCheckService";
+import { MembershipRole } from "@calcom/prisma/enums";
 import { FeaturesRepository } from "@calcom/features/flags/features.repository";
 import { prisma } from "@calcom/prisma";
 import { buildLegacyRequest } from "@lib/buildLegacyCtx";
@@ -39,8 +41,13 @@ const Page = async ({ params }: PageProps) => {
   const userId = session.user.id;
   const featuresRepository = new FeaturesRepository(prisma);
 
-  // No teams in cal.diy, so canReadOthersBookings is always false.
-  const canReadOthersBookings = false;
+  // Admin ou dono de alguma equipe lê as reservas dos membros (mesma regra do servidor em bookings.get).
+  const teamIdsWithBookingPermission = await new PermissionCheckService().getTeamIdsWithPermission({
+    userId,
+    permission: "booking.read",
+    fallbackRoles: [MembershipRole.ADMIN, MembershipRole.OWNER],
+  });
+  const canReadOthersBookings = teamIdsWithBookingPermission.length > 0;
 
   const [bookingAuditEnabled, bookingsV3Enabled] = await Promise.all([
     featuresRepository.checkIfUserHasFeature(userId, "booking-audit"),

@@ -1,49 +1,40 @@
 import { trpc } from "@calcom/trpc/react";
+import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import { useSession } from "next-auth/react";
 import { useMemo } from "react";
-
-const MEMBERS_PER_TEAM = 100;
 
 type TeamOption = { id: number; name: string };
 type MemberOption = { id: number; name: string | null };
 
 /**
- * Equipes (os "grupos" do Nexus) e pessoas que o filtro da agenda oferece.
- * Equipes saem dos tipos de evento que a pessoa enxerga; pessoas, das equipes de que ela faz parte.
+ * Equipes (os "grupos" do Nexus) e pessoas que o filtro da agenda oferece, só no modo Nexus.
+ * Equipes saem dos tipos de evento que a pessoa enxerga; pessoas, das equipes que ela administra
+ * (o servidor decide e limita a 500). Fora do modo Nexus, e enquanto carrega, ambas ficam undefined.
  */
-export function useBookingFilterOptions({ canReadOthersBookings }: { canReadOthersBookings: boolean }) {
+export function useBookingFilterOptions({ canReadOthersBookings }: { canReadOthersBookings: boolean }): {
+  teams: TeamOption[] | undefined;
+  members: MemberOption[] | undefined;
+  membersTruncated: boolean;
+} {
+  const nexus = useNexusShell();
   const { data: session } = useSession();
-  const listQuery = trpc.viewer.eventTypes.listWithTeam.useQuery(undefined, { enabled: !!session });
+  const listQuery = trpc.viewer.eventTypes.listWithTeam.useQuery(undefined, { enabled: nexus && !!session });
+  const membersQuery = trpc.viewer.eventTypes.searchBookingFilterMembers.useQuery(undefined, {
+    enabled: nexus && !!session && canReadOthersBookings,
+  });
 
-  const teams = useMemo<TeamOption[]>(() => {
+  const eventTypes = listQuery.data;
+  const teams = useMemo<TeamOption[] | undefined>(() => {
+    if (!eventTypes) return undefined;
     const byId = new Map<number, TeamOption>();
-    for (const eventType of listQuery.data ?? []) {
+    for (const eventType of eventTypes) {
       if (eventType.team) byId.set(eventType.team.id, eventType.team);
     }
     return Array.from(byId.values());
-  }, [listQuery.data]);
+  }, [eventTypes]);
 
-  const memberQueries = trpc.useQueries((t) =>
-    teams.map((team) =>
-      t.viewer.eventTypes.searchTeamMembers(
-        { teamId: team.id, limit: MEMBERS_PER_TEAM },
-        { enabled: canReadOthersBookings }
-      )
-    )
-  );
+  const membersData = membersQuery.data;
+  const members = useMemo<MemberOption[] | undefined>(() => membersData?.members, [membersData]);
 
-  const membersKey = memberQueries.map((query) => query.dataUpdatedAt).join(",");
-  // memberQueries muda de identidade a cada render; membersKey acompanha só o conteúdo.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: ver comentário acima
-  const members = useMemo<MemberOption[]>(() => {
-    const byId = new Map<number, MemberOption>();
-    for (const query of memberQueries) {
-      for (const member of query.data?.members ?? []) {
-        byId.set(member.userId, { id: member.userId, name: member.name ?? member.email });
-      }
-    }
-    return Array.from(byId.values());
-  }, [membersKey]);
-
-  return { teams, members };
+  return { teams: nexus ? teams : undefined, members, membersTruncated: membersData?.truncated ?? false };
 }

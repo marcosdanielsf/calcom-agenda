@@ -22,7 +22,16 @@ export class PermissionCheckService {
     return this.checkPermission(check);
   }
 
-  async getTeamIdsWithPermission(..._args: unknown[]): Promise<number[]> {
-    return [];
+  // Só "booking.read" é resolvido: equipes em que a pessoa tem um dos papéis exigidos. As demais
+  // permissões seguem sem equipe, como na base MIT.
+  async getTeamIdsWithPermission(...args: unknown[]): Promise<number[]> {
+    const [check] = args as [Partial<PermissionCheck> | undefined];
+    const { userId, permission, fallbackRoles = [] } = check ?? {};
+    if (permission !== "booking.read" || !Number.isInteger(userId) || fallbackRoles.length === 0) return [];
+    const memberships = await prisma.membership.findMany({
+      where: { userId, accepted: true, role: { in: fallbackRoles } },
+      select: { teamId: true },
+    });
+    return memberships.map((membership) => membership.teamId);
   }
 }

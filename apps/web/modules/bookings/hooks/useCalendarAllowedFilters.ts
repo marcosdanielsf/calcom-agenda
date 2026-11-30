@@ -2,20 +2,22 @@ import { useMemo, useEffect, useRef } from "react";
 
 import { ColumnFilterType } from "@calcom/features/data-table";
 import { useDataTable } from "~/data-table/hooks/useDataTable";
+import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 
 /**
  * Custom hook to manage allowed filters for calendar view
- * - Everyone: eventTypeId and teamId (grupo) filters
+ * - Everyone: eventTypeId filter (no modo Nexus, também teamId, o grupo)
  * - Users with permission to read others' bookings: also userId, defaulting to their own ID
  */
 export function useCalendarAllowedFilters({ canReadOthersBookings }: { canReadOthersBookings: boolean }) {
   const { data: user } = useMeQuery();
   const { updateFilter, clearAll } = useDataTable();
-  const allowedFilterIds = useMemo(
-    () => (canReadOthersBookings ? ["userId", "eventTypeId", "teamId"] : ["eventTypeId", "teamId"]),
-    [canReadOthersBookings]
-  );
+  const nexus = useNexusShell();
+  const allowedFilterIds = useMemo(() => {
+    if (!nexus) return canReadOthersBookings ? ["eventTypeId", "userId"] : ["eventTypeId"];
+    return canReadOthersBookings ? ["userId", "eventTypeId", "teamId"] : ["eventTypeId", "teamId"];
+  }, [canReadOthersBookings, nexus]);
   const hasInitialized = useRef(false);
 
   useEffect(() => {
