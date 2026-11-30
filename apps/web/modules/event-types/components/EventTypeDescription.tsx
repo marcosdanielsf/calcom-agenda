@@ -26,6 +26,8 @@ export type EventTypeDescriptionProps = {
   className?: string;
   shortenDescription?: boolean;
   isPublic?: boolean;
+  /** Duração e tipo de distribuição viram colunas da lista no modo Nexus a partir de lg. */
+  hideSchedulingMeta?: boolean;
 };
 
 export const EventTypeDescription = ({
@@ -33,6 +35,7 @@ export const EventTypeDescription = ({
   className,
   shortenDescription,
   isPublic,
+  hideSchedulingMeta,
 }: EventTypeDescriptionProps) => {
   const { t, i18n } = useLocale();
 
@@ -67,21 +70,21 @@ export const EventTypeDescription = ({
         <ul className="mt-2 flex flex-wrap gap-x-2 gap-y-1">
           {metadata?.multipleDuration ? (
             metadata.multipleDuration.map((dur, idx) => (
-              <li key={idx}>
+              <li key={idx} className={hideSchedulingMeta ? "lg:hidden" : undefined}>
                 <Badge variant="gray" startIcon="clock">
                   {dur}m
                 </Badge>
               </li>
             ))
           ) : (
-            <li>
+            <li className={hideSchedulingMeta ? "lg:hidden" : undefined}>
               <Badge variant="gray" startIcon="clock">
                 {eventType.length}m
               </Badge>
             </li>
           )}
           {eventType.schedulingType && eventType.schedulingType !== SchedulingType.MANAGED && (
-            <li>
+            <li className={hideSchedulingMeta ? "lg:hidden" : undefined}>
               <Badge variant="gray" startIcon="users">
                 {eventType.schedulingType === SchedulingType.ROUND_ROBIN && t("round_robin")}
                 {eventType.schedulingType === SchedulingType.COLLECTIVE && t("collective")}

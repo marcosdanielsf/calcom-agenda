@@ -237,6 +237,12 @@ export const eventTypesRouter = router({
       });
     }),
 
+  searchBookingFilterMembers: authedProcedure.query(async ({ ctx }) => {
+    const { searchBookingFilterMembersHandler } = await import("./searchBookingFilterMembers.handler");
+
+    return searchBookingFilterMembersHandler({ ctx });
+  }),
+
   searchTeamMembers: authedProcedure
     .input(ZSearchTeamMembersInputSchema)
     .query(async ({ ctx, input }) => {

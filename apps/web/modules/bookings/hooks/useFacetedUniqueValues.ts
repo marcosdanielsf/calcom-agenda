@@ -3,6 +3,7 @@ import { trpc } from "@calcom/trpc/react";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 import type { RowData, Table } from "@tanstack/react-table";
 import { useCallback } from "react";
+import { useBookingFilterOptions } from "./useBookingFilterOptions";
 import { useEventTypes } from "./useEventTypes";
 
 interface UseFacetedUniqueValuesOptions {
@@ -16,8 +17,7 @@ export function useFacetedUniqueValues({
   columnId: string
 ) => () => Map<FacetedValue, number> {
   const eventTypes = useEventTypes();
-  const teams = undefined as { id: number; name: string }[] | undefined;
-  const members = undefined as { id: number; name: string | null }[] | undefined;
+  const { teams, members } = useBookingFilterOptions({ canReadOthersBookings });
   const { data: currentUser } = useMeQuery();
 
   return useCallback(

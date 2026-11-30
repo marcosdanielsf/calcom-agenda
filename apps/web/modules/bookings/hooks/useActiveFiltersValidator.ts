@@ -4,6 +4,7 @@ import { trpc } from "@calcom/trpc/react";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 import { useCallback, useMemo } from "react";
 import type { ActiveFiltersValidator } from "~/data-table/DataTableProvider";
+import { useBookingFilterOptions } from "./useBookingFilterOptions";
 import { useEventTypes } from "./useEventTypes";
 
 interface UseActiveFiltersValidatorOptions {
@@ -58,8 +59,7 @@ export function useActiveFiltersValidator({
   canReadOthersBookings,
 }: UseActiveFiltersValidatorOptions): ActiveFiltersValidatorState {
   const eventTypes = useEventTypes();
-  const teams = undefined as { id: number; name: string }[] | undefined;
-  const members = undefined as { id: number; name: string | null }[] | undefined;
+  const { teams, members } = useBookingFilterOptions({ canReadOthersBookings });
   const { data: currentUser } = useMeQuery();
 
   const accessibleUserIds = useMemo(() => {

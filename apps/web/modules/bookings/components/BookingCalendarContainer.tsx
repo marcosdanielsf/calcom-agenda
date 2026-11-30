@@ -13,6 +13,7 @@ import { getCoreRowModel, getSortedRowModel, useReactTable } from "@tanstack/rea
 import React, { useEffect, useMemo, useState } from "react";
 import { useBookingCalendarData } from "~/bookings/hooks/useBookingCalendarData";
 import { useBookingFilters } from "~/bookings/hooks/useBookingFilters";
+import { useBookingFilterOptions } from "~/bookings/hooks/useBookingFilterOptions";
 import { useCalendarAllowedFilters } from "~/bookings/hooks/useCalendarAllowedFilters";
 import { useCalendarAutoSelector } from "~/bookings/hooks/useCalendarAutoSelector";
 import { useCalendarRange } from "~/bookings/hooks/useCalendarRange";
@@ -127,6 +128,10 @@ function BookingCalendarInner({
     );
   }, [allowedFilterIds, t, permissions, status]);
 
+  const { membersTruncated } = useBookingFilterOptions({
+    canReadOthersBookings: permissions.canReadOthersBookings,
+  });
+
   const getFacetedUniqueValues = useFacetedUniqueValues({
     canReadOthersBookings: permissions.canReadOthersBookings,
   });
@@ -144,6 +149,11 @@ function BookingCalendarInner({
 
   return (
     <>
+      {membersTruncated && (
+        <p className="mb-2 text-subtle text-xs" data-testid="booking-filter-members-truncated">
+          {t("agenda_filter_members_truncated")}
+        </p>
+      )}
       <div
         data-testid="booking-calendar-toolbar"
         className="-mx-1 mb-4 flex items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -233,7 +243,7 @@ function BookingCalendarInner({
 
 export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
   const { canReadOthersBookings } = props.permissions;
-  const { userIds, eventTypeIds } = useBookingFilters();
+  const { userIds, eventTypeIds, teamIds } = useBookingFilters();
   const calendarRange = useCalendarRange();
   const { start: windowStart, end: windowEnd } = calendarRange.window;
 
@@ -248,6 +258,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
         statuses: STATUSES,
         userIds,
         eventTypeIds,
+        teamIds: allowedFilterIds.includes("teamId") ? teamIds : undefined,
         // Only the visible window (day, week or month grid) is fetched
         afterStartDate: windowStart.toISOString(),
         beforeEndDate: getFetchEndDate(windowEnd),

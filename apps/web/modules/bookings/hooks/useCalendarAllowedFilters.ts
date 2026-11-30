@@ -6,14 +6,14 @@ import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 
 /**
  * Custom hook to manage allowed filters for calendar view
- * - Everyone: eventTypeId filter
+ * - Everyone: eventTypeId and teamId (grupo) filters
  * - Users with permission to read others' bookings: also userId, defaulting to their own ID
  */
 export function useCalendarAllowedFilters({ canReadOthersBookings }: { canReadOthersBookings: boolean }) {
   const { data: user } = useMeQuery();
   const { updateFilter, clearAll } = useDataTable();
   const allowedFilterIds = useMemo(
-    () => (canReadOthersBookings ? ["eventTypeId", "userId"] : ["eventTypeId"]),
+    () => (canReadOthersBookings ? ["userId", "eventTypeId", "teamId"] : ["eventTypeId", "teamId"]),
     [canReadOthersBookings]
   );
   const hasInitialized = useRef(false);

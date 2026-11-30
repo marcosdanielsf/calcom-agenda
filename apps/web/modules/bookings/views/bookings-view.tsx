@@ -6,6 +6,7 @@ import classNames from "@calcom/ui/classNames";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useMemo } from "react";
+import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import { DataTableProvider } from "~/data-table/DataTableProvider";
 import { useSegments } from "~/data-table/hooks/useSegments";
 import { BookingListContainer } from "../components/BookingListContainer";
@@ -57,7 +58,13 @@ function useSystemSegments(userId?: number) {
   return systemSegments;
 }
 
-export default function Bookings(props: BookingsProps) {
+export default function Bookings(serverProps: BookingsProps) {
+  const nexus = useNexusShell();
+  // Fora do modo Nexus a visão fica como era: sem filtro de pessoa nem de equipe.
+  const props: BookingsProps = {
+    ...serverProps,
+    permissions: { canReadOthersBookings: serverProps.permissions.canReadOthersBookings && nexus },
+  };
   const pathname = usePathname();
   const systemSegments = useSystemSegments(props.userId);
   const validateActiveFilters = useActiveFiltersValidator({
