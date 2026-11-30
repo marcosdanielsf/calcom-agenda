@@ -10,7 +10,7 @@ type Options = { ctx: { user: NonNullable<TrpcSessionUser>; prisma: PrismaClient
 
 /**
  * Pessoas que o filtro de reservas oferece: membros das equipes em que quem pergunta é admin ou dono.
- * Devolve só id e nome (ou email na falta do nome), até o teto, e avisa quando passou dele.
+ * Devolve só id e nome (null sem nome, nunca o e-mail), até o teto, e avisa quando passou dele.
  */
 export const searchBookingFilterMembersHandler = async ({ ctx }: Options) => {
   const teamIds = await new PermissionCheckService().getTeamIdsWithPermission({
@@ -25,13 +25,13 @@ export const searchBookingFilterMembersHandler = async ({ ctx }: Options) => {
     distinct: ["userId"],
     orderBy: { userId: "asc" },
     take: BOOKING_FILTER_MEMBERS_LIMIT + 1,
-    select: { user: { select: { id: true, name: true, email: true } } },
+    select: { user: { select: { id: true, name: true } } },
   });
 
   return {
     members: memberships
       .slice(0, BOOKING_FILTER_MEMBERS_LIMIT)
-      .map(({ user }) => ({ id: user.id, name: user.name ?? user.email })),
+      .map(({ user }) => ({ id: user.id, name: user.name })),
     truncated: memberships.length > BOOKING_FILTER_MEMBERS_LIMIT,
   };
 };

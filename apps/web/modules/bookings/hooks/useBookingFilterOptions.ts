@@ -1,3 +1,4 @@
+import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { trpc } from "@calcom/trpc/react";
 import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import { useSession } from "next-auth/react";
@@ -17,6 +18,7 @@ export function useBookingFilterOptions({ canReadOthersBookings }: { canReadOthe
   membersTruncated: boolean;
 } {
   const nexus = useNexusShell();
+  const { t } = useLocale();
   const { data: session } = useSession();
   const listQuery = trpc.viewer.eventTypes.listWithTeam.useQuery(undefined, { enabled: nexus && !!session });
   const membersQuery = trpc.viewer.eventTypes.searchBookingFilterMembers.useQuery(undefined, {
@@ -34,7 +36,14 @@ export function useBookingFilterOptions({ canReadOthersBookings }: { canReadOthe
   }, [eventTypes]);
 
   const membersData = membersQuery.data;
-  const members = useMemo<MemberOption[] | undefined>(() => membersData?.members, [membersData]);
+  const members = useMemo<MemberOption[] | undefined>(
+    () =>
+      membersData?.members.map((member) => ({
+        id: member.id,
+        name: member.name ?? t("agenda_member_unnamed"),
+      })),
+    [membersData, t]
+  );
 
   return { teams: nexus ? teams : undefined, members, membersTruncated: membersData?.truncated ?? false };
 }
