@@ -233,7 +233,7 @@ function BookingCalendarInner({
 
 export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
   const { canReadOthersBookings } = props.permissions;
-  const { userIds, eventTypeIds } = useBookingFilters();
+  const { userIds, eventTypeIds, teamIds } = useBookingFilters();
   const calendarRange = useCalendarRange();
   const { start: windowStart, end: windowEnd } = calendarRange.window;
 
@@ -248,6 +248,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
         statuses: STATUSES,
         userIds,
         eventTypeIds,
+        teamIds,
         // Only the visible window (day, week or month grid) is fetched
         afterStartDate: windowStart.toISOString(),
         beforeEndDate: getFetchEndDate(windowEnd),

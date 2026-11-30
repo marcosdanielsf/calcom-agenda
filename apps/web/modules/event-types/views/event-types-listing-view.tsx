@@ -47,6 +47,7 @@ import {
 } from "@calcom/web/modules/event-types/components/CreateEventTypeDialog";
 import { DuplicateDialog } from "@calcom/web/modules/event-types/components/DuplicateDialog";
 import { InfiniteSkeletonLoader } from "@calcom/web/modules/event-types/components/SkeletonLoader";
+import { getNexusListColumns } from "@calcom/web/modules/event-types/lib/nexusListColumns";
 import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import { SearchIcon } from "@coss/ui/icons";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
@@ -178,6 +179,7 @@ const Item = ({
   readOnly: boolean;
 }): JSX.Element => {
   const { t } = useLocale();
+  const nexus = useNexusShell();
   const { resolvedTheme, forcedTheme } = useGetTheme();
   const hasDarkTheme = !forcedTheme && resolvedTheme === "dark";
   const parsedeventTypeColor = parseEventTypeColor(type.eventTypeColor);
@@ -229,7 +231,7 @@ const Item = ({
         {readOnly ? (
           <div>
             {content()}
-            <EventTypeDescription eventType={type} shortenDescription />
+            <EventTypeDescription eventType={type} shortenDescription hideSchedulingMeta={nexus} />
           </div>
         ) : (
           <Link href={`/event-types/${type.id}?tabName=setup`} title={type.title}>
@@ -268,6 +270,7 @@ const Item = ({
                 descriptionAsSafeHTML: type.safeDescription,
               }}
               shortenDescription
+              hideSchedulingMeta={nexus}
             />
           </Link>
         )}
@@ -277,6 +280,45 @@ const Item = ({
 };
 
 const MemoizedItem = memo(Item);
+
+const NexusListColumns = ({
+  type,
+  group,
+}: {
+  type: InfiniteEventType;
+  group: InfiniteEventTypeGroup;
+}): JSX.Element => {
+  const { t } = useLocale();
+  const columns = getNexusListColumns(
+    {
+      hidden: type.hidden,
+      length: type.length,
+      schedulingType: type.schedulingType,
+      multipleDuration: type.metadata?.multipleDuration,
+      groupName: group.teamId ? (group.profile.name ?? null) : null,
+    },
+    t
+  );
+  const cells: [string, string][] = [
+    [t("agenda_column_group"), columns.group],
+    [t("duration"), columns.duration],
+    [t("agenda_column_distribution"), columns.distribution],
+    [t("status"), columns.status],
+  ];
+
+  return (
+    <dl className="mr-4 hidden shrink-0 gap-x-6 lg:flex" data-testid={`event-type-columns-${type.id}`}>
+      {cells.map(([label, value]) => (
+        <div key={label} className="w-24 min-w-0">
+          <dt className="text-subtle text-xs">{label}</dt>
+          <dd className="truncate text-default text-sm" title={value}>
+            {value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+};
 
 export const InfiniteEventTypeList = ({
   group,
@@ -288,6 +330,7 @@ export const InfiniteEventTypeList = ({
   debouncedSearchTerm,
 }: InfiniteEventTypeListProps): JSX.Element => {
   const { t } = useLocale();
+  const nexus = useNexusShell();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -574,6 +617,7 @@ export const InfiniteEventTypeList = ({
                       />
                     )}
                     <MemoizedItem type={type} group={group} readOnly={readOnly} />
+                    {nexus && <NexusListColumns type={type} group={group} />}
                     <div className="mt-4 hidden sm:mt-0 sm:flex">
                       <div className="flex justify-between space-x-2 rtl:space-x-reverse">
                         {!!type.teamId && !isManagedEventType && (
@@ -597,7 +641,9 @@ export const InfiniteEventTypeList = ({
                         <div className="flex items-center justify-between space-x-2 rtl:space-x-reverse">
                           {!isManagedEventType && (
                             <>
-                              {type.hidden && <span className="text-gray-400 text-sm">{t("hidden")}</span>}
+                              {type.hidden && !nexus && (
+                                <span className="text-gray-400 text-sm">{t("hidden")}</span>
+                              )}
                               <Tooltip
                                 content={
                                   type.hidden ? t("show_eventtype_on_profile") : t("hide_from_profile")
