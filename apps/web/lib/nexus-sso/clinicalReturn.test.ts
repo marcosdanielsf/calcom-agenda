@@ -1,4 +1,5 @@
 // @vitest-environment node
+// Atualizado: 2026-12-02 15:16 BRT. Corrida, estados terminais e promoção pending -> accepted.
 import { describe, expect, it, vi } from "vitest";
 import {
   type ClinicalReturnBooking,
@@ -44,7 +45,7 @@ function deps(over: Partial<ClinicalReturnDeps> = {}): ClinicalReturnDeps {
     slots: vi.fn(async () => [START, "2026-12-02T11:00:00.000Z", START]),
     withClinicalReturnLock: vi.fn(async (_input, action) => action()),
     findByRequest: vi.fn(async () => null),
-    findCurrent: vi.fn(async () => null),
+    findLatest: vi.fn(async () => null),
     findByUid: vi.fn(async (uid) => booking({ uid, metadata: createdMetadata })),
     hasProfessionalConflict: vi.fn(async () => false),
     createBooking: vi.fn(async (input) => {
@@ -197,7 +198,7 @@ describe("retorno clinico na Agenda", () => {
           releaseTail();
         }
       }),
-      findCurrent: vi.fn(async () => current),
+      findLatest: vi.fn(async () => current),
       createBooking: vi.fn(async (input) => {
         creates += 1;
         current = booking({
@@ -230,7 +231,7 @@ describe("retorno clinico na Agenda", () => {
       startTime: "2026-12-09T13:00:00.000Z",
       endTime: "2026-12-09T13:30:00.000Z",
     });
-    const d = deps({ findCurrent: vi.fn(async () => current) });
+    const d = deps({ findLatest: vi.fn(async () => current) });
     const input = clinicalReturnInputSchema.parse({
       ...bookInput(),
       op: "reschedule_clinical_return",
@@ -248,9 +249,89 @@ describe("retorno clinico na Agenda", () => {
     expect(d.createBooking).toHaveBeenCalledWith(expect.objectContaining({ rescheduleUid: current.uid }));
   });
 
+  it("reagenda depois de cancelamento sem tentar ressuscitar a reserva terminal", async () => {
+    const cancelled = booking({
+      uid: "cancelled-booking-12345678",
+      status: "cancelled",
+      startTime: "2026-12-09T13:00:00.000Z",
+      endTime: "2026-12-09T13:30:00.000Z",
+    });
+    const d = deps({ findLatest: vi.fn(async () => cancelled) });
+    const input = clinicalReturnInputSchema.parse({
+      ...bookInput(),
+      op: "reschedule_clinical_return",
+    });
+    await expect(runClinicalReturnOp(SCOPE, input, d)).resolves.toMatchObject({
+      operation: "rescheduled",
+      previousUid: cancelled.uid,
+      status: "accepted",
+    });
+    expect(d.createBooking).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({ nexusClinicalReturnPreviousUid: cancelled.uid }),
+      })
+    );
+    expect(vi.mocked(d.createBooking).mock.calls[0][0]).not.toHaveProperty("rescheduleUid");
+  });
+
+  it("book depois de terminal devolve a linhagem para atualizar a projeção antiga", async () => {
+    const cancelled = booking({
+      uid: "cancelled-booking-12345678",
+      status: "cancelled",
+      startTime: "2026-12-09T13:00:00.000Z",
+      endTime: "2026-12-09T13:30:00.000Z",
+    });
+    const d = deps({ findLatest: vi.fn(async () => cancelled) });
+    await expect(runClinicalReturnOp(SCOPE, bookInput(), d)).resolves.toMatchObject({
+      operation: "rescheduled",
+      previousUid: cancelled.uid,
+      status: "accepted",
+    });
+    const write = vi.mocked(d.createBooking).mock.calls[0][0];
+    expect(write.metadata.nexusClinicalReturnPreviousUid).toBe(cancelled.uid);
+    expect(write).not.toHaveProperty("rescheduleUid");
+  });
+
+  it("expõe cancelado ou recusado como prova terminal, sem confundir com reserva ativa", async () => {
+    for (const status of ["cancelled", "rejected"]) {
+      const terminal = booking({ status });
+      const d = deps({ findLatest: vi.fn(async () => terminal) });
+      const input = clinicalReturnInputSchema.parse({
+        op: "clinical_return_slots",
+        correlationId: CORRELATION,
+        date: "2026-12-10",
+        timeZone: "America/Sao_Paulo",
+        binding: BINDING,
+      });
+      await expect(runClinicalReturnOp(SCOPE, input, d)).resolves.toMatchObject({
+        currentBooking: { uid: terminal.uid, status },
+      });
+    }
+  });
+
+  it("reflete a transição pending para accepted na mesma correlação", async () => {
+    let status = "pending";
+    const current = booking();
+    const d = deps({ findLatest: vi.fn(async () => ({ ...current, status })) });
+    const input = clinicalReturnInputSchema.parse({
+      op: "clinical_return_slots",
+      correlationId: CORRELATION,
+      date: "2026-12-10",
+      timeZone: "America/Sao_Paulo",
+      binding: BINDING,
+    });
+    await expect(runClinicalReturnOp(SCOPE, input, d)).resolves.toMatchObject({
+      currentBooking: { uid: current.uid, status: "pending" },
+    });
+    status = "accepted";
+    await expect(runClinicalReturnOp(SCOPE, input, d)).resolves.toMatchObject({
+      currentBooking: { uid: current.uid, status: "accepted" },
+    });
+  });
+
   it("slots mostram a reserva atual mesmo ao consultar outro profissional", async () => {
     const current = booking();
-    const d = deps({ findCurrent: vi.fn(async () => current) });
+    const d = deps({ findLatest: vi.fn(async () => current) });
     const input = clinicalReturnInputSchema.parse({
       op: "clinical_return_slots",
       correlationId: CORRELATION,
@@ -270,7 +351,7 @@ describe("retorno clinico na Agenda", () => {
         serviceRef: null,
       },
     });
-    expect(d.findCurrent).toHaveBeenCalledWith({
+    expect(d.findLatest).toHaveBeenCalledWith({
       tenantId: SCOPE.tenantId,
       workspaceKey: SCOPE.workspaceKey,
       correlationId: CORRELATION,

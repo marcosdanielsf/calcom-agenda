@@ -1,4 +1,5 @@
-// Criado: 2026-11-02 BRT. Ligacao real das operacoes da IA com o cal.com (slots, reserva, cancelamento, Prisma).
+// Criado: 2026-11-02 BRT. Atualizado: 2026-12-02 15:16 BRT.
+// Ligacao real das operacoes da IA com o cal.com (slots, reserva, cancelamento, Prisma).
 // Imports tardios: carregar o servico de reserva no topo puxaria a cadeia inteira de apps.
 
 import dayjs from "@calcom/dayjs";
@@ -251,10 +252,9 @@ export function createClinicalReturnDeps(): ClinicalReturnDeps {
       });
       return row ? toClinicalBooking(row) : null;
     },
-    async findCurrent(input) {
+    async findLatest(input) {
       const row = await prisma.booking.findFirst({
         where: {
-          status: { in: ["ACCEPTED", "PENDING"] },
           AND: [
             { metadata: { path: ["nexusClinicalReturnTenant"], equals: input.tenantId } },
             { metadata: { path: ["nexusClinicalReturnWorkspace"], equals: input.workspaceKey } },

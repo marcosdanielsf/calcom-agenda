@@ -1,4 +1,5 @@
-// Criado: 2026-12-02 13:27 BRT. Contrato da Agenda para retorno clinico preparado pelo motor e assinado pelo Nexus.
+// Criado: 2026-12-02 13:27 BRT. Atualizado: 2026-12-02 15:16 BRT.
+// Contrato da Agenda para retorno clinico preparado pelo motor e assinado pelo Nexus.
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
@@ -107,7 +108,7 @@ export interface ClinicalReturnDeps {
     correlationId: string;
     requestId: string;
   }): Promise<ClinicalReturnBooking | null>;
-  findCurrent(input: {
+  findLatest(input: {
     tenantId: string;
     workspaceKey: string;
     correlationId: string;
@@ -155,6 +156,16 @@ const META_PREVIOUS_UID = "nexusClinicalReturnPreviousUid";
 const META_TENANT = "nexusClinicalReturnTenant";
 const META_WORKSPACE = "nexusClinicalReturnWorkspace";
 const META_PRACTITIONER = "nexusClinicalReturnPractitioner";
+const ACTIVE_STATUSES = new Set(["accepted", "pending"]);
+const TERMINAL_STATUSES = new Set(["cancelled", "canceled", "rejected"]);
+
+function bookingState(booking: ClinicalReturnBooking | null) {
+  if (!booking) return { active: null, terminal: null };
+  const status = booking.status.toLowerCase();
+  if (ACTIVE_STATUSES.has(status)) return { active: booking, terminal: null };
+  if (TERMINAL_STATUSES.has(status)) return { active: null, terminal: booking };
+  throw new ClinicalReturnError("failed", 502);
+}
 
 function dateInTimeZone(instant: string, zone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -195,17 +206,17 @@ function bookingResult(
   booking: ClinicalReturnBooking,
   replayed: boolean
 ) {
+  const previousUid = booking.metadata?.[META_PREVIOUS_UID] ?? null;
   return {
     uid: booking.uid,
-    operation: input.op === "book_clinical_return" ? ("booked" as const) : ("rescheduled" as const),
+    operation:
+      input.op === "reschedule_clinical_return" || previousUid ? ("rescheduled" as const) : ("booked" as const),
     status: booking.status,
     replayed,
     start: booking.startTime,
     end: booking.endTime,
     occurredAt: booking.createdAt,
-    ...(input.op === "reschedule_clinical_return"
-      ? { previousUid: booking.metadata?.[META_PREVIOUS_UID] ?? null }
-      : {}),
+    ...(previousUid ? { previousUid } : {}),
   };
 }
 
@@ -235,7 +246,7 @@ export async function runClinicalReturnOp(
     if (input.date !== input.binding.authorizedDate) throw new ClinicalReturnError("binding_mismatch", 409);
     const now = (deps.now ?? (() => new Date()))().getTime();
     const slots = await deps.slots({ eventTypeId: eventType.id, date: input.date, timeZone: input.timeZone });
-    const current = await deps.findCurrent({
+    const latest = await deps.findLatest({
       tenantId: scope.tenantId,
       workspaceKey: scope.workspaceKey,
       correlationId: input.correlationId,
@@ -244,16 +255,16 @@ export async function runClinicalReturnOp(
       slots: Array.from(new Set(slots.map((slot) => new Date(slot).toISOString())))
         .filter((slot) => Date.parse(slot) > now)
         .sort(),
-      currentBooking: current
+      currentBooking: latest
         ? {
-            uid: current.uid,
-            previousUid: current.metadata?.[META_PREVIOUS_UID] ?? null,
-            status: current.status,
-            start: current.startTime,
-            end: current.endTime,
-            occurredAt: current.createdAt,
-            practitionerRef: current.metadata?.[META_PRACTITIONER] ?? null,
-            serviceRef: current.metadata?.[META_SERVICE] ?? null,
+            uid: latest.uid,
+            previousUid: latest.metadata?.[META_PREVIOUS_UID] ?? null,
+            status: latest.status,
+            start: latest.startTime,
+            end: latest.endTime,
+            occurredAt: latest.createdAt,
+            practitionerRef: latest.metadata?.[META_PRACTITIONER] ?? null,
+            serviceRef: latest.metadata?.[META_SERVICE] ?? null,
           }
         : null,
     };
@@ -282,11 +293,13 @@ export async function runClinicalReturnOp(
       return bookingResult(input, replay, true);
     }
 
-    const current = await deps.findCurrent({
+    const latest = await deps.findLatest({
       tenantId: scope.tenantId,
       workspaceKey: scope.workspaceKey,
       correlationId: input.correlationId,
     });
+    const { active: current, terminal } = bookingState(latest);
+    const previous = current ?? terminal;
     if (input.op === "book_clinical_return" && current) {
       if (
         current.eventTypeId !== eventType.id ||
@@ -297,7 +310,7 @@ export async function runClinicalReturnOp(
       }
       return bookingResult(input, current, true);
     }
-    if (input.op === "reschedule_clinical_return" && !current) {
+    if (input.op === "reschedule_clinical_return" && !current && !terminal) {
       throw new ClinicalReturnError("binding_not_found", 404);
     }
     if (
@@ -334,7 +347,7 @@ export async function runClinicalReturnOp(
           [META_TENANT]: scope.tenantId,
           [META_WORKSPACE]: scope.workspaceKey,
           [META_PRACTITIONER]: input.binding.practitionerRef,
-          ...(current ? { [META_PREVIOUS_UID]: current.uid } : {}),
+          ...(previous ? { [META_PREVIOUS_UID]: previous.uid } : {}),
         },
         ...(current ? { rescheduleUid: current.uid } : {}),
       });
