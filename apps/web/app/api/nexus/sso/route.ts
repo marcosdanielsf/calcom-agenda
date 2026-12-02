@@ -9,15 +9,44 @@ import {
   resolveNexusUser,
 } from "@lib/nexus-sso/provision";
 import { ensureNexusUserWebhook } from "@lib/nexus-sso/eventTypes";
-import { webhookFor } from "@lib/nexus-sso/teamEventTypes";
+import { teamSlugFor, webhookFor } from "@lib/nexus-sso/teamEventTypes";
+import { ensureTeamMembershipOnLogin, type TeamMembershipDeps } from "@lib/nexus-sso/teamMembershipOnLogin";
 import { buildSessionCookie } from "@lib/nexus-sso/session";
 import { importNexusPublicKey, verifyNexusToken } from "@lib/nexus-sso/verifyToken";
+import prisma from "@calcom/prisma";
+import { MembershipRole } from "@calcom/prisma/enums";
 import { type NextRequest, NextResponse } from "next/server";
 
 const log = logger.getSubLogger({ prefix: ["nexus-sso"] });
 
 const fail = (error: string, status: number) =>
   NextResponse.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
+
+const teamMembershipDeps: TeamMembershipDeps = {
+  findTeamIdBySlug: async (slug) =>
+    (await prisma.team.findFirst({ where: { slug, parentId: null }, select: { id: true } }))?.id ?? null,
+  createMembership: async (userId, teamId, role) => {
+    const result = await prisma.membership.createMany({
+      data: { userId, teamId, accepted: true, role: role === "ADMIN" ? MembershipRole.ADMIN : MembershipRole.MEMBER },
+      skipDuplicates: true,
+    });
+    return result.count;
+  },
+  promoteMember: async (userId, teamId) => {
+    const result = await prisma.membership.updateMany({
+      where: { userId, teamId, role: MembershipRole.MEMBER },
+      data: { accepted: true, role: MembershipRole.ADMIN },
+    });
+    return result.count;
+  },
+  acceptExistingMember: async (userId, teamId) => {
+    const result = await prisma.membership.updateMany({
+      where: { userId, teamId, accepted: false, role: { in: [MembershipRole.ADMIN, MembershipRole.MEMBER] } },
+      data: { accepted: true },
+    });
+    return result.count;
+  },
+};
 
 async function handler(req: NextRequest) {
   const rawKey = process.env.NEXUS_AGENDA_SSO_PUBLIC_KEY;
@@ -76,10 +105,30 @@ async function handler(req: NextRequest) {
   if (claims.scope) {
     try {
       await ensureNexusUserWebhook(user.id, webhookFor(claims.scope));
-    } catch (e) {
+    } catch {
       log.error("nao garantiu o webhook da conta", {
         userId: user.id,
-        message: e instanceof Error ? e.message : "desconhecido",
+        reason: "webhook",
+      });
+    }
+  }
+
+  // Paridade com o GHL: quem entra pelo Nexus vira membro da equipe da subconta (se ela existir). Falha aqui nao derruba o login.
+  if (claims.team) {
+    try {
+      const outcome = await ensureTeamMembershipOnLogin(
+        {
+          userId: user.id,
+          teamSlug: teamSlugFor({ tenantId: claims.team.tenantId, workspaceKey: claims.team.workspaceKey }),
+          teamRole: claims.team.role,
+        },
+        teamMembershipDeps
+      );
+      log.info("membro da equipe no login", { userId: user.id, outcome });
+    } catch {
+      log.error("nao garantiu o membro da equipe", {
+        userId: user.id,
+        reason: "membership",
       });
     }
   }
@@ -94,9 +143,9 @@ async function handler(req: NextRequest) {
 export async function POST(req: NextRequest, _ctx?: unknown) {
   try {
     return await handler(req);
-  } catch (e) {
-    // Nunca logar token nem corpo: so a mensagem do erro.
-    log.error("falha no login unico", { message: e instanceof Error ? e.message : "desconhecido" });
+  } catch {
+    // Nunca logar token, corpo ou detalhes do banco.
+    log.error("falha no login unico", { reason: "unexpected" });
     return fail("agenda_sso_error", 500);
   }
 }

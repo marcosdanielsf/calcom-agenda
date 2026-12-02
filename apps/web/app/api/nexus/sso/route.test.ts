@@ -34,10 +34,14 @@ vi.mock("@calcom/lib/server/username", () => ({
 vi.mock("@calcom/features/di/containers/UserRepository", () => ({
   getUserRepository: () => ({ create: createUser }),
 }));
-vi.mock("@calcom/prisma/enums", () => ({
-  CreationSource: { WEBAPP: "WEBAPP" },
-  UserPermissionRole: { USER: "USER" },
-}));
+vi.mock("@calcom/prisma/enums", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@calcom/prisma/enums")>();
+  return {
+    ...actual,
+    CreationSource: { WEBAPP: "WEBAPP" },
+    UserPermissionRole: { USER: "USER" },
+  };
+});
 
 import { POST } from "./route";
 
