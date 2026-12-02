@@ -5,6 +5,49 @@ export function professionalBookingLockKey(ownerId: number): string {
   return `nexus-agenda-professional:${ownerId}`;
 }
 
+export function clinicalMappedIndividualOwner(eventType: {
+  userId: number | null;
+  teamId: number | null;
+  schedulingType: string | null;
+  seatsPerTimeSlot: number | null;
+  metadata: unknown;
+}): number | null {
+  if (
+    !eventType.userId ||
+    eventType.teamId !== null ||
+    eventType.schedulingType !== null ||
+    eventType.seatsPerTimeSlot !== null ||
+    !eventType.metadata ||
+    typeof eventType.metadata !== "object" ||
+    Array.isArray(eventType.metadata) ||
+    typeof (eventType.metadata as Record<string, unknown>).nexusServiceId !== "string" ||
+    !(eventType.metadata as Record<string, string>).nexusServiceId.trim()
+  ) {
+    return null;
+  }
+  return eventType.userId;
+}
+
+export async function withClinicalMappedProfessionalLock<T>(
+  eventTypeId: unknown,
+  action: () => Promise<T>
+): Promise<T> {
+  if (!Number.isInteger(eventTypeId) || Number(eventTypeId) <= 0) return action();
+  const eventType = await prisma.eventType.findUnique({
+    where: { id: Number(eventTypeId) },
+    select: {
+      userId: true,
+      teamId: true,
+      schedulingType: true,
+      seatsPerTimeSlot: true,
+      metadata: true,
+    },
+  });
+  if (!eventType) return action();
+  const ownerId = clinicalMappedIndividualOwner(eventType);
+  return ownerId ? withProfessionalBookingLock(ownerId, action) : action();
+}
+
 export async function withProfessionalBookingLock<T>(ownerId: number, action: () => Promise<T>): Promise<T> {
   return prisma.$transaction(
     async (tx) => {

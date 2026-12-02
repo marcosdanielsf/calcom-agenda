@@ -1,6 +1,7 @@
 import process from "node:process";
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
 import { getRegularBookingService } from "@calcom/features/bookings/di/RegularBookingService.container";
+import { withClinicalMappedProfessionalLock } from "@calcom/features/bookings/lib/professionalBookingLock";
 import { BotDetectionService } from "@calcom/features/bot-detection";
 import { EventTypeRepository } from "@calcom/features/eventtypes/repositories/eventTypeRepository";
 import { FeaturesRepository } from "@calcom/features/flags/features.repository";
@@ -51,15 +52,17 @@ async function handler(req: NextApiRequest & { userId?: number; traceContext: Tr
   };
 
   const regularBookingService = getRegularBookingService();
-  const booking = await regularBookingService.createBooking({
-    bookingData: req.body,
-    bookingMeta: {
-      userId: session?.user?.id || -1,
-      hostname: req.headers.host || "",
-      forcedSlug: req.headers["x-cal-force-slug"] as string | undefined,
-      traceContext: req.traceContext,
-    },
-  });
+  const booking = await withClinicalMappedProfessionalLock(req.body.eventTypeId, () =>
+    regularBookingService.createBooking({
+      bookingData: req.body,
+      bookingMeta: {
+        userId: session?.user?.id || -1,
+        hostname: req.headers.host || "",
+        forcedSlug: req.headers["x-cal-force-slug"] as string | undefined,
+        traceContext: req.traceContext,
+      },
+    })
+  );
 
   return booking;
 }
