@@ -107,6 +107,27 @@ describe("contrato comum da Agenda", () => {
     );
   });
 
+  it("recusa do motor antes de gravar vira conflito limpo; falha desconhecida continua incerta", async () => {
+    const recusado = deps({
+      createBooking: vi.fn(async () => {
+        throw Object.assign(new Error("no_available_users_found_error"), { statusCode: 409 });
+      }),
+    });
+    await expect(runCommonAppointmentOp(SCOPE, book(), recusado)).rejects.toMatchObject({
+      code: "slot_unavailable",
+      status: 409,
+    });
+    const caiu = deps({
+      createBooking: vi.fn(async () => {
+        throw new Error("connection reset");
+      }),
+    });
+    await expect(runCommonAppointmentOp(SCOPE, book(), caiu)).rejects.toMatchObject({
+      code: "failed",
+      status: 502,
+    });
+  });
+
   it("replay igual e divergencia do mesmo request falham de forma deterministica", async () => {
     const first = deps();
     await runCommonAppointmentOp(SCOPE, book(), first);
@@ -256,37 +277,66 @@ describe("contrato comum da Agenda", () => {
   });
 
   it("reconhece replay apos A virar B sem aceitar identidade ou comando diferente", async () => {
-    const current = booking({ uid: "booking-a-12345678", startTime: "2026-12-10T12:00:00.000Z", endTime: "2026-12-10T12:30:00.000Z" });
+    const current = booking({
+      uid: "booking-a-12345678",
+      startTime: "2026-12-10T12:00:00.000Z",
+      endTime: "2026-12-10T12:30:00.000Z",
+    });
     let persisted: CommonAppointmentBooking | null = current;
     const firstDeps = deps({
-      findByUid: vi.fn(async ({ uid }) => uid === current.uid ? current : persisted),
+      findByUid: vi.fn(async ({ uid }) => (uid === current.uid ? current : persisted)),
       createBooking: vi.fn(async (input) => {
-        persisted = booking({ uid: "booking-b-12345678", metadata: input.metadata, attendee: current.attendee });
+        persisted = booking({
+          uid: "booking-b-12345678",
+          metadata: input.metadata,
+          attendee: current.attendee,
+        });
         return { uid: persisted.uid };
       }),
     });
     const first = commonAppointmentInputSchema.parse({
-      op: "reschedule_appointment", requestId: "request-projected-replay", idempotencyRef: IDEMPOTENCY_REF,
-      bookingUid: current.uid, start: START, timeZone: "America/Sao_Paulo", binding: BINDING,
+      op: "reschedule_appointment",
+      requestId: "request-projected-replay",
+      idempotencyRef: IDEMPOTENCY_REF,
+      bookingUid: current.uid,
+      start: START,
+      timeZone: "America/Sao_Paulo",
+      binding: BINDING,
     });
-    await expect(runCommonAppointmentOp(SCOPE, first, firstDeps)).resolves.toMatchObject({ uid: "booking-b-12345678", replayed: false });
+    await expect(runCommonAppointmentOp(SCOPE, first, firstDeps)).resolves.toMatchObject({
+      uid: "booking-b-12345678",
+      replayed: false,
+    });
     const replay = { ...first, bookingUid: "booking-b-12345678" };
     const replayDeps = deps({ findByRequest: vi.fn(async () => persisted) });
-    await expect(runCommonAppointmentOp(SCOPE, replay, replayDeps)).resolves.toMatchObject({ uid: "booking-b-12345678", replayed: true });
-    await expect(runCommonAppointmentOp(SCOPE, { ...replay, idempotencyRef: "different-authorized-command" }, replayDeps))
-      .rejects.toMatchObject({ code: "request_conflict", status: 409 });
+    await expect(runCommonAppointmentOp(SCOPE, replay, replayDeps)).resolves.toMatchObject({
+      uid: "booking-b-12345678",
+      replayed: true,
+    });
+    await expect(
+      runCommonAppointmentOp(SCOPE, { ...replay, idempotencyRef: "different-authorized-command" }, replayDeps)
+    ).rejects.toMatchObject({ code: "request_conflict", status: 409 });
   });
 
   it("sem receipt recusa replay ou nova requisicao no mesmo start em vez de criar B para C", async () => {
     const current = booking({ uid: "booking-b-12345678" });
     const d = deps({ findByUid: vi.fn(async () => current) });
     const input = commonAppointmentInputSchema.parse({
-      op: "reschedule_appointment", requestId: "request-without-receipt", idempotencyRef: IDEMPOTENCY_REF,
-      bookingUid: current.uid, start: START, timeZone: "America/Sao_Paulo", binding: BINDING,
+      op: "reschedule_appointment",
+      requestId: "request-without-receipt",
+      idempotencyRef: IDEMPOTENCY_REF,
+      bookingUid: current.uid,
+      start: START,
+      timeZone: "America/Sao_Paulo",
+      binding: BINDING,
     });
-    await expect(runCommonAppointmentOp(SCOPE, input, d)).rejects.toMatchObject({ code: "request_conflict", status: 409 });
-    await expect(runCommonAppointmentOp(SCOPE, { ...input, requestId: "new-request-same-hour" }, d))
-      .rejects.toMatchObject({ code: "request_conflict", status: 409 });
+    await expect(runCommonAppointmentOp(SCOPE, input, d)).rejects.toMatchObject({
+      code: "request_conflict",
+      status: 409,
+    });
+    await expect(
+      runCommonAppointmentOp(SCOPE, { ...input, requestId: "new-request-same-hour" }, d)
+    ).rejects.toMatchObject({ code: "request_conflict", status: 409 });
     expect(d.createBooking).not.toHaveBeenCalled();
   });
 });

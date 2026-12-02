@@ -154,9 +154,10 @@ function fingerprint(
 ) {
   // O uid muda quando A vira B. A referência opaca vem do motor clínico e prende o receipt
   // ao operador/location/paciente/consulta/op/start autorizados sem confiar no navegador.
-  const stableInput = input.op === "book_appointment"
-    ? input
-    : Object.fromEntries(Object.entries(input).filter(([key]) => key !== "bookingUid"));
+  const stableInput =
+    input.op === "book_appointment"
+      ? input
+      : Object.fromEntries(Object.entries(input).filter(([key]) => key !== "bookingUid"));
   return createHash("sha256")
     .update(
       JSON.stringify({
@@ -245,11 +246,18 @@ export async function runCommonAppointmentOp(
         [META_WORKSPACE]: scope.workspaceKey,
       };
       await deps.markRequest({ uid: current.uid, metadata });
-      const done = await deps.cancelBooking({
-        ownerId: scope.ownerId,
-        uid: current.uid,
-        ...(input.reason ? { reason: input.reason } : {}),
-      });
+      let done: { success: boolean };
+      try {
+        done = await deps.cancelBooking({
+          ownerId: scope.ownerId,
+          uid: current.uid,
+          ...(input.reason ? { reason: input.reason } : {}),
+        });
+      } catch (error) {
+        const status = (error as { statusCode?: unknown })?.statusCode;
+        if (status === 400 || status === 404) throw new CommonAppointmentError("not_found", 404);
+        throw new CommonAppointmentError("failed", 502);
+      }
       if (!done.success) throw new CommonAppointmentError("failed", 502);
       const persisted = await deps.findByUid({ ownerId: scope.ownerId, uid: current.uid });
       if (!persisted || persisted.status !== "cancelled") throw new CommonAppointmentError("failed", 502);
@@ -297,8 +305,7 @@ export async function runCommonAppointmentOp(
       throw new CommonAppointmentError("not_found", 404);
     // Sem receipt não transformamos uma repetição tardia num segundo A→B/B→C. O metadata do
     // booking é o ledger durável e segue a retenção nativa da própria reserva, sem TTL paralelo.
-    if (current && current.startTime === start)
-      throw new CommonAppointmentError("request_conflict", 409);
+    if (current && current.startTime === start) throw new CommonAppointmentError("request_conflict", 409);
     if (
       await deps.hasProfessionalConflict({
         ownerId: scope.ownerId,
@@ -318,15 +325,24 @@ export async function runCommonAppointmentOp(
       [META_PRACTITIONER]: input.binding.practitionerRef,
       ...(current ? { [META_PREVIOUS_UID]: current.uid } : {}),
     };
-    const created = await deps.createBooking({
-      ownerId: scope.ownerId,
-      eventTypeId: eventType.id,
-      start,
-      timeZone: input.timeZone,
-      attendee: input.op === "book_appointment" ? input.binding.attendee : current!.attendee!,
-      metadata,
-      ...(current ? { rescheduleUid: current.uid } : {}),
-    });
+    let created: { uid: string | null };
+    try {
+      created = await deps.createBooking({
+        ownerId: scope.ownerId,
+        eventTypeId: eventType.id,
+        start,
+        timeZone: input.timeZone,
+        attendee: input.op === "book_appointment" ? input.binding.attendee : current!.attendee!,
+        metadata,
+        ...(current ? { rescheduleUid: current.uid } : {}),
+      });
+    } catch (error) {
+      // 400/409 do motor acontecem antes de gravar (fora da janela, ocupado no calendario externo):
+      // conflito limpo. O resto pode ter gravado e continua incerto para quem chamou.
+      const status = (error as { statusCode?: unknown })?.statusCode;
+      if (status === 400 || status === 409) throw new CommonAppointmentError("slot_unavailable", 409);
+      throw new CommonAppointmentError("failed", 502);
+    }
     if (!created.uid) throw new CommonAppointmentError("failed", 502);
     const persisted = await deps.findByUid({ ownerId: scope.ownerId, uid: created.uid });
     if (

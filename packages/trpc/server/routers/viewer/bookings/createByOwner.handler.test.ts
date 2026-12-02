@@ -16,6 +16,8 @@ vi.mock("@calcom/features/bookings/di/RegularBookingService.container", () => ({
   getRegularBookingService: () => ({ createBooking: mockCreateBooking }),
 }));
 vi.mock("@calcom/features/bookings/lib/professionalBookingLock", () => ({
+  clinicalMappedIndividualOwner: (eventType: { userId: number | null; metadata?: unknown }) =>
+    (eventType.metadata as { nexusServiceId?: string } | undefined)?.nexusServiceId ? eventType.userId : null,
   withProfessionalBookingLock: (ownerId: number, action: () => Promise<unknown>) =>
     mockProfessionalLock(ownerId, action),
   hasProfessionalBookingConflict: (input: unknown) => mockProfessionalConflict(input),
@@ -52,8 +54,17 @@ describe("createByOwnerHandler", () => {
     mockUsesNexusBooking.mockReturnValue(false);
   });
 
-  it("dono cria sob trava compartilhada e preserva os demais bypasses do fluxo", async () => {
+  it("tipo sem serviço clínico cria sem trava e sem checar sobreposição, como antes", async () => {
     mockFindUnique.mockResolvedValue({ id: 7, userId: 42 });
+    mockProfessionalConflict.mockResolvedValue(true);
+
+    await expect(createByOwnerHandler({ ctx, input })).resolves.toEqual({ uid: "abc", id: 99 });
+    expect(mockProfessionalLock).not.toHaveBeenCalled();
+    expect(mockProfessionalConflict).not.toHaveBeenCalled();
+  });
+
+  it("dono cria sob trava compartilhada e preserva os demais bypasses do fluxo", async () => {
+    mockFindUnique.mockResolvedValue({ id: 7, userId: 42, metadata: { nexusServiceId: "svc" } });
 
     const result = await createByOwnerHandler({ ctx, input });
 
@@ -92,7 +103,7 @@ describe("createByOwnerHandler", () => {
   });
 
   it("recusa sobreposição antes de chamar o serviço de reserva", async () => {
-    mockFindUnique.mockResolvedValue({ id: 7, userId: 42 });
+    mockFindUnique.mockResolvedValue({ id: 7, userId: 42, metadata: { nexusServiceId: "svc" } });
     mockProfessionalConflict.mockResolvedValue(true);
 
     await expect(createByOwnerHandler({ ctx, input })).rejects.toMatchObject({

@@ -1,9 +1,10 @@
 // Criado: 2026-10-13 22:3x BRT. O dono do tipo de agendamento (tipo pessoal) cria uma reserva de dentro
-// da agenda, como no Google Agenda: ignora janelas/limites do serviço, mas participa da trava compartilhada
-// por profissional para não sobrepor uma reserva clínica criada ao mesmo tempo por outro caminho.
+// da agenda, como no Google Agenda: sem trava de disponibilidade, de limite de reservas nem de antecedência.
+// Só o tipo ligado a um serviço clínico do Nexus entra na trava por profissional e recusa sobreposição.
 // O cliente recebe os mesmos e-mails e o evento vai para o calendário conectado como qualquer reserva.
 import type { CreateRegularBookingData } from "@calcom/features/bookings/lib/dto/types";
 import {
+  clinicalMappedIndividualOwner,
   hasProfessionalBookingConflict,
   withProfessionalBookingLock,
 } from "@calcom/features/bookings/lib/professionalBookingLock";
@@ -39,7 +40,14 @@ export async function createByOwnerHandler({ ctx, input }: CreateByOwnerOptions)
   // disponibilidade pulada, e a reserva sumiria da grade de quem criou.
   const eventType = await prisma.eventType.findUnique({
     where: { id: input.eventTypeId },
-    select: { id: true, userId: true },
+    select: {
+      id: true,
+      userId: true,
+      teamId: true,
+      schedulingType: true,
+      seatsPerTimeSlot: true,
+      metadata: true,
+    },
   });
   // Tipo de outra conta responde como inexistente: não revela que o id existe.
   if (!eventType || eventType.userId !== ctx.user.id) {
@@ -69,15 +77,7 @@ export async function createByOwnerHandler({ ctx, input }: CreateByOwnerOptions)
   const { getRegularBookingService } = await import(
     "@calcom/features/bookings/di/RegularBookingService.container"
   );
-  return withProfessionalBookingLock(ctx.user.id, async () => {
-    const conflict = await hasProfessionalBookingConflict({
-      ownerId: ctx.user.id,
-      start: new Date(input.start),
-      end: new Date(input.end),
-    });
-    if (conflict) {
-      throw new TRPCError({ code: "CONFLICT", message: "professional_slot_unavailable" });
-    }
+  const create = async () => {
     const booking = await getRegularBookingService().createBooking({
       bookingData,
       bookingMeta: {
@@ -88,7 +88,18 @@ export async function createByOwnerHandler({ ctx, input }: CreateByOwnerOptions)
         isOwnerBooking: true,
       },
     });
-
     return { uid: booking.uid ?? null, id: booking.id ?? null };
+  };
+  if (!clinicalMappedIndividualOwner(eventType)) return create();
+  return withProfessionalBookingLock(ctx.user.id, async () => {
+    const conflict = await hasProfessionalBookingConflict({
+      ownerId: ctx.user.id,
+      start: new Date(input.start),
+      end: new Date(input.end),
+    });
+    if (conflict) {
+      throw new TRPCError({ code: "CONFLICT", message: "professional_slot_unavailable" });
+    }
+    return create();
   });
 }
