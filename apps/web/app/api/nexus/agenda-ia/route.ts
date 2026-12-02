@@ -6,14 +6,24 @@ import process from "node:process";
 import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowError";
 import logger from "@calcom/lib/logger";
 import { usesNexusBooking } from "@calcom/lib/nexus-booking/server";
+import { NexusAgendaIaError, nexusAgendaIaInputSchema, runNexusAgendaIaOp } from "@lib/nexus-sso/agendaIa";
+import {
+  createAgendaIaDeps,
+  createClinicalReturnDeps,
+  createCommonAppointmentDeps,
+} from "@lib/nexus-sso/agendaIaDeps";
+import {
+  ClinicalReturnError,
+  clinicalReturnInputSchema,
+  runClinicalReturnOp,
+} from "@lib/nexus-sso/clinicalReturn";
+import {
+  CommonAppointmentError,
+  commonAppointmentInputSchema,
+  runCommonAppointmentOp,
+} from "@lib/nexus-sso/commonAppointment";
 import { NEXUS_AGENDA_IA_AUDIENCE } from "@lib/nexus-sso/config";
 import { verifyNexusEventTypesToken } from "@lib/nexus-sso/eventTypes";
-import {
-  NexusAgendaIaError,
-  nexusAgendaIaInputSchema,
-  runNexusAgendaIaOp,
-} from "@lib/nexus-sso/agendaIa";
-import { createAgendaIaDeps } from "@lib/nexus-sso/agendaIaDeps";
 import {
   consumeJti,
   NexusSsoEmailConflictError,
@@ -38,22 +48,15 @@ async function handler(req: NextRequest) {
 
   const auth = req.headers.get("authorization") ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  if (!token || token.length > 4096)
-    return reply({ error: "invalid_token" }, 401);
+  if (!token || token.length > 4096) return reply({ error: "invalid_token" }, 401);
 
   const body = await req.text();
-  if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES)
-    return reply({ error: "payload_too_large" }, 413);
+  if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) return reply({ error: "payload_too_large" }, 413);
   const bodySha256 = createHash("sha256").update(body, "utf8").digest("hex");
 
   let claims: Awaited<ReturnType<typeof verifyNexusEventTypesToken>>;
   try {
-    claims = await verifyNexusEventTypesToken(
-      token,
-      key,
-      bodySha256,
-      NEXUS_AGENDA_IA_AUDIENCE
-    );
+    claims = await verifyNexusEventTypesToken(token, key, bodySha256, NEXUS_AGENDA_IA_AUDIENCE);
   } catch {
     return reply({ error: "invalid_token" }, 401);
   }
@@ -66,13 +69,18 @@ async function handler(req: NextRequest) {
     return reply({ error: "bad_request" }, 400);
   }
   const parsed = nexusAgendaIaInputSchema.safeParse(json);
-  if (!parsed.success) return reply({ error: "bad_request" }, 400);
+  const clinicalParsed = clinicalReturnInputSchema.safeParse(json);
+  const commonParsed = commonAppointmentInputSchema.safeParse(json);
+  if (!parsed.success && !clinicalParsed.success && !commonParsed.success)
+    return reply({ error: "bad_request" }, 400);
+  if ((clinicalParsed.success || commonParsed.success) && (!claims.tenantId || !claims.workspaceKey)) {
+    return reply({ error: "invalid_token" }, 401);
+  }
 
   try {
     await consumeJti(claims.jti, claims.exp);
   } catch (e) {
-    if (e instanceof NexusSsoJtiReusedError)
-      return reply({ error: "invalid_token" }, 401);
+    if (e instanceof NexusSsoJtiReusedError) return reply({ error: "invalid_token" }, 401);
     throw e;
   }
 
@@ -82,18 +90,40 @@ async function handler(req: NextRequest) {
       email: claims.email,
       name: claims.name,
     });
-    await checkRateLimitAndThrowError({ rateLimitingType: "common", identifier: `nexusAgendaIa:${owner.id}` });
-    const result = await runNexusAgendaIaOp(
-      owner.id,
-      parsed.data,
-      createAgendaIaDeps()
-    );
+    await checkRateLimitAndThrowError({
+      rateLimitingType: "common",
+      identifier: `nexusAgendaIa:${owner.id}`,
+    });
+    let result: Record<string, unknown>;
+    if (clinicalParsed.success) {
+      const tenantId = claims.tenantId;
+      const workspaceKey = claims.workspaceKey;
+      if (!tenantId || !workspaceKey) return reply({ error: "invalid_token" }, 401);
+      result = await runClinicalReturnOp(
+        { ownerId: owner.id, tenantId, workspaceKey },
+        clinicalParsed.data,
+        createClinicalReturnDeps()
+      );
+    } else if (commonParsed.success) {
+      const tenantId = claims.tenantId;
+      const workspaceKey = claims.workspaceKey;
+      if (!tenantId || !workspaceKey) return reply({ error: "invalid_token" }, 401);
+      result = await runCommonAppointmentOp(
+        { ownerId: owner.id, tenantId, workspaceKey },
+        commonParsed.data,
+        createCommonAppointmentDeps()
+      );
+    } else if (parsed.success) {
+      result = await runNexusAgendaIaOp(owner.id, parsed.data, createAgendaIaDeps());
+    } else {
+      return reply({ error: "bad_request" }, 400);
+    }
     return reply(result as Record<string, unknown>, 200);
   } catch (e) {
-    if (e instanceof NexusSsoEmailConflictError)
-      return reply({ error: "agenda_email_conflict" }, 409);
-    if (e instanceof NexusAgendaIaError)
-      return reply({ error: e.code }, e.status);
+    if (e instanceof NexusSsoEmailConflictError) return reply({ error: "agenda_email_conflict" }, 409);
+    if (e instanceof NexusAgendaIaError) return reply({ error: e.code }, e.status);
+    if (e instanceof ClinicalReturnError) return reply({ error: e.code }, e.status);
+    if (e instanceof CommonAppointmentError) return reply({ error: e.code }, e.status);
     // Limite de taxa estourou antes de qualquer escrita: 429 proprio, para o Nexus saber que nada foi gravado.
     if ((e as { statusCode?: unknown })?.statusCode === 429) return reply({ error: "rate_limited" }, 429);
     throw e;

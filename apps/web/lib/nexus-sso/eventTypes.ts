@@ -9,7 +9,7 @@ import { Prisma } from "@calcom/prisma/client";
 import { jwtVerify, type KeyLike } from "jose";
 import { z } from "zod";
 import { NEXUS_EVENT_TYPES_AUDIENCE, NEXUS_SSO_ISSUER, NEXUS_SSO_MAX_TOKEN_TTL_SECONDS } from "./config";
-import { webhookFor, WEBHOOK_TRIGGERS } from "./teamEventTypes";
+import { WEBHOOK_TRIGGERS, webhookFor } from "./teamEventTypes";
 import { NexusSsoTokenError } from "./verifyToken";
 
 export type NexusEventTypesClaims = {
@@ -37,7 +37,10 @@ export async function verifyNexusEventTypesToken(
       issuer: NEXUS_SSO_ISSUER,
       audience,
     });
-    const { sub, email, name, jti, iat, exp, bsh, tenantId, workspaceKey } = payload;
+    const { sub, email, name, jti, iat, exp, bsh } = payload;
+    // O emissor canonico do Nexus usa snake_case; camelCase continua aceito durante a transicao.
+    const tenantId = payload.tenant_id ?? payload.tenantId;
+    const workspaceKey = payload.location_id ?? payload.workspaceKey;
     if (typeof sub !== "string" || !sub) throw new NexusSsoTokenError("sub");
     if (typeof email !== "string" || !email.includes("@")) throw new NexusSsoTokenError("email");
     if (typeof jti !== "string" || !jti) throw new NexusSsoTokenError("jti");
@@ -46,7 +49,10 @@ export async function verifyNexusEventTypesToken(
     if (typeof bsh !== "string" || bsh !== bodySha256) throw new NexusSsoTokenError("bsh");
     const hasAnyScope = tenantId !== undefined || workspaceKey !== undefined;
     let scope: { tenantId: string; workspaceKey: string } | null = null;
-    if (hasAnyScope && (typeof tenantId !== "string" || !tenantId || typeof workspaceKey !== "string" || !workspaceKey)) {
+    if (
+      hasAnyScope &&
+      (typeof tenantId !== "string" || !tenantId || typeof workspaceKey !== "string" || !workspaceKey)
+    ) {
       throw new NexusSsoTokenError("scope");
     }
     if (typeof tenantId === "string" && tenantId && typeof workspaceKey === "string" && workspaceKey) {
@@ -91,8 +97,12 @@ export const nexusEventTypeInputSchema = z
 export type NexusEventTypeInput = z.infer<typeof nexusEventTypeInputSchema>;
 
 /** Escopo da conta quando o corpo traz os dois campos; null para corpo antigo. */
-export function eventTypeScopeOf(input: NexusEventTypeInput): { tenantId: string; workspaceKey: string } | null {
-  return input.tenantId && input.workspaceKey ? { tenantId: input.tenantId, workspaceKey: input.workspaceKey } : null;
+export function eventTypeScopeOf(
+  input: NexusEventTypeInput
+): { tenantId: string; workspaceKey: string } | null {
+  return input.tenantId && input.workspaceKey
+    ? { tenantId: input.tenantId, workspaceKey: input.workspaceKey }
+    : null;
 }
 
 /**
@@ -120,7 +130,9 @@ export async function ensureNexusEventTypeWebhook(
     }
     return;
   }
-  await prisma.webhook.create({ data: { ...data, id: randomUUID(), eventType: { connect: { id: eventTypeId } } } });
+  await prisma.webhook.create({
+    data: { ...data, id: randomUUID(), eventType: { connect: { id: eventTypeId } } },
+  });
 }
 
 /**

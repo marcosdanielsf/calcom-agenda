@@ -1,0 +1,82 @@
+import prisma from "@calcom/prisma";
+import { Prisma } from "@calcom/prisma/client";
+
+export function professionalBookingLockKey(ownerId: number): string {
+  return `nexus-agenda-professional:${ownerId}`;
+}
+
+export function clinicalMappedIndividualOwner(eventType: {
+  userId: number | null;
+  teamId: number | null;
+  schedulingType: string | null;
+  seatsPerTimeSlot: number | null;
+  metadata: unknown;
+}): number | null {
+  if (
+    !eventType.userId ||
+    eventType.teamId !== null ||
+    eventType.schedulingType !== null ||
+    eventType.seatsPerTimeSlot !== null ||
+    !eventType.metadata ||
+    typeof eventType.metadata !== "object" ||
+    Array.isArray(eventType.metadata) ||
+    typeof (eventType.metadata as Record<string, unknown>).nexusServiceId !== "string" ||
+    !(eventType.metadata as Record<string, string>).nexusServiceId.trim()
+  ) {
+    return null;
+  }
+  return eventType.userId;
+}
+
+export async function withClinicalMappedProfessionalLock<T>(
+  eventTypeId: unknown,
+  action: () => Promise<T>
+): Promise<T> {
+  if (!Number.isInteger(eventTypeId) || Number(eventTypeId) <= 0) return action();
+  const eventType = await prisma.eventType.findUnique({
+    where: { id: Number(eventTypeId) },
+    select: {
+      userId: true,
+      teamId: true,
+      schedulingType: true,
+      seatsPerTimeSlot: true,
+      metadata: true,
+    },
+  });
+  if (!eventType) return action();
+  const ownerId = clinicalMappedIndividualOwner(eventType);
+  return ownerId ? withProfessionalBookingLock(ownerId, action) : action();
+}
+
+export async function withProfessionalBookingLock<T>(ownerId: number, action: () => Promise<T>): Promise<T> {
+  return prisma.$transaction(
+    async (tx) => {
+      const lockKey = professionalBookingLockKey(ownerId);
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+      return action();
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      maxWait: 10_000,
+      timeout: 30_000,
+    }
+  );
+}
+
+export async function hasProfessionalBookingConflict(input: {
+  ownerId: number;
+  start: Date;
+  end: Date;
+  excludeUid?: string;
+}): Promise<boolean> {
+  const count = await prisma.booking.count({
+    where: {
+      userId: input.ownerId,
+      status: { in: ["ACCEPTED", "PENDING"] },
+      startTime: { lt: input.end },
+      endTime: { gt: input.start },
+      ...(input.excludeUid ? { uid: { not: input.excludeUid } } : {}),
+    },
+  });
+  return count > 0;
+}

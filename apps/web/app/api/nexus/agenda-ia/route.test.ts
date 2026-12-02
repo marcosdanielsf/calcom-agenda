@@ -1,0 +1,151 @@
+// @vitest-environment node
+// Atualizado: 2026-12-02 15:16 BRT. Contrato HTTP real do retorno clínico correlacionado.
+
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ClinicalReturnBooking, ClinicalReturnDeps } from "@lib/nexus-sso/clinicalReturn";
+
+const mocks = vi.hoisted(() => ({
+  claims: {
+    sub: "nexus-user-1",
+    email: "doctor@example.test",
+    name: "Doctor",
+    jti: "jti-1",
+    exp: Math.floor(Date.now() / 1000) + 30,
+    tenantId: "tenant-1",
+    workspaceKey: "location-1",
+  } as Record<string, unknown>,
+  clinicalDeps: null as ClinicalReturnDeps | null,
+}));
+
+vi.mock("@calcom/lib/checkRateLimitAndThrowError", () => ({ checkRateLimitAndThrowError: vi.fn() }));
+vi.mock("@calcom/lib/logger", () => ({
+  default: { getSubLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }) },
+}));
+vi.mock("@calcom/lib/nexus-booking/server", () => ({ usesNexusBooking: () => false }));
+vi.mock("@lib/nexus-sso/agendaIaDeps", () => ({
+  createAgendaIaDeps: vi.fn(),
+  createCommonAppointmentDeps: vi.fn(),
+  createClinicalReturnDeps: () => mocks.clinicalDeps,
+}));
+vi.mock("@lib/nexus-sso/provision", () => ({
+  consumeJti: vi.fn(),
+  resolveNexusUser: vi.fn(async () => ({ id: 71 })),
+  NexusSsoEmailConflictError: class NexusSsoEmailConflictError extends Error {},
+  NexusSsoJtiReusedError: class NexusSsoJtiReusedError extends Error {},
+}));
+vi.mock("@lib/nexus-sso/verifyToken", () => ({ importNexusPublicKey: vi.fn(async () => ({})) }));
+vi.mock("@lib/nexus-sso/eventTypes", () => ({
+  verifyNexusEventTypesToken: vi.fn(async () => mocks.claims),
+}));
+
+import { POST } from "./route";
+
+const START = "2026-12-10T13:00:00.000Z";
+const END = "2026-12-10T13:30:00.000Z";
+
+function deps(): ClinicalReturnDeps {
+  let metadata: Record<string, string> | null = null;
+  const persisted = (): ClinicalReturnBooking => ({
+    uid: "booking-uid-12345678",
+    startTime: START,
+    endTime: END,
+    createdAt: "2026-12-02T12:00:00.000Z",
+    eventTypeId: 11,
+    status: "accepted",
+    metadata,
+  });
+  return {
+    resolveEventType: vi.fn(async () => ({ id: 11, lengthMinutes: 30 })),
+    slots: vi.fn(async () => [START]),
+    withClinicalReturnLock: vi.fn(async (_input, action) => action()),
+    findByRequest: vi.fn(async () => null),
+    findLatest: vi.fn(async () => null),
+    findByUid: vi.fn(async () => persisted()),
+    hasProfessionalConflict: vi.fn(async () => false),
+    createBooking: vi.fn(async (input) => {
+      metadata = input.metadata;
+      return { uid: persisted().uid };
+    }),
+    now: () => new Date("2026-12-02T12:00:00.000Z"),
+  };
+}
+
+function input(extra: Record<string, unknown> = {}) {
+  return {
+    op: "book_clinical_return",
+    correlationId: "ret_01KB6Q3X9Y0ABCDEF123456789",
+    requestId: "req_01KB6Q49E50ABCDEF123456789",
+    start: START,
+    timeZone: "America/Sao_Paulo",
+    binding: {
+      serviceRef: "service-return",
+      practitionerRef: "practitioner-ana",
+      durationMinutes: 30,
+      authorizedDate: "2026-12-10",
+      attendee: { name: "Ana", email: "ana@example.test" },
+    },
+    ...extra,
+  };
+}
+
+async function call(body: unknown) {
+  return POST(
+    new NextRequest("https://agenda.socialfy.me/api/nexus/agenda-ia", {
+      method: "POST",
+      headers: { authorization: "Bearer signed", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  );
+}
+
+beforeEach(() => {
+  vi.stubEnv("NEXUS_AGENDA_SSO_PUBLIC_KEY", "public-key");
+  mocks.clinicalDeps = deps();
+  mocks.claims = {
+    sub: "nexus-user-1",
+    email: "doctor@example.test",
+    name: "Doctor",
+    jti: crypto.randomUUID(),
+    exp: Math.floor(Date.now() / 1000) + 30,
+    tenantId: "tenant-1",
+    workspaceKey: "location-1",
+  };
+});
+
+afterEach(() => vi.unstubAllEnvs());
+
+describe("POST /api/nexus/agenda-ia, retorno clínico", () => {
+  it("executa o contrato real e devolve o recibo persistido", async () => {
+    const response = await call(input());
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      uid: "booking-uid-12345678",
+      operation: "booked",
+      status: "accepted",
+      replayed: false,
+      start: START,
+      end: END,
+    });
+    expect(mocks.clinicalDeps?.createBooking).toHaveBeenCalledTimes(1);
+  });
+
+  it("mapeia conflito do domínio sem transformar em erro genérico", async () => {
+    if (!mocks.clinicalDeps) throw new Error("deps ausentes");
+    mocks.clinicalDeps.hasProfessionalConflict = vi.fn(async () => true);
+    const response = await call(input());
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({ error: "slot_unavailable" });
+  });
+
+  it("recusa contrato extra e token sem escopo antes da escrita", async () => {
+    const invalid = await call(input({ patientId: "PAT-1" }));
+    expect(invalid.status).toBe(400);
+    expect(mocks.clinicalDeps?.createBooking).not.toHaveBeenCalled();
+
+    mocks.claims = { ...mocks.claims, workspaceKey: undefined };
+    const unscoped = await call(input());
+    expect(unscoped.status).toBe(401);
+    expect(mocks.clinicalDeps?.createBooking).not.toHaveBeenCalled();
+  });
+});
