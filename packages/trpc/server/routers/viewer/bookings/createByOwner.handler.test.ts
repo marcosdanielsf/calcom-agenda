@@ -5,6 +5,8 @@ import { ZCreateByOwnerInputSchema } from "./createByOwner.schema";
 
 const mockFindUnique = vi.fn();
 const mockCreateBooking = vi.fn();
+const mockProfessionalLock = vi.fn(async (_ownerId: number, action: () => Promise<unknown>) => action());
+const mockProfessionalConflict = vi.fn();
 
 vi.mock("@calcom/prisma", () => ({
   prisma: { eventType: { findUnique: (...args: unknown[]) => mockFindUnique(...args) } },
@@ -12,6 +14,11 @@ vi.mock("@calcom/prisma", () => ({
 }));
 vi.mock("@calcom/features/bookings/di/RegularBookingService.container", () => ({
   getRegularBookingService: () => ({ createBooking: mockCreateBooking }),
+}));
+vi.mock("@calcom/features/bookings/lib/professionalBookingLock", () => ({
+  withProfessionalBookingLock: (ownerId: number, action: () => Promise<unknown>) =>
+    mockProfessionalLock(ownerId, action),
+  hasProfessionalBookingConflict: (input: unknown) => mockProfessionalConflict(input),
 }));
 const mockRateLimit = vi.fn();
 vi.mock("@calcom/lib/checkRateLimitAndThrowError", () => ({
@@ -39,16 +46,25 @@ describe("createByOwnerHandler", () => {
     mockCreateBooking.mockResolvedValue({ uid: "abc", id: 99 });
     mockRateLimit.mockReset();
     mockRateLimit.mockResolvedValue(undefined);
+    mockProfessionalLock.mockClear();
+    mockProfessionalConflict.mockReset();
+    mockProfessionalConflict.mockResolvedValue(false);
     mockUsesNexusBooking.mockReturnValue(false);
   });
 
-  it("dono do tipo cria a reserva sem trava de disponibilidade nem de limite", async () => {
+  it("dono cria sob trava compartilhada e preserva os demais bypasses do fluxo", async () => {
     mockFindUnique.mockResolvedValue({ id: 7, userId: 42 });
 
     const result = await createByOwnerHandler({ ctx, input });
 
     expect(result).toEqual({ uid: "abc", id: 99 });
     expect(mockCreateBooking).toHaveBeenCalledTimes(1);
+    expect(mockProfessionalLock).toHaveBeenCalledWith(42, expect.any(Function));
+    expect(mockProfessionalConflict).toHaveBeenCalledWith({
+      ownerId: 42,
+      start: new Date(input.start),
+      end: new Date(input.end),
+    });
     const call = mockCreateBooking.mock.calls[0][0];
     expect(call.bookingMeta).toMatchObject({
       userId: 42,
@@ -73,6 +89,17 @@ describe("createByOwnerHandler", () => {
         notes: "Primeira consulta",
       },
     });
+  });
+
+  it("recusa sobreposição antes de chamar o serviço de reserva", async () => {
+    mockFindUnique.mockResolvedValue({ id: 7, userId: 42 });
+    mockProfessionalConflict.mockResolvedValue(true);
+
+    await expect(createByOwnerHandler({ ctx, input })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "professional_slot_unavailable",
+    });
+    expect(mockCreateBooking).not.toHaveBeenCalled();
   });
 
   it("tipo de equipe (sem dono pessoal) é recusado mesmo para o anfitrião", async () => {

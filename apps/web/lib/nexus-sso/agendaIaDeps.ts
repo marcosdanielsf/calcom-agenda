@@ -2,6 +2,11 @@
 // Imports tardios: carregar o servico de reserva no topo puxaria a cadeia inteira de apps.
 
 import dayjs from "@calcom/dayjs";
+import {
+  hasProfessionalBookingConflict,
+  professionalBookingLockKey,
+  withProfessionalBookingLock,
+} from "@calcom/features/bookings/lib/professionalBookingLock";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
 import type { AgendaIaBooking, AgendaIaDeps } from "./agendaIa";
@@ -19,8 +24,8 @@ export function createAgendaIaDeps(): AgendaIaDeps {
       const row = await prisma.eventType.findUnique({ where: { id: eventTypeId }, select: { length: true } });
       return row?.length ?? null;
     },
-    withProfessionalLock,
-    hasProfessionalConflict,
+    withProfessionalLock: withProfessionalBookingLock,
+    hasProfessionalConflict: hasProfessionalBookingConflict,
     async slots(input) {
       const { getAvailableSlotsService } = await import("@calcom/features/di/containers/AvailableSlots");
       const result = await getAvailableSlotsService().getAvailableSlots({
@@ -149,39 +154,6 @@ function metadataStrings(value: Prisma.JsonValue | null): Record<string, string>
   return Object.fromEntries(entries);
 }
 
-async function withProfessionalLock<T>(ownerId: number, action: () => Promise<T>): Promise<T> {
-  return prisma.$transaction(
-    async (tx) => {
-      const lockKey = `nexus-agenda-professional:${ownerId}`;
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
-      return action();
-    },
-    {
-      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      maxWait: 10_000,
-      timeout: 30_000,
-    }
-  );
-}
-
-async function hasProfessionalConflict(input: {
-  ownerId: number;
-  start: Date;
-  end: Date;
-  excludeUid?: string;
-}): Promise<boolean> {
-  const count = await prisma.booking.count({
-    where: {
-      userId: input.ownerId,
-      status: { in: ["ACCEPTED", "PENDING"] },
-      startTime: { lt: input.end },
-      endTime: { gt: input.start },
-      ...(input.excludeUid ? { uid: { not: input.excludeUid } } : {}),
-    },
-  });
-  return count > 0;
-}
-
 const clinicalBookingSelect = {
   uid: true,
   startTime: true,
@@ -248,7 +220,7 @@ export function createClinicalReturnDeps(): ClinicalReturnDeps {
     async withClinicalReturnLock(input, action) {
       const lockKeys = [
         `nexus-agenda-correlation:${input.tenantId}:${input.workspaceKey}:${input.correlationId}`,
-        `nexus-agenda-professional:${input.ownerId}`,
+        professionalBookingLockKey(input.ownerId),
       ].sort();
       return prisma.$transaction(
         async (tx) => {
@@ -298,7 +270,7 @@ export function createClinicalReturnDeps(): ClinicalReturnDeps {
       const row = await prisma.booking.findUnique({ where: { uid }, select: clinicalBookingSelect });
       return row ? toClinicalBooking(row) : null;
     },
-    hasProfessionalConflict,
+    hasProfessionalConflict: hasProfessionalBookingConflict,
     async createBooking(input) {
       const { getRegularBookingService } = await import(
         "@calcom/features/bookings/di/RegularBookingService.container"
@@ -389,8 +361,8 @@ export function createCommonAppointmentDeps(): CommonAppointmentDeps {
         .flat()
         .map((slot) => slot.time);
     },
-    withProfessionalLock,
-    hasProfessionalConflict,
+    withProfessionalLock: withProfessionalBookingLock,
+    hasProfessionalConflict: hasProfessionalBookingConflict,
     async findByRequest(input) {
       const row = await prisma.booking.findFirst({
         where: {

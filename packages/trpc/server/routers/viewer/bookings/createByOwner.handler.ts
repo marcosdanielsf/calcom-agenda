@@ -1,7 +1,12 @@
 // Criado: 2026-10-13 22:3x BRT. O dono do tipo de agendamento (tipo pessoal) cria uma reserva de dentro
-// da agenda, como no Google Agenda: sem trava de disponibilidade, de limite de reservas nem de antecedência.
+// da agenda, como no Google Agenda: ignora janelas/limites do serviço, mas participa da trava compartilhada
+// por profissional para não sobrepor uma reserva clínica criada ao mesmo tempo por outro caminho.
 // O cliente recebe os mesmos e-mails e o evento vai para o calendário conectado como qualquer reserva.
 import type { CreateRegularBookingData } from "@calcom/features/bookings/lib/dto/types";
+import {
+  hasProfessionalBookingConflict,
+  withProfessionalBookingLock,
+} from "@calcom/features/bookings/lib/professionalBookingLock";
 import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowError";
 import { usesNexusBooking } from "@calcom/lib/nexus-booking/server";
 import { prisma } from "@calcom/prisma";
@@ -64,16 +69,26 @@ export async function createByOwnerHandler({ ctx, input }: CreateByOwnerOptions)
   const { getRegularBookingService } = await import(
     "@calcom/features/bookings/di/RegularBookingService.container"
   );
-  const booking = await getRegularBookingService().createBooking({
-    bookingData,
-    bookingMeta: {
-      userId: ctx.user.id,
-      hostname: ctx.req?.headers?.host ?? "",
-      skipAvailabilityCheck: true,
-      skipEventLimitsCheck: true,
-      isOwnerBooking: true,
-    },
-  });
+  return withProfessionalBookingLock(ctx.user.id, async () => {
+    const conflict = await hasProfessionalBookingConflict({
+      ownerId: ctx.user.id,
+      start: new Date(input.start),
+      end: new Date(input.end),
+    });
+    if (conflict) {
+      throw new TRPCError({ code: "CONFLICT", message: "professional_slot_unavailable" });
+    }
+    const booking = await getRegularBookingService().createBooking({
+      bookingData,
+      bookingMeta: {
+        userId: ctx.user.id,
+        hostname: ctx.req?.headers?.host ?? "",
+        skipAvailabilityCheck: true,
+        skipEventLimitsCheck: true,
+        isOwnerBooking: true,
+      },
+    });
 
-  return { uid: booking.uid ?? null, id: booking.id ?? null };
+    return { uid: booking.uid ?? null, id: booking.id ?? null };
+  });
 }
