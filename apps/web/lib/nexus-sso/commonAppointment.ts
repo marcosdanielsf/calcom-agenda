@@ -47,6 +47,7 @@ export const commonAppointmentInputSchema = z.discriminatedUnion("op", [
     .object({
       op: z.literal("book_appointment"),
       requestId: opaqueId,
+      idempotencyRef: opaqueId,
       start: isoDate,
       timeZone,
       binding: binding.extend({ attendee }),
@@ -56,6 +57,7 @@ export const commonAppointmentInputSchema = z.discriminatedUnion("op", [
     .object({
       op: z.literal("reschedule_appointment"),
       requestId: opaqueId,
+      idempotencyRef: opaqueId,
       bookingUid: opaqueId,
       start: isoDate,
       timeZone,
@@ -66,6 +68,7 @@ export const commonAppointmentInputSchema = z.discriminatedUnion("op", [
     .object({
       op: z.literal("cancel_appointment"),
       requestId: opaqueId,
+      idempotencyRef: opaqueId,
       bookingUid: opaqueId,
       reason: z.string().max(500).optional(),
     })
@@ -149,10 +152,15 @@ function fingerprint(
   scope: CommonAppointmentScope,
   input: Exclude<CommonAppointmentInput, { op: "appointment_slots" }>
 ) {
+  // O uid muda quando A vira B. A referência opaca vem do motor clínico e prende o receipt
+  // ao operador/location/paciente/consulta/op/start autorizados sem confiar no navegador.
+  const stableInput = input.op === "book_appointment"
+    ? input
+    : Object.fromEntries(Object.entries(input).filter(([key]) => key !== "bookingUid"));
   return createHash("sha256")
     .update(
       JSON.stringify({
-        ...input,
+        ...stableInput,
         ownerId: scope.ownerId,
         tenantId: scope.tenantId,
         workspaceKey: scope.workspaceKey,
@@ -287,6 +295,10 @@ export async function runCommonAppointmentOp(
         !current.attendee)
     )
       throw new CommonAppointmentError("not_found", 404);
+    // Sem receipt não transformamos uma repetição tardia num segundo A→B/B→C. O metadata do
+    // booking é o ledger durável e segue a retenção nativa da própria reserva, sem TTL paralelo.
+    if (current && current.startTime === start)
+      throw new CommonAppointmentError("request_conflict", 409);
     if (
       await deps.hasProfessionalConflict({
         ownerId: scope.ownerId,
