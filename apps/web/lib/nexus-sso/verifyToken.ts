@@ -47,7 +47,7 @@ export async function verifyNexusToken(token: string, key: KeyLike): Promise<Nex
       workspace.length <= 100
         ? { tenantId: tenant, workspaceKey: workspace }
         : null;
-    const team =
+    const team: NexusSsoClaims["team"] =
       typeof tenant_id === "string" &&
       UUID_RE.test(tenant_id) &&
       typeof location_id === "string" &&
