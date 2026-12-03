@@ -52,7 +52,8 @@ export async function withProfessionalBookingLock<T>(ownerId: number, action: ()
   return prisma.$transaction(
     async (tx) => {
       const lockKey = professionalBookingLockKey(ownerId);
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+      // ::text: a funcao devolve void e o $queryRaw do Prisma nao desserializa void (500 em toda reserva).
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
       return action();
     },
     {
