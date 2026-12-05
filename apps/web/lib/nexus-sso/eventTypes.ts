@@ -84,6 +84,9 @@ export const nexusEventTypeInputSchema = z
     position: z.number().int().min(0).max(100000),
     // Vagas por horario (reserva em grupo). Ausente = nao mexe; nulo = volta a um cliente por horario.
     seatsPerTimeSlot: z.number().int().min(2).max(100).nullable().optional(),
+    // Atendimento em domicilio: true garante a pergunta obrigatoria de endereco na reserva, false
+    // tira essa pergunta, ausente = nao mexe nas perguntas (Nexus antigo).
+    requireServiceAddress: z.boolean().optional(),
     // Conta (tenant + subconta) da pagina que criou o servico. Quando vem, a reserva do tipo avisa o
     // Nexus no endereco escopado dessa conta; ausente = comportamento antigo (conta fixa do Nexus).
     tenantId: z.string().uuid().optional(),
@@ -168,6 +171,51 @@ export async function ensureNexusUserWebhook(
 // A Agenda ordena por `position` decrescente; no Nexus a ordem 0 vem primeiro.
 const POSITION_TOPO = 100000;
 
+// Nome da pergunta: o Nexus le a resposta em payload.responses.serviceAddress.value no webhook.
+export const SERVICE_ADDRESS_FIELD_NAME = "serviceAddress";
+const SERVICE_ADDRESS_DEFAULT_LABEL = "Endereço do atendimento";
+
+type BookingFieldItem = Record<string, unknown>;
+
+/**
+ * Devolve a lista de `bookingFields` a gravar, ou null quando nada muda. Mexe so na pergunta
+ * `serviceAddress`: as outras perguntas do dono e os campos de sistema ficam como estao. Os campos de
+ * sistema (nome, e-mail, telefone...) nao precisam estar na lista gravada: toda leitura do cal.com passa
+ * por getBookingFieldsWithSystemFields, que acrescenta os que faltam.
+ */
+export function bookingFieldsWithServiceAddress(
+  current: unknown,
+  requireServiceAddress: boolean
+): Prisma.InputJsonObject[] | null {
+  const fields: BookingFieldItem[] = Array.isArray(current)
+    ? current.filter((f): f is BookingFieldItem => typeof f === "object" && f !== null)
+    : [];
+  const index = fields.findIndex((f) => f.name === SERVICE_ADDRESS_FIELD_NAME);
+  if (!requireServiceAddress) {
+    if (index === -1) return null;
+    return fields.filter((_, i) => i !== index) as Prisma.InputJsonObject[];
+  }
+  if (index === -1) {
+    return [
+      ...fields,
+      {
+        name: SERVICE_ADDRESS_FIELD_NAME,
+        type: "address",
+        label: SERVICE_ADDRESS_DEFAULT_LABEL,
+        required: true,
+        hidden: false,
+        editable: "user",
+        sources: [{ id: "user", type: "user", label: "User", fieldRequired: true }],
+      },
+    ] as Prisma.InputJsonObject[];
+  }
+  const found = fields[index];
+  if (found.required === true && found.hidden !== true) return null;
+  // Mantem o rotulo e o resto que o dono editou: so garante obrigatoria e visivel.
+  const next = fields.map((f, i) => (i === index ? { ...f, required: true, hidden: false } : f));
+  return next as Prisma.InputJsonObject[];
+}
+
 function isUniqueViolation(e: unknown): boolean {
   return typeof e === "object" && e !== null && (e as { code?: unknown }).code === "P2002";
 }
@@ -182,7 +230,7 @@ export async function upsertNexusEventType(
   userId: number,
   input: NexusEventTypeInput
 ): Promise<{ eventTypeId: number; slug: string }> {
-  const select = { id: true, slug: true } as const;
+  const select = { id: true, slug: true, bookingFields: true } as const;
   let existing = input.eventTypeId
     ? await prisma.eventType.findFirst({ where: { id: input.eventTypeId, userId }, select })
     : null;
@@ -212,8 +260,14 @@ export async function upsertNexusEventType(
             requiresConfirmation: false,
           }),
   };
+  // Ausente = nao toca nas perguntas (compatibilidade com o Nexus que nao manda o campo).
+  const bookingFields =
+    input.requireServiceAddress === undefined
+      ? null
+      : bookingFieldsWithServiceAddress(existing?.bookingFields ?? null, input.requireServiceAddress);
+  const withFields = bookingFields ? { ...data, bookingFields } : data;
   if (existing) {
-    const updated = await prisma.eventType.update({ where: { id: existing.id }, data, select });
+    const updated = await prisma.eventType.update({ where: { id: existing.id }, data: withFields, select });
     return { eventTypeId: updated.id, slug: updated.slug };
   }
   const base = slugify(input.title) || "servico";
@@ -222,7 +276,7 @@ export async function upsertNexusEventType(
     try {
       const created = await prisma.eventType.create({
         data: {
-          ...data,
+          ...withFields,
           slug,
           locations: [],
           metadata: { nexusServiceId: input.nexusServiceId },

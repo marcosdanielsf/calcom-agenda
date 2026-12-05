@@ -322,3 +322,96 @@ describe("POST /api/nexus/event-types, webhook escopado da conta da pagina", () 
     expect(prismaMock.webhook.create).not.toHaveBeenCalled();
   });
 });
+
+describe("POST /api/nexus/event-types, endereco do atendimento", () => {
+  const pergunta = {
+    name: "serviceAddress",
+    type: "address",
+    label: "Endereço do atendimento",
+    required: true,
+    hidden: false,
+    editable: "user",
+    sources: [{ id: "user", type: "user", label: "User", fieldRequired: true }],
+  };
+  const doDono = { name: "pet", type: "text", label: "Nome do pet", required: false, editable: "user" };
+  const doSistema = { name: "email", type: "email", defaultLabel: "email_address", editable: "system-but-optional" };
+
+  const dadosDoUpdate = () => (prismaMock.eventType.update.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+
+  it("true na criacao grava a pergunta obrigatoria de endereco", async () => {
+    const res = await okCall({ requireServiceAddress: true });
+    expect(res.status).toBe(200);
+    const args = prismaMock.eventType.create.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(args.data.bookingFields).toEqual([pergunta]);
+  });
+
+  it("true preserva as perguntas do dono e as de sistema", async () => {
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [doSistema, doDono],
+    } as never);
+    await okCall({ eventTypeId: 7, requireServiceAddress: true });
+    expect(dadosDoUpdate().bookingFields).toEqual([doSistema, doDono, pergunta]);
+  });
+
+  it("true de novo nao duplica nem troca o rotulo editado pelo dono", async () => {
+    const editada = { ...pergunta, label: "Onde fica o pet?" };
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [doDono, editada],
+    } as never);
+    await okCall({ eventTypeId: 7, requireServiceAddress: true });
+    expect(dadosDoUpdate()).not.toHaveProperty("bookingFields");
+  });
+
+  it("true religa a pergunta que estava oculta ou opcional, sem mexer no rotulo", async () => {
+    const frouxa = { ...pergunta, label: "Onde fica o pet?", required: false, hidden: true };
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [frouxa, doDono],
+    } as never);
+    await okCall({ eventTypeId: 7, requireServiceAddress: true });
+    expect(dadosDoUpdate().bookingFields).toEqual([{ ...frouxa, required: true, hidden: false }, doDono]);
+  });
+
+  it("false remove so a pergunta de endereco", async () => {
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [doSistema, pergunta, doDono],
+    } as never);
+    await okCall({ eventTypeId: 7, requireServiceAddress: false });
+    expect(dadosDoUpdate().bookingFields).toEqual([doSistema, doDono]);
+  });
+
+  it("false sem a pergunta nao grava nada", async () => {
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [doDono],
+    } as never);
+    await okCall({ eventTypeId: 7, requireServiceAddress: false });
+    expect(dadosDoUpdate()).not.toHaveProperty("bookingFields");
+  });
+
+  it("ausente (Nexus antigo) nao toca nas perguntas, nem na criacao nem na atualizacao", async () => {
+    await okCall();
+    const criado = prismaMock.eventType.create.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(criado.data).not.toHaveProperty("bookingFields");
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [doDono, pergunta],
+    } as never);
+    await okCall({ eventTypeId: 7 });
+    expect(dadosDoUpdate()).not.toHaveProperty("bookingFields");
+  });
+
+  it("requireServiceAddress que nao e booleano responde 400", async () => {
+    expect((await okCall({ requireServiceAddress: "sim" })).status).toBe(400);
+    expect(prismaMock.eventType.create).not.toHaveBeenCalled();
+  });
+});
