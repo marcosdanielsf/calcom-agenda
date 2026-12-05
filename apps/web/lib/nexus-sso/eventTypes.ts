@@ -177,11 +177,28 @@ const SERVICE_ADDRESS_DEFAULT_LABEL = "Endereço do atendimento";
 
 type BookingFieldItem = Record<string, unknown>;
 
+// Servico de campo precisa de telefone para virar visita: a pergunta de sistema passa a obrigatoria e visivel.
+const PHONE_FIELD_NAME = "attendeePhoneNumber";
+const REQUIRED_PHONE_FIELD: BookingFieldItem = {
+  defaultLabel: "phone_number",
+  type: "phone",
+  name: PHONE_FIELD_NAME,
+  required: true,
+  hidden: false,
+  editable: "system-but-optional",
+  sources: [{ label: "Default", id: "default", type: "default" }],
+};
+
+function isRequiredAndVisible(field: BookingFieldItem | undefined): boolean {
+  return Boolean(field) && field?.required === true && field?.hidden !== true;
+}
+
 /**
  * Devolve a lista de `bookingFields` a gravar, ou null quando nada muda. Mexe so na pergunta
- * `serviceAddress`: as outras perguntas do dono e os campos de sistema ficam como estao. Os campos de
- * sistema (nome, e-mail, telefone...) nao precisam estar na lista gravada: toda leitura do cal.com passa
- * por getBookingFieldsWithSystemFields, que acrescenta os que faltam.
+ * `serviceAddress` e, quando ela e pedida, garante o telefone obrigatorio e visivel logo antes dela:
+ * as outras perguntas do dono e os demais campos de sistema ficam como estao. Os campos de sistema
+ * que faltam na lista gravada sao acrescentados na leitura por getBookingFieldsWithSystemFields.
+ * Desligar remove so o endereco: o telefone fica como esta, porque o dono pode querer mante-lo.
  */
 export function bookingFieldsWithServiceAddress(
   current: unknown,
@@ -195,24 +212,29 @@ export function bookingFieldsWithServiceAddress(
     if (index === -1) return null;
     return fields.filter((_, i) => i !== index) as Prisma.InputJsonObject[];
   }
-  if (index === -1) {
-    return [
-      ...fields,
-      {
-        name: SERVICE_ADDRESS_FIELD_NAME,
-        type: "address",
-        label: SERVICE_ADDRESS_DEFAULT_LABEL,
-        required: true,
-        hidden: false,
-        editable: "user",
-        sources: [{ id: "user", type: "user", label: "User", fieldRequired: true }],
-      },
-    ] as Prisma.InputJsonObject[];
-  }
-  const found = fields[index];
-  if (found.required === true && found.hidden !== true) return null;
-  // Mantem o rotulo e o resto que o dono editou: so garante obrigatoria e visivel.
-  const next = fields.map((f, i) => (i === index ? { ...f, required: true, hidden: false } : f));
+  const phone = fields.find((f) => f.name === PHONE_FIELD_NAME);
+  if (isRequiredAndVisible(fields[index]) && isRequiredAndVisible(phone)) return null;
+  const address: BookingFieldItem =
+    index === -1
+      ? {
+          name: SERVICE_ADDRESS_FIELD_NAME,
+          type: "address",
+          label: SERVICE_ADDRESS_DEFAULT_LABEL,
+          required: true,
+          hidden: false,
+          editable: "user",
+          sources: [{ id: "user", type: "user", label: "User", fieldRequired: true }],
+        }
+      : // Mantem o rotulo e o resto que o dono editou: so garante obrigatoria e visivel.
+        { ...fields[index], required: true, hidden: false };
+  const next: BookingFieldItem[] = [];
+  const others = fields.filter((_, i) => i !== index);
+  const addressAt = index === -1 ? others.length : index;
+  others.forEach((f, i) => {
+    if (i === addressAt) next.push(...(phone ? [] : [REQUIRED_PHONE_FIELD]), address);
+    next.push(f.name === PHONE_FIELD_NAME ? { ...f, required: true, hidden: false } : f);
+  });
+  if (addressAt >= others.length) next.push(...(phone ? [] : [REQUIRED_PHONE_FIELD]), address);
   return next as Prisma.InputJsonObject[];
 }
 
