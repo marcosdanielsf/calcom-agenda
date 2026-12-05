@@ -333,6 +333,15 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
     editable: "user",
     sources: [{ id: "user", type: "user", label: "User", fieldRequired: true }],
   };
+  const telefone = {
+    defaultLabel: "phone_number",
+    type: "phone",
+    name: "attendeePhoneNumber",
+    required: true,
+    hidden: false,
+    editable: "system-but-optional",
+    sources: [{ label: "Default", id: "default", type: "default" }],
+  };
   const doDono = { name: "pet", type: "text", label: "Nome do pet", required: false, editable: "user" };
   const doSistema = { name: "email", type: "email", defaultLabel: "email_address", editable: "system-but-optional" };
 
@@ -342,7 +351,7 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
     const res = await okCall({ requireServiceAddress: true });
     expect(res.status).toBe(200);
     const args = prismaMock.eventType.create.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(args.data.bookingFields).toEqual([pergunta]);
+    expect(args.data.bookingFields).toEqual([telefone, pergunta]);
   });
 
   it("true preserva as perguntas do dono e as de sistema", async () => {
@@ -352,7 +361,7 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
       bookingFields: [doSistema, doDono],
     } as never);
     await okCall({ eventTypeId: 7, requireServiceAddress: true });
-    expect(dadosDoUpdate().bookingFields).toEqual([doSistema, doDono, pergunta]);
+    expect(dadosDoUpdate().bookingFields).toEqual([doSistema, doDono, telefone, pergunta]);
   });
 
   it("true de novo nao duplica nem troca o rotulo editado pelo dono", async () => {
@@ -360,7 +369,7 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
     prismaMock.eventType.findFirst.mockResolvedValueOnce({
       id: 7,
       slug: "dermaplaning",
-      bookingFields: [doDono, editada],
+      bookingFields: [doDono, telefone, editada],
     } as never);
     await okCall({ eventTypeId: 7, requireServiceAddress: true });
     expect(dadosDoUpdate()).not.toHaveProperty("bookingFields");
@@ -374,7 +383,18 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
       bookingFields: [frouxa, doDono],
     } as never);
     await okCall({ eventTypeId: 7, requireServiceAddress: true });
-    expect(dadosDoUpdate().bookingFields).toEqual([{ ...frouxa, required: true, hidden: false }, doDono]);
+    expect(dadosDoUpdate().bookingFields).toEqual([telefone, { ...frouxa, required: true, hidden: false }, doDono]);
+  });
+
+  it("endereco ja pedido sem telefone obrigatorio: liga o telefone que estava oculto", async () => {
+    const oculto = { ...telefone, required: false, hidden: true };
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [oculto, pergunta],
+    } as never);
+    await okCall({ eventTypeId: 7, requireServiceAddress: true });
+    expect(dadosDoUpdate().bookingFields).toEqual([telefone, pergunta]);
   });
 
   it("false remove so a pergunta de endereco", async () => {
