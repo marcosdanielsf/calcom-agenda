@@ -434,7 +434,7 @@
   "accept_payments_via_stripe": "Accept payments via Stripe",
   "html_react_embed": "HTML & React Embed",
   "cal_ai_phone_agent": "Cal.ai phone agent",
-  "cal_video": "Cal Video",
+  "cal_video": "Video call",
   "and_more": "And more…",
   "welcome_instructions": "Tell us what to call you and let us know what timezone you're in. You'll be able to edit this later.",
   "connect_caldav": "Connect to CalDav (Beta)",

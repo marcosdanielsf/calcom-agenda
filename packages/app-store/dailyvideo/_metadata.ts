@@ -2,9 +2,9 @@ import process from "node:process";
 import type { AppMeta } from "@calcom/types/App";
 
 export const metadata = {
-  name: "Cal Video",
+  name: "Videochamada",
   description:
-    "Cal Video is the in-house web-based video conferencing platform powered by Daily.co, which is minimalistic and lightweight, but has most of the features you need.",
+    "Videochamada no navegador, sem instalar nada: o link vai na confirmação da reserva.",
   installed: !!process.env.DAILY_API_KEY,
   type: "daily_video",
   variant: "conferencing",
@@ -14,14 +14,14 @@ export const metadata = {
   publisher: "Socialfy Agenda",
   category: "conferencing",
   slug: "daily-video",
-  title: "Cal Video",
+  title: "Videochamada",
   isGlobal: true,
   email: "help@cal.com",
   appData: {
     location: {
       linkType: "dynamic",
       type: "integrations:daily",
-      label: "Cal Video",
+      label: "Videochamada",
     },
   },
   key: { apikey: process.env.DAILY_API_KEY },

@@ -158,8 +158,33 @@ function BasePhoneInputWeb({
   );
 }
 
+// Fusos do Brasil: reserva feita com um deles comeca o telefone em +55.
+const BRAZIL_TIMEZONES = new Set([
+  "America/Sao_Paulo", "America/Recife", "America/Fortaleza", "America/Bahia", "America/Belem", "America/Maceio",
+  "America/Araguaina", "America/Santarem", "America/Manaus", "America/Cuiaba", "America/Campo_Grande",
+  "America/Porto_Velho", "America/Boa_Vista", "America/Rio_Branco", "America/Eirunepe", "America/Noronha",
+]);
+
+export function countryFromTimezone(timezone?: string | null): CountryCode | null {
+  let zone = timezone;
+  if (!zone) {
+    try {
+      zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+      zone = null;
+    }
+  }
+  return zone && BRAZIL_TIMEZONES.has(zone) ? ("br" as CountryCode) : null;
+}
+
+function countryFromNavigator(): CountryCode | null {
+  const navCountry = typeof navigator !== "undefined" ? navigator.language.split("-")[1]?.toUpperCase() : undefined;
+  return navCountry && isSupportedCountry(navCountry) ? (navCountry.toLowerCase() as CountryCode) : null;
+}
+
 const useDefaultCountry = () => {
   const defaultPhoneCountryFromStore = useBookerStore((state) => state.defaultPhoneCountry);
+  const bookerTimezone = useBookerStore((state) => state.timezone);
   const [defaultCountry, setDefaultCountry] = useState<CountryCode>(defaultPhoneCountryFromStore || "us");
   const query = trpc.viewer.public.countryCode.useQuery(undefined, {
     refetchOnWindowFocus: false,
@@ -175,7 +200,10 @@ const useDefaultCountry = () => {
       }
 
       const data = query.data;
+      // Fora da Vercel o cabecalho de pais do IP vem vazio: sem isso o telefone ficava sempre em EUA.
       if (!data?.countryCode) {
+        if (query.isLoading) return;
+        setDefaultCountry(countryFromTimezone(bookerTimezone) ?? countryFromNavigator() ?? "us");
         return;
       }
 
@@ -190,7 +218,7 @@ const useDefaultCountry = () => {
         }
       }
     },
-    [query.data, defaultPhoneCountryFromStore]
+    [query.data, query.isLoading, defaultPhoneCountryFromStore, bookerTimezone]
   );
 
   return defaultCountry;
