@@ -676,9 +676,35 @@ async function handler(
     bookerEmail,
   });
   const { userReschedulingIsOwner } = confirmationFlags;
-  // Reserva criada pelo dono nasce confirmada, como a remarcação pelo dono; só pagamento ainda segura.
-  const isConfirmedByDefault =
-    confirmationFlags.isConfirmedByDefault || (isOwnerBooking && !(paymentAppData.price > 0));
+  // Atualizado: 2026-12-06 05:59 BRT. Pix do Nexus segura inclusive criação/remarcação pelo dono.
+  const requiresNexusPayment = eventType.metadata?.requiresBookingPayment === true;
+  const requestMetadata =
+    reqBody.metadata && typeof reqBody.metadata === "object" && !Array.isArray(reqBody.metadata)
+      ? { ...reqBody.metadata }
+      : {};
+  delete requestMetadata.requiresBookingPayment;
+  delete requestMetadata.nexusPaymentHoldCreatedAt;
+  delete requestMetadata.nexusPaymentServiceId;
+  delete requestMetadata.nexusPaymentAttemptHash;
+  delete requestMetadata.nexusPaymentCheckoutReferenceHash;
+  delete requestMetadata.nexusPaymentExpiresAt;
+  delete requestMetadata.nexusPaymentPaidAt;
+  delete requestMetadata.nexusPaymentConfirmationState;
+  delete requestMetadata.nexusPaymentConfirmationStartedAt;
+  delete requestMetadata.nexusPaymentUnplacedReason;
+  reqBody.metadata = requestMetadata;
+  const persistedBookingMetadata: Prisma.InputJsonObject = requiresNexusPayment
+    ? {
+        ...requestMetadata,
+        requiresBookingPayment: true,
+        nexusPaymentHoldCreatedAt: new Date().toISOString(),
+        nexusPaymentServiceId:
+          typeof eventType.metadata?.nexusServiceId === "string" ? eventType.metadata.nexusServiceId : "",
+      }
+    : requestMetadata;
+  const isConfirmedByDefault = requiresNexusPayment
+    ? false
+    : confirmationFlags.isConfirmedByDefault || (isOwnerBooking && !(paymentAppData.price > 0));
 
   // For unconfirmed bookings or round robin bookings with the same attendee and timeslot, return the original booking
   if (
@@ -1715,6 +1741,7 @@ async function handler(
     if (!isDryRun) {
       booking = await createBooking({
         uid,
+        persistedMetadata: persistedBookingMetadata,
         rescheduledBy: reqBody.rescheduledBy,
         reqBody: {
           user: reqBody.user,
@@ -1790,7 +1817,7 @@ async function handler(
               description: additionalNotes,
               responses,
             },
-            metadata: reqBody.metadata,
+            metadata: persistedBookingMetadata,
             booking: {
               connect: {
                 id: booking.id,

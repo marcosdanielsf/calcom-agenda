@@ -20,6 +20,7 @@ type ReqBodyWithEnd = TgetBookingDataSchema & { end: string };
 
 type CreateBookingParams = {
   uid: short.SUUID;
+  persistedMetadata?: Prisma.InputJsonObject;
   rescheduledBy: string | undefined;
   reqBody: {
     user: ReqBodyWithEnd["user"];
@@ -62,6 +63,7 @@ function updateEventDetails(
 // Define the function with underscore prefix
 const _createBooking = async ({
   uid,
+  persistedMetadata,
   reqBody,
   eventType,
   input,
@@ -75,6 +77,7 @@ const _createBooking = async ({
 
   const bookingAndAssociatedData = buildNewBookingData({
     uid,
+    persistedMetadata,
     rescheduledBy,
     reqBody,
     eventType,
@@ -186,6 +189,7 @@ function getAttendeesData(evt: Pick<CalendarEvent, "attendees" | "team">) {
 function buildNewBookingData(params: CreateBookingParams) {
   const {
     uid,
+    persistedMetadata,
     evt,
     reqBody,
     eventType,
@@ -212,7 +216,7 @@ function buildNewBookingData(params: CreateBookingParams) {
     location: evt.location,
     eventType: eventTypeRel,
     smsReminderNumber: input.smsReminderNumber,
-    metadata: reqBody.metadata,
+    metadata: persistedMetadata ?? reqBody.metadata,
     attendees: {
       createMany: {
         data: attendeesData,
@@ -246,7 +250,7 @@ function buildNewBookingData(params: CreateBookingParams) {
   if (originalRescheduledBooking) {
     newBookingData.metadata = {
       ...(typeof originalRescheduledBooking.metadata === "object" && originalRescheduledBooking.metadata),
-      ...reqBody.metadata,
+      ...(persistedMetadata ?? reqBody.metadata),
     };
     newBookingData.paid = originalRescheduledBooking.paid;
     newBookingData.fromReschedule = originalRescheduledBooking.uid;

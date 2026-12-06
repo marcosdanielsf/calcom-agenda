@@ -168,7 +168,7 @@ describe("POST /api/nexus/event-types, recusas", () => {
 
 describe("POST /api/nexus/event-types, gravacao", () => {
   it("cria o tipo na conta do dono, com o servico no metadata e a ordem invertida", async () => {
-    const res = await okCall();
+    const res = await okCall({ requiresBookingPayment: true });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ eventTypeId: 7, slug: "dermaplaning", username: "ana" });
     const args = prismaMock.eventType.create.mock.calls[0][0] as { data: Record<string, unknown> };
@@ -179,9 +179,25 @@ describe("POST /api/nexus/event-types, gravacao", () => {
       hidden: false,
       position: 100000 - 2,
       slug: "dermaplaning",
-      metadata: { nexusServiceId: SERVICO },
+      metadata: { nexusServiceId: SERVICO, requiresBookingPayment: true },
       owner: { connect: { id: 42 } },
       users: { connect: { id: 42 } },
+    });
+  });
+
+  it("atualiza o marcador de pagamento sem apagar metadata existente", async () => {
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [],
+      metadata: { nexusServiceId: SERVICO, nexusAppearance: { primaryColor: "#123456" } },
+    } as never);
+    await okCall({ eventTypeId: 7, requiresBookingPayment: true });
+    const args = prismaMock.eventType.update.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(args.data.metadata).toEqual({
+      nexusServiceId: SERVICO,
+      nexusAppearance: { primaryColor: "#123456" },
+      requiresBookingPayment: true,
     });
   });
 
@@ -192,7 +208,13 @@ describe("POST /api/nexus/event-types, gravacao", () => {
     const busca = prismaMock.eventType.findFirst.mock.calls[0][0] as { where: Record<string, unknown> };
     expect(busca.where).toEqual({ id: 7, userId: 42 });
     const args = prismaMock.eventType.update.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(args.data).toEqual({ title: "Dermaplaning Plus", length: 45, description: "Esfoliacao", hidden: true, position: 100000 - 2 });
+    expect(args.data).toEqual({
+      title: "Dermaplaning Plus",
+      length: 45,
+      description: "Esfoliacao",
+      hidden: true,
+      position: 100000 - 2,
+    });
     expect(prismaMock.eventType.create).not.toHaveBeenCalled();
   });
 
@@ -221,7 +243,9 @@ describe("POST /api/nexus/event-types, webhook escopado da conta da pagina", () 
   const TENANT = "11111111-1111-4111-8111-111111111111";
   const SUBCONTA = "loc_abc";
   const escopo = { tenantId: TENANT, workspaceKey: SUBCONTA };
-  const derivado = createHmac("sha256", "mestre").update(`agenda-webhook:${TENANT}:${SUBCONTA}`).digest("hex");
+  const derivado = createHmac("sha256", "mestre")
+    .update(`agenda-webhook:${TENANT}:${SUBCONTA}`)
+    .digest("hex");
 
   beforeEach(() => {
     vi.stubEnv("NEXUS_AGENDA_MOTOR_WEBHOOK_URL", "https://nexus.socialfy.me/api/agenda/motor/webhook");
@@ -250,7 +274,11 @@ describe("POST /api/nexus/event-types, webhook escopado da conta da pagina", () 
     );
     // Webhook de nivel de usuario da conta: mesmo destino e segredo, sem tipo.
     const conta = prismaMock.webhook.create.mock.calls[1][0] as { data: Record<string, unknown> };
-    expect(conta.data).toMatchObject({ subscriberUrl: args.data.subscriberUrl, secret: derivado, user: { connect: {} } });
+    expect(conta.data).toMatchObject({
+      subscriberUrl: args.data.subscriberUrl,
+      secret: derivado,
+      user: { connect: {} },
+    });
     expect(conta.data).not.toHaveProperty("eventType");
   });
 
@@ -265,7 +293,10 @@ describe("POST /api/nexus/event-types, webhook escopado da conta da pagina", () 
       eventTypeId: 7,
       subscriberUrl: { startsWith: "https://nexus.socialfy.me/api/agenda/motor/webhook" },
     });
-    const upd = prismaMock.webhook.update.mock.calls[0][0] as { where: unknown; data: Record<string, unknown> };
+    const upd = prismaMock.webhook.update.mock.calls[0][0] as {
+      where: unknown;
+      data: Record<string, unknown>;
+    };
     expect(upd.where).toEqual({ id: "wh-1" });
     expect(upd.data).toMatchObject({ secret: derivado, active: true });
   });
@@ -343,9 +374,15 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
     sources: [{ label: "Default", id: "default", type: "default" }],
   };
   const doDono = { name: "pet", type: "text", label: "Nome do pet", required: false, editable: "user" };
-  const doSistema = { name: "email", type: "email", defaultLabel: "email_address", editable: "system-but-optional" };
+  const doSistema = {
+    name: "email",
+    type: "email",
+    defaultLabel: "email_address",
+    editable: "system-but-optional",
+  };
 
-  const dadosDoUpdate = () => (prismaMock.eventType.update.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+  const dadosDoUpdate = () =>
+    (prismaMock.eventType.update.mock.calls[0][0] as { data: Record<string, unknown> }).data;
 
   it("true na criacao grava a pergunta obrigatoria de endereco", async () => {
     const res = await okCall({ requireServiceAddress: true });
@@ -383,7 +420,11 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
       bookingFields: [frouxa, doDono],
     } as never);
     await okCall({ eventTypeId: 7, requireServiceAddress: true });
-    expect(dadosDoUpdate().bookingFields).toEqual([telefone, { ...frouxa, required: true, hidden: false }, doDono]);
+    expect(dadosDoUpdate().bookingFields).toEqual([
+      telefone,
+      { ...frouxa, required: true, hidden: false },
+      doDono,
+    ]);
   });
 
   it("endereco ja pedido sem telefone obrigatorio: liga o telefone que estava oculto", async () => {
