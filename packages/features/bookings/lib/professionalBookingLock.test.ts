@@ -1,3 +1,4 @@
+// Atualizado: 2026-12-06 05:59 BRT.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clinicalMappedIndividualOwner,
@@ -8,7 +9,7 @@ import {
 } from "./professionalBookingLock";
 
 const mockQuery = vi.fn();
-const mockCount = vi.fn();
+const mockFindBookings = vi.fn();
 const mockFindEventType = vi.fn();
 const mockTransaction = vi.fn(async (action: (tx: { $queryRaw: typeof mockQuery }) => Promise<unknown>) =>
   action({ $queryRaw: mockQuery })
@@ -17,7 +18,7 @@ const mockTransaction = vi.fn(async (action: (tx: { $queryRaw: typeof mockQuery 
 vi.mock("@calcom/prisma", () => ({
   default: {
     $transaction: (...args: Parameters<typeof mockTransaction>) => mockTransaction(...args),
-    booking: { count: (input: unknown) => mockCount(input) },
+    booking: { findMany: (input: unknown) => mockFindBookings(input) },
     eventType: { findUnique: (input: unknown) => mockFindEventType(input) },
   },
 }));
@@ -26,8 +27,8 @@ describe("professionalBookingLock", () => {
   beforeEach(() => {
     mockQuery.mockReset();
     mockQuery.mockResolvedValue(undefined);
-    mockCount.mockReset();
-    mockCount.mockResolvedValue(0);
+    mockFindBookings.mockReset();
+    mockFindBookings.mockResolvedValue([]);
     mockFindEventType.mockReset();
     mockTransaction.mockReset();
     mockTransaction.mockImplementation(
@@ -108,13 +109,13 @@ describe("professionalBookingLock", () => {
   });
 
   it("considera accepted e pending sobrepostos em qualquer tipo pessoal do profissional", async () => {
-    mockCount.mockResolvedValue(1);
+    mockFindBookings.mockResolvedValue([{ status: "PENDING", createdAt: new Date(), metadata: null }]);
     const start = new Date("2026-12-20T15:00:00.000Z");
     const end = new Date("2026-12-20T15:30:00.000Z");
     await expect(
       hasProfessionalBookingConflict({ ownerId: 42, start, end, excludeUid: "old-booking" })
     ).resolves.toBe(true);
-    expect(mockCount).toHaveBeenCalledWith({
+    expect(mockFindBookings).toHaveBeenCalledWith({
       where: {
         userId: 42,
         status: { in: ["ACCEPTED", "PENDING"] },
@@ -122,6 +123,25 @@ describe("professionalBookingLock", () => {
         endTime: { gt: start },
         uid: { not: "old-booking" },
       },
+      select: { status: true, createdAt: true, metadata: true },
     });
+  });
+
+  it("libera hold Pix vencido sem ignorar pending nativo", async () => {
+    const start = new Date("2026-12-20T15:00:00.000Z");
+    const end = new Date("2026-12-20T15:30:00.000Z");
+    mockFindBookings.mockResolvedValueOnce([
+      {
+        status: "PENDING",
+        createdAt: new Date("2026-12-20T14:00:00.000Z"),
+        metadata: { requiresBookingPayment: true, nexusPaymentExpiresAt: "2020-01-01T00:00:00.000Z" },
+      },
+    ]);
+    await expect(hasProfessionalBookingConflict({ ownerId: 42, start, end })).resolves.toBe(false);
+
+    mockFindBookings.mockResolvedValueOnce([
+      { status: "PENDING", createdAt: new Date("2026-12-20T14:00:00.000Z"), metadata: null },
+    ]);
+    await expect(hasProfessionalBookingConflict({ ownerId: 42, start, end })).resolves.toBe(true);
   });
 });

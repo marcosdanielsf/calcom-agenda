@@ -1,6 +1,8 @@
 "use client";
+
 // Updated: 2026-09-09 08:06 BRT.
 
+import process from "node:process";
 import { createPaymentLink } from "@calcom/app-store/stripepayment/lib/client";
 import { useHandleBookEvent } from "@calcom/atoms/hooks/bookings/useHandleBookEvent";
 import dayjs from "@calcom/dayjs";
@@ -16,9 +18,14 @@ import type { GetBookingType } from "@calcom/features/bookings/lib/get-booking";
 import type { BookerEvent, BookingResponse } from "@calcom/features/bookings/types";
 import { getFullName } from "@calcom/features/form-builder/utils";
 import { ErrorCode } from "@calcom/lib/errorCodes";
-import { createAgendaRequestTracker, readAgendaAttempt, readAgendaReservationStatus, settleAgendaAttempt } from "@calcom/lib/nexus-booking/client";
-import type { AgendaStatus } from "@calcom/lib/nexus-booking/client";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
+import type { AgendaStatus } from "@calcom/lib/nexus-booking/client";
+import {
+  createAgendaRequestTracker,
+  readAgendaAttempt,
+  readAgendaReservationStatus,
+  settleAgendaAttempt,
+} from "@calcom/lib/nexus-booking/client";
 import { BookingStatus } from "@calcom/prisma/enums";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
@@ -115,6 +122,7 @@ export const useBookings = ({ event, hashedLink, bookingForm, metadata, isBookin
   const router = useRouter();
   const eventSlug = useBookerStoreContext((state) => state.eventSlug);
   const eventTypeId = useBookerStoreContext((state) => state.eventId);
+  const requiresNexusPayment = event.data?.metadata?.requiresBookingPayment === true;
 
   const [rescheduleUid, setRescheduleUid] = useBookerStoreContext(
     (state) => [state.rescheduleUid, state.setRescheduleUid],
@@ -161,7 +169,9 @@ export const useBookings = ({ event, hashedLink, bookingForm, metadata, isBookin
       if (attempt && !attempt.confirmed) setAgendaStatus("processing");
     } catch (error) {
       setAgendaStatus("processing");
-      setAgendaRecoveryError(error instanceof Error ? error.message : "Não foi possível recuperar a tentativa.");
+      setAgendaRecoveryError(
+        error instanceof Error ? error.message : "Não foi possível recuperar a tentativa."
+      );
     }
   }, [event.data?.id]);
 
@@ -173,17 +183,43 @@ export const useBookings = ({ event, hashedLink, bookingForm, metadata, isBookin
       setAgendaRecoveryError(null);
       agendaStatusMutation.mutate({ id: event.data.id, key: attempt.key });
     } catch (error) {
-      setAgendaRecoveryError(error instanceof Error ? error.message : "Não foi possível consultar a reserva.");
+      setAgendaRecoveryError(
+        error instanceof Error ? error.message : "Não foi possível consultar a reserva."
+      );
     }
   };
 
   const createBookingMutation = useMutation({
     mutationFn: async (request: { data: Parameters<typeof createBooking>[0] }) => {
-      if (process.env.NEXT_PUBLIC_NEXUS_BOOKING_ENABLED !== "1") return createBooking(request.data);
-      const requestKey = await agendaRequests.current.prepare(request);
-      return createBooking(request.data, requestKey);
+      const track = process.env.NEXT_PUBLIC_NEXUS_BOOKING_ENABLED === "1" || requiresNexusPayment;
+      const requestKey = track ? await agendaRequests.current.prepare(request) : undefined;
+      const booking = await createBooking(request.data, requestKey);
+      if (requiresNexusPayment || booking.nexusPayment) {
+        const url = new URL(booking.nexusPayment?.checkoutUrl ?? "", window.location.origin);
+        const local =
+          process.env.NODE_ENV !== "production" && url.hostname === "127.0.0.1" && url.protocol === "http:";
+        if (
+          (!local && url.protocol !== "https:") ||
+          url.username ||
+          url.password ||
+          url.search ||
+          !/^\/checkout\/[A-Za-z0-9_-]{43}$/.test(url.pathname) ||
+          !/^#reserva=[A-Za-z0-9_-]{43}$/.test(url.hash)
+        ) {
+          throw new Error("Não foi possível abrir o pagamento da reserva. Tente novamente.");
+        }
+      }
+      return booking;
     },
     onSuccess: (booking, request) => {
+      if (booking.nexusPayment) {
+        if (requiresNexusPayment && !agendaRequests.current.isCurrent(request)) return;
+        // O servidor já recebeu a tentativa. Reenviar os mesmos dados conserva a chave;
+        // outro horário fica livre para uma nova tentativa nesta aba.
+        agendaRequests.current.settle(request, "confirmed");
+        window.location.assign(booking.nexusPayment.checkoutUrl);
+        return;
+      }
       if (booking.agendaStatus) {
         if (!agendaRequests.current.isCurrent(request)) return;
         if (booking.agendaStatus === "confirmed") agendaRequests.current.settle(request, "confirmed");
@@ -340,7 +376,12 @@ export const useBookings = ({ event, hashedLink, bookingForm, metadata, isBookin
       });
     },
     onError: (err, request) => {
-      if (process.env.NEXT_PUBLIC_NEXUS_BOOKING_ENABLED === "1" && "statusCode" in err && (err.statusCode === 400 || err.statusCode === 409)) agendaRequests.current.settle(request, "rejected");
+      if (
+        (requiresNexusPayment || process.env.NEXT_PUBLIC_NEXUS_BOOKING_ENABLED === "1") &&
+        "statusCode" in err &&
+        (err.statusCode === 400 || err.statusCode === 409)
+      )
+        agendaRequests.current.settle(request, "rejected");
       if (bookerFormErrorRef?.current) {
         bookerFormErrorRef.current.scrollIntoView({ behavior: "smooth" });
       }

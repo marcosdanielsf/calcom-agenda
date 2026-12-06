@@ -181,7 +181,7 @@ export const nexusAppearanceSchema = z.object({
 
 export type NexusAppearance = z.infer<typeof nexusAppearanceSchema>;
 
-// Leitura tolerante: esse schema roda em ~45 `.parse` (página pública, listas, editor). Um valor gravado
+// Atualizado: 2026-12-06 05:59 BRT. Leitura tolerante: esse schema roda em ~45 `.parse` (página pública, listas, editor). Um valor gravado
 // que falhe a regra vira null em vez de lançar e derrubar a página; o dono ainda consegue abrir e limpar.
 export const nexusAppearanceReadSchema = z.object({
   coverImageUrl: nexusCoverUrl.nullish().catch(null),
@@ -238,6 +238,8 @@ const buildEventTypeMetaDataSchema = <T extends z.ZodTypeAny>(nexusAppearance: T
     nexusAppearance,
     // Gravado por apps/web/lib/nexus-sso/eventTypes.ts (z.string().uuid()); sem a chave aqui, salvar qualquer aba a apaga.
     nexusServiceId: z.string().uuid().optional(),
+    // Autoridade server-side: o browser nunca decide se uma reserva exige pagamento.
+    requiresBookingPayment: z.boolean().optional(),
   });
 
 const _eventTypeMetaDataSchemaWithoutApps = buildEventTypeMetaDataSchema(

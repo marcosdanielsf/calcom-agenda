@@ -1,3 +1,4 @@
+// Atualizado: 2026-12-06 05:59 BRT. Hold Pix vencido não bloqueia novos horários.
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
 
@@ -70,7 +71,7 @@ export async function hasProfessionalBookingConflict(input: {
   end: Date;
   excludeUid?: string;
 }): Promise<boolean> {
-  const count = await prisma.booking.count({
+  const bookings = await prisma.booking.findMany({
     where: {
       userId: input.ownerId,
       status: { in: ["ACCEPTED", "PENDING"] },
@@ -78,6 +79,20 @@ export async function hasProfessionalBookingConflict(input: {
       endTime: { gt: input.start },
       ...(input.excludeUid ? { uid: { not: input.excludeUid } } : {}),
     },
+    select: { status: true, createdAt: true, metadata: true },
   });
-  return count > 0;
+  const now = Date.now();
+  return bookings.some((booking) => {
+    if (booking.status === "ACCEPTED") return true;
+    const metadata =
+      booking.metadata && typeof booking.metadata === "object" && !Array.isArray(booking.metadata)
+        ? booking.metadata
+        : {};
+    if (metadata.requiresBookingPayment !== true) return true;
+    const expiresAt =
+      typeof metadata.nexusPaymentExpiresAt === "string"
+        ? Date.parse(metadata.nexusPaymentExpiresAt)
+        : booking.createdAt.getTime() + 30 * 60_000;
+    return expiresAt > now;
+  });
 }

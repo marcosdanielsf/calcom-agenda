@@ -1,4 +1,4 @@
-// Criado: 2026-10-08 BRT. Tipo de agendamento de um servico do catalogo do Nexus.
+// Atualizado: 2026-12-06 05:59 BRT. Tipo de agendamento de um servico do catalogo do Nexus.
 // O catalogo (preco, foto, categoria) e do Nexus; aqui ficam so o que a reserva precisa:
 // titulo, duracao, descricao, visibilidade e ordem. Plano no repo do Nexus:
 // docs/plans/2026-10-08-1645-agenda-servicos-v2-catalogo-nexus-horario-motor.md.
@@ -87,6 +87,8 @@ export const nexusEventTypeInputSchema = z
     // Atendimento em domicilio: true garante a pergunta obrigatoria de endereco na reserva, false
     // tira essa pergunta, ausente = nao mexe nas perguntas (Nexus antigo).
     requireServiceAddress: z.boolean().optional(),
+    // Ausente preserva o comportamento de integracoes antigas; presente vira autoridade do motor.
+    requiresBookingPayment: z.boolean().optional(),
     // Conta (tenant + subconta) da pagina que criou o servico. Quando vem, a reserva do tipo avisa o
     // Nexus no endereco escopado dessa conta; ausente = comportamento antigo (conta fixa do Nexus).
     tenantId: z.string().uuid().optional(),
@@ -252,7 +254,7 @@ export async function upsertNexusEventType(
   userId: number,
   input: NexusEventTypeInput
 ): Promise<{ eventTypeId: number; slug: string }> {
-  const select = { id: true, slug: true, bookingFields: true } as const;
+  const select = { id: true, slug: true, bookingFields: true, metadata: true } as const;
   let existing = input.eventTypeId
     ? await prisma.eventType.findFirst({ where: { id: input.eventTypeId, userId }, select })
     : null;
@@ -288,8 +290,23 @@ export async function upsertNexusEventType(
       ? null
       : bookingFieldsWithServiceAddress(existing?.bookingFields ?? null, input.requireServiceAddress);
   const withFields = bookingFields ? { ...data, bookingFields } : data;
+  const currentMetadata =
+    existing?.metadata && typeof existing.metadata === "object" && !Array.isArray(existing.metadata)
+      ? existing.metadata
+      : {};
+  const metadata = {
+    ...currentMetadata,
+    nexusServiceId: input.nexusServiceId,
+    ...(input.requiresBookingPayment === undefined
+      ? {}
+      : { requiresBookingPayment: input.requiresBookingPayment }),
+  } satisfies Prisma.InputJsonObject;
   if (existing) {
-    const updated = await prisma.eventType.update({ where: { id: existing.id }, data: withFields, select });
+    const updated = await prisma.eventType.update({
+      where: { id: existing.id },
+      data: input.requiresBookingPayment === undefined ? withFields : { ...withFields, metadata },
+      select,
+    });
     return { eventTypeId: updated.id, slug: updated.slug };
   }
   const base = slugify(input.title) || "servico";
@@ -301,7 +318,7 @@ export async function upsertNexusEventType(
           ...withFields,
           slug,
           locations: [],
-          metadata: { nexusServiceId: input.nexusServiceId },
+          metadata,
           owner: { connect: { id: userId } },
           users: { connect: { id: userId } },
         },

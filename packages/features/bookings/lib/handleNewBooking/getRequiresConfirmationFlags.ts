@@ -1,7 +1,6 @@
 import dayjs from "@calcom/dayjs";
 import { checkIfFreeEmailDomain } from "@calcom/features/watchlist/lib/freeEmailDomainCheck/checkIfFreeEmailDomain";
 import { withReporting } from "@calcom/lib/sentryWrapper";
-
 import type { getEventTypeResponse } from "./getEventTypesFromDB";
 
 type EventType = Pick<
@@ -25,13 +24,12 @@ export async function getRequiresConfirmationFlags({
   originalRescheduledBookingOrganizerId: number | undefined;
   bookerEmail: string;
 }) {
+  const requiresNexusPayment = eventType.metadata?.requiresBookingPayment === true;
   const requiresConfirmation = await determineRequiresConfirmation(eventType, bookingStartTime, bookerEmail);
   const userReschedulingIsOwner = isUserReschedulingOwner(userId, originalRescheduledBookingOrganizerId);
-  const isConfirmedByDefault = determineIsConfirmedByDefault(
-    requiresConfirmation,
-    paymentAppData.price,
-    userReschedulingIsOwner
-  );
+  const isConfirmedByDefault = requiresNexusPayment
+    ? false
+    : determineIsConfirmedByDefault(requiresConfirmation, paymentAppData.price, userReschedulingIsOwner);
 
   return {
     /**
@@ -51,6 +49,8 @@ const _determineRequiresConfirmation = async (
   bookingStartTime: string,
   bookerEmail: string
 ): Promise<boolean> => {
+  // Atualizado: 2026-12-06 05:59 BRT. Marcador persistido pelo sync, nunca pelo browser.
+  if (eventType.metadata?.requiresBookingPayment === true) return true;
   let requiresConfirmation = eventType?.requiresConfirmation;
   const rcThreshold = eventType?.metadata?.requiresConfirmationThreshold;
   const requiresConfirmationForFreeEmail = eventType?.requiresConfirmationForFreeEmail;

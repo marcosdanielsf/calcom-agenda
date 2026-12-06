@@ -75,7 +75,6 @@ export type ManagedEventCancellationResult = {
   status: BookingStatus;
 };
 
-
 type TeamBookingsParamsBase = {
   user: { id: number; email: string };
   teamId: number;
@@ -710,7 +709,9 @@ export class BookingRepository implements IBookingRepository {
       userId: true,
       startTime: true,
       endTime: true,
+      createdAt: true,
       title: true,
+      metadata: true,
       attendees: true,
       eventType: {
         select: {
@@ -763,11 +764,7 @@ export class BookingRepository implements IBookingRepository {
           where: {
             startTime: { lte: endDate },
             endTime: { gte: startDate },
-            eventType: {
-              id: eventTypeId,
-              requiresConfirmation: true,
-              requiresConfirmationWillBlockSlot: true,
-            },
+            eventTypeId,
             status: {
               in: [BookingStatus.PENDING],
             },
@@ -792,7 +789,27 @@ export class BookingRepository implements IBookingRepository {
       return !booking.attendees.some((attendee) => attendee.email === organizerEmail);
     });
 
-    return [...resultOne, ...resultTwoWithOrganizersRemoved, ...resultThree];
+    // Atualizado: 2026-12-06 05:59 BRT. Hold Pix usa o marcador imutável da reserva,
+    // não a configuração atual do tipo, e deixa de bloquear ao vencer.
+    const now = Date.now();
+    const activePending = resultThree.filter((booking) => {
+      const metadata =
+        booking.metadata && typeof booking.metadata === "object" && !Array.isArray(booking.metadata)
+          ? booking.metadata
+          : {};
+      if (metadata.requiresBookingPayment !== true) {
+        return Boolean(
+          booking.eventType?.requiresConfirmation && booking.eventType.requiresConfirmationWillBlockSlot
+        );
+      }
+      const expiresAt =
+        typeof metadata.nexusPaymentExpiresAt === "string"
+          ? Date.parse(metadata.nexusPaymentExpiresAt)
+          : booking.createdAt.getTime() + 30 * 60_000;
+      return expiresAt > now;
+    });
+
+    return [...resultOne, ...resultTwoWithOrganizersRemoved, ...activePending];
   }
 
   findAllExistingBookingsForEventTypeBetween = withReporting(
