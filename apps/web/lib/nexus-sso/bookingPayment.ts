@@ -409,6 +409,8 @@ export async function beginNexusPaymentConfirmation(scope: Scope, callback: Call
       ) {
         return { kind: "processing" as const, bookingUid: booking.uid };
       }
+      const owner = booking.user;
+      if (!owner) return fail(409, "Reserva sem profissional responsável");
       const now = new Date().toISOString();
       await tx.booking.update({
         where: { id: booking.id },
@@ -426,7 +428,7 @@ export async function beginNexusPaymentConfirmation(scope: Scope, callback: Call
         kind: "confirm" as const,
         bookingId: booking.id,
         bookingUid: booking.uid,
-        user: booking.user,
+        user: owner,
       };
     },
     { timeout: 15_000 }
