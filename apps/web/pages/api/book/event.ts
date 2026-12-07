@@ -66,6 +66,7 @@ async function handler(req: NextApiRequest & { userId?: number; traceContext: Tr
       },
     })
   );
+  if (typeof booking.uid !== "string") return booking;
   const nexusPayment = await createNexusBookingPaymentSession(booking.uid, req.headers["idempotency-key"]);
   return nexusPayment ? { ...booking, nexusPayment } : booking;
 }

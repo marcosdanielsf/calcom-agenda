@@ -33,7 +33,12 @@ const sessionSchema = z
   .strict();
 
 function metadataMap(value: Prisma.JsonValue | null | undefined): JsonMap {
-  return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {};
+  const map: JsonMap = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return map;
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) map[key] = entry;
+  }
+  return map;
 }
 
 function paymentMetadata(value: Prisma.JsonValue | null | undefined) {
