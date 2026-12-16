@@ -33,6 +33,13 @@ export type PlatformParams = {
    * datas e data no passado, dispensa verificação de e-mail e nasce confirmada quando não há pagamento.
    */
   isOwnerBooking?: boolean;
+  /**
+   * Reserva do Nexus com horario personalizado: aceita duracao diferente da do tipo (1 minuto a 24 h). A
+   * disponibilidade e os limites continuam sendo conferidos sobre o intervalo inteiro.
+   */
+  allowCustomLength?: boolean;
+  /** Titulo da reserva escolhido pelo Nexus; substitui o modelo do tipo so nesta reserva. */
+  customTitle?: string;
 };
 
 export type CreateBookingMeta = {

@@ -26,6 +26,9 @@ function deps(over: Partial<AgendaIaDeps> = {}): AgendaIaDeps {
   return {
     eventTypeOwner: vi.fn(async (id: number) => (id === 11 ? OWNER : 99)),
     eventTypeDuration: vi.fn(async (id: number) => (id === 11 ? 30 : null)),
+    eventTypePolicy: vi.fn(async () => ({ disableGuests: false, ownerEmail: "dono@example.com", lockable: true })),
+    droppedGuests: vi.fn(async () => []),
+    ownerBusy: vi.fn(async () => "free" as const),
     withProfessionalLock: vi.fn(async (_ownerId, action) => action()),
     hasProfessionalConflict: vi.fn(async () => false),
     slots: vi.fn(async () => ({
@@ -83,6 +86,217 @@ describe("agenda da IA", () => {
       code: "slot_unavailable",
       status: 409,
     });
+  });
+
+  const BASE = { op: "book", eventTypeId: 11, start: FUTURE, attendee: { name: "Ana", email: "ana@example.com" } };
+  const call = (d: AgendaIaDeps, extra: Record<string, unknown> = {}) =>
+    runNexusAgendaIaOp(OWNER, nexusAgendaIaInputSchema.parse({ ...BASE, ...extra }), d);
+  const sentTo = (d: AgendaIaDeps) => (d.createBooking as ReturnType<typeof vi.fn>).mock.calls[0][0];
+
+  it("reservar sem campos extras: chamada identica a de hoje e nenhuma conferencia nova", async () => {
+    const d = deps();
+    await call(d);
+    expect(Object.keys(sentTo(d))).not.toEqual(expect.arrayContaining(["title", "end", "guests", "relaxed"]));
+    expect(d.eventTypePolicy).not.toHaveBeenCalled();
+    expect(d.ownerBusy).not.toHaveBeenCalled();
+  });
+
+  it("fim igual ao padrao e horario entre os livres segue o caminho de hoje (sem relaxar)", async () => {
+    const d = deps();
+    await call(d, { end: "2026-11-04T14:30:00.000Z", title: "Reuniao x" });
+    expect(sentTo(d)).toEqual(expect.objectContaining({ title: "Reuniao x" }));
+    expect(sentTo(d).relaxed).toBeUndefined();
+    expect(sentTo(d).end).toBeUndefined();
+    expect(d.ownerBusy).not.toHaveBeenCalled();
+  });
+
+  it("duracao diferente relaxa so o expediente: confere ocupacao sob o lock e usa o fim personalizado", async () => {
+    const d = deps();
+    await call(d, { end: "2026-11-04T15:15:00.000Z" });
+    expect((d.hasProfessionalConflict as ReturnType<typeof vi.fn>).mock.calls[0][0].end).toEqual(
+      new Date("2026-11-04T15:15:00.000Z")
+    );
+    expect((d.ownerBusy as ReturnType<typeof vi.fn>).mock.calls[0][0]).toEqual(
+      expect.objectContaining({ ownerId: OWNER, eventTypeId: 11, end: new Date("2026-11-04T15:15:00.000Z") })
+    );
+    expect(sentTo(d)).toEqual(expect.objectContaining({ end: "2026-11-04T15:15:00.000Z", relaxed: true }));
+  });
+
+  it("horario fora dos livres com a mesma duracao tambem relaxa", async () => {
+    const d = deps();
+    await call(d, { start: "2026-11-04T23:00:00.000Z", end: "2026-11-04T23:30:00.000Z" });
+    expect(sentTo(d)).toEqual(expect.objectContaining({ relaxed: true, end: "2026-11-04T23:30:00.000Z" }));
+  });
+
+  it("relaxado: reserva do dono, agenda externa, ausencia e retencao recusam; falha de agenda externa recusa", async () => {
+    const extra = { end: "2026-11-04T15:15:00.000Z" };
+    const busy = deps({ ownerBusy: vi.fn(async () => "busy" as const) });
+    await expect(call(busy, extra)).rejects.toMatchObject({ code: "slot_unavailable", status: 409 });
+    const ooo = deps({ ownerBusy: vi.fn(async () => "out_of_office" as const) });
+    await expect(call(ooo, extra)).rejects.toMatchObject({ code: "owner_unavailable", status: 409 });
+    const hold = deps({ hasProfessionalConflict: vi.fn(async () => true) });
+    await expect(call(hold, extra)).rejects.toMatchObject({ code: "slot_unavailable", status: 409 });
+    expect(hold.ownerBusy).not.toHaveBeenCalled();
+    const down = deps({
+      ownerBusy: vi.fn(async () => {
+        throw new Error("google fora do ar");
+      }),
+    });
+    await expect(call(down, extra)).rejects.toMatchObject({ code: "calendar_unavailable", status: 503 });
+    for (const d of [busy, ooo, hold, down]) expect(d.createBooking).not.toHaveBeenCalled();
+  });
+
+  it("relaxado so vale em tipo individual mapeado (o que tem o lock): outro tipo recusa", async () => {
+    const d = deps({ eventTypePolicy: vi.fn(async () => ({ disableGuests: false, ownerEmail: null, lockable: false })) });
+    await expect(call(d, { end: "2026-11-04T15:15:00.000Z" })).rejects.toMatchObject({
+      code: "custom_time_unsupported",
+    });
+    expect(d.createBooking).not.toHaveBeenCalled();
+  });
+
+  it("duas reservas simultaneas no mesmo horario: a segunda ve a primeira porque as duas passam pelo lock", async () => {
+    const taken: Array<[number, number]> = [];
+    let chain: Promise<unknown> = Promise.resolve();
+    const d = deps({
+      withProfessionalLock: vi.fn((_o, action) => {
+        const run = chain.then(action);
+        chain = run.catch(() => undefined);
+        return run;
+      }) as AgendaIaDeps["withProfessionalLock"],
+      hasProfessionalConflict: vi.fn(async ({ start, end }) =>
+        taken.some(([s, e]) => start.getTime() < e && end.getTime() > s)
+      ),
+      createBooking: vi.fn(async (i) => {
+        taken.push([Date.parse(i.start), Date.parse(i.end ?? i.start) || 0]);
+        return { uid: "uid-simultanea-1" };
+      }),
+    });
+    const results = await Promise.allSettled([
+      call(d, { end: "2026-11-04T15:15:00.000Z" }),
+      call(d, { end: "2026-11-04T15:15:00.000Z" }),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+  });
+
+  it("remarcar reserva de 90 min num tipo de 30 mantem os 90 e confere a ocupacao igual a reserva", async () => {
+    const longa = { ...atendido, endTime: "2026-11-05T15:30:00.000Z" };
+    const d = deps({ findBookings: vi.fn(async () => [longa]) });
+    await runNexusAgendaIaOp(
+      OWNER,
+      nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atendido.uid, start: FUTURE }),
+      d
+    );
+    expect(sentTo(d)).toEqual(
+      expect.objectContaining({ end: "2026-11-04T15:30:00.000Z", relaxed: true, rescheduleUid: atendido.uid })
+    );
+    expect((d.ownerBusy as ReturnType<typeof vi.fn>).mock.calls[0][0]).toEqual(
+      expect.objectContaining({ excludeUid: atendido.uid })
+    );
+    const padrao = deps();
+    await runNexusAgendaIaOp(
+      OWNER,
+      nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atendido.uid, start: FUTURE }),
+      padrao
+    );
+    expect(sentTo(padrao).relaxed).toBeUndefined();
+    expect(padrao.ownerBusy).not.toHaveBeenCalled();
+  });
+
+  it("convidados: tipo sem convidados, sem e-mail do participante, repetido (com +etiqueta), igual ao principal ou ao dono recusam", async () => {
+    const off = deps({ eventTypePolicy: vi.fn(async () => ({ disableGuests: true, ownerEmail: null, lockable: true })) });
+    await expect(call(off, { guests: ["b@example.com"] })).rejects.toMatchObject({ code: "guests_disabled" });
+    const semEmail = deps();
+    await expect(
+      runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({ ...BASE, attendee: { name: "Ana", phone: "+5511999990000" }, guests: ["b@example.com"] }),
+        semEmail
+      )
+    ).rejects.toMatchObject({ code: "guests_need_attendee_email", status: 400 });
+    for (const guests of [
+      ["a@example.com", "A+x@example.com"],
+      ["ana+z@example.com"],
+      ["DONO@example.com"],
+    ]) {
+      const d = deps();
+      await expect(call(d, { guests })).rejects.toMatchObject({ code: "guests_invalid", status: 400 });
+      expect(d.createBooking).not.toHaveBeenCalled();
+    }
+  });
+
+  it("convidado que o servico de reserva descartaria nao some em silencio: recusa antes de gravar", async () => {
+    const d = deps({ droppedGuests: vi.fn(async () => ["b@example.com"]) });
+    await expect(call(d, { guests: ["b@example.com"] })).rejects.toMatchObject({
+      code: "guests_not_included",
+      status: 422,
+    });
+    expect(d.createBooking).not.toHaveBeenCalled();
+    const ok = deps();
+    await call(ok, { guests: ["Bia@example.com", "caio@example.com"] });
+    expect(sentTo(ok).guests).toEqual(["Bia@example.com", "caio@example.com"]);
+  });
+
+  it("fim invalido ou acima de 24 h recusa antes de gravar; limites do formato nem passam pelo esquema", async () => {
+    for (const extra of [
+      { end: FUTURE },
+      { end: "2026-11-04T13:00:00.000Z" },
+      { end: "2026-11-05T14:01:00.000Z" },
+      { end: "2026-11-04T14:30:30.000Z" },
+    ]) {
+      const d = deps();
+      await expect(call(d, extra)).rejects.toMatchObject({ code: "failed", status: 400 });
+      expect(d.createBooking).not.toHaveBeenCalled();
+    }
+    for (const extra of [
+      { guests: Array.from({ length: 11 }, (_, i) => `g${i}@example.com`) },
+      { guests: ["nao-e-email"] },
+      { title: "  " },
+      { title: "x".repeat(201) },
+    ]) {
+      expect(nexusAgendaIaInputSchema.safeParse({ ...BASE, ...extra }).success).toBe(false);
+    }
+    expect(
+      nexusAgendaIaInputSchema.safeParse({
+        ...BASE,
+        end: "2026-11-05T14:00:00.000Z",
+        guests: Array.from({ length: 10 }, (_, i) => `g${i}@example.com`),
+      }).success
+    ).toBe(true);
+  });
+
+  it("titulo com quebra de linha, controle ou chaves nao grava (nada some em silencio)", async () => {
+    for (const title of ["linha1\nlinha2", "a\rb", "tab\tx", "Oi {{contact.name}}", "x}"]) {
+      const d = deps();
+      await expect(call(d, { title })).rejects.toMatchObject({ code: "title_invalid", status: 400 });
+      expect(d.createBooking).not.toHaveBeenCalled();
+    }
+  });
+
+  it("as marcas internas do servico de reserva nao entram pelo corpo: campo desconhecido e recusado", () => {
+    for (const extra of [
+      { skipAvailabilityCheck: true },
+      { allowCustomLength: true },
+      { relaxed: true },
+      { customTitle: "x" },
+    ]) {
+      expect(nexusAgendaIaInputSchema.safeParse({ ...BASE, ...extra }).success).toBe(false);
+    }
+  });
+
+  it("motivos do servico de reserva saem com codigo proprio; o resto segue como horario indisponivel", async () => {
+    const cases: Array<[string, number, string]> = [
+      ["booking_time_out_of_bounds_error", 400, "time_out_of_bounds"],
+      ["Invalid event length", 400, "invalid_duration"],
+      ["outra coisa", 400, "slot_unavailable"],
+    ];
+    for (const [message, statusCode, code] of cases) {
+      const d = deps({
+        createBooking: vi.fn(async () => {
+          throw Object.assign(new Error(message), { statusCode });
+        }),
+      });
+      await expect(call(d)).rejects.toMatchObject({ code });
+    }
   });
 
   it("reserva sem uid de volta nao conta como confirmada", async () => {

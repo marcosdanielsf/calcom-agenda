@@ -91,6 +91,7 @@ import { checkActiveBookingsLimitForBooker } from "../handleNewBooking/checkActi
 import { checkIfBookerEmailIsBlocked } from "../handleNewBooking/checkIfBookerEmailIsBlocked";
 import type { Booking } from "../handleNewBooking/createBooking";
 import { createBooking } from "../handleNewBooking/createBooking";
+import { customEventName } from "../handleNewBooking/customEventName";
 import { ensureAvailableUsers } from "../handleNewBooking/ensureAvailableUsers";
 import { getBookingData } from "../handleNewBooking/getBookingData";
 import { getCustomInputsResponses } from "../handleNewBooking/getCustomInputsResponses";
@@ -505,6 +506,8 @@ async function handler(
     skipEventLimitsCheck = false,
     skipCalendarSyncTaskCreation = false,
     isOwnerBooking = false,
+    allowCustomLength = false,
+    customTitle,
     traceContext: passedTraceContext,
   } = input;
   let bookingEmailsAndSmsTaskerAction: BookingActionType = BookingActionMap.requested;
@@ -809,6 +812,7 @@ async function handler(
     reqBodyEnd: reqBody.end,
     eventTypeMultipleDuration: eventType.metadata?.multipleDuration,
     eventTypeLength: eventType.length,
+    allowCustomLength,
     logger: tracingLogger,
   });
 
@@ -1322,7 +1326,12 @@ async function handler(
   const attendeesList = [...invitee, ...guests];
 
   const responses = reqBody.responses || null;
-  const evtName = !eventType?.isDynamic ? eventType.eventName : responses?.title;
+  // Titulo do Nexus vira o nome do evento, higienizado (chaves, quebras de linha e tamanho).
+  const evtName = customTitle
+    ? customEventName(customTitle)
+    : !eventType?.isDynamic
+      ? eventType.eventName
+      : responses?.title;
   const eventNameObject = {
     //TODO: Can we have an unnamed attendee? If not, I would really like to throw an error here.
     attendeeName: fullName || "Nameless",
