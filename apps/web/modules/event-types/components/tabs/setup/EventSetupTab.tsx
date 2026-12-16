@@ -102,6 +102,13 @@ export const EventSetupTab = (
   );
 
   const isManagedEventType = false;
+  const urlPrefixText = `${urlPrefix}/${
+    !isManagedEventType
+      ? team
+        ? (hasOrgBranding ? "" : "team/") + team.slug
+        : (formMethods.getValues("users")[0]?.username ?? "")
+      : t("username_placeholder")
+  }/`;
   const isChildrenManagedEventType = false;
   const shouldLockDisableProps = (_field: string) => ({ disabled: false, LockedIcon: false as const, isLocked: false });
   const shouldLockIndicator = (_field: string) => false;
@@ -178,14 +185,11 @@ export const EventSetupTab = (
             className={classNames("pl-0", customClassNames?.titleSection?.urlInput?.input)}
             addOnLeading={
               isPlatform ? undefined : (
-                <span className="flex items-center h-full min-w-0 max-w-24 overflow-hidden text-ellipsis whitespace-nowrap md:max-w-56 text-sm leading-[1.5] relative top-[1px]">
-                  {urlPrefix}/
-                  {!isManagedEventType
-                    ? team
-                      ? (hasOrgBranding ? "" : "team/") + team.slug
-                      : formMethods.getValues("users")[0].username
-                    : t("username_placeholder")}
-                  /
+                <span
+                  className="flex items-center h-full min-w-0 max-w-24 md:max-w-80 pr-0.5 text-sm leading-[1.5] relative top-[1px]"
+                  title={urlPrefixText}>
+                  {/* O corte vem com reticencias e o texto inteiro no title: antes o prefixo era cortado seco e colava no slug. */}
+                  <span className="truncate">{urlPrefixText}</span>
                 </span>
               )
             }
