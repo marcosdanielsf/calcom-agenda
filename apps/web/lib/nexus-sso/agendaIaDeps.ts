@@ -4,10 +4,12 @@
 
 import dayjs from "@calcom/dayjs";
 import {
+  clinicalMappedIndividualOwner,
   hasProfessionalBookingConflict,
   professionalBookingLockKey,
   withProfessionalBookingLock,
 } from "@calcom/features/bookings/lib/professionalBookingLock";
+import { extractBaseEmail } from "@calcom/lib/extract-base-email";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
 import type { AgendaIaBooking, AgendaIaDeps } from "./agendaIa";
@@ -24,6 +26,108 @@ export function createAgendaIaDeps(): AgendaIaDeps {
     async eventTypeDuration(eventTypeId) {
       const row = await prisma.eventType.findUnique({ where: { id: eventTypeId }, select: { length: true } });
       return row?.length ?? null;
+    },
+    async eventTypePolicy(eventTypeId, ownerId) {
+      const row = await prisma.eventType.findUnique({
+        where: { id: eventTypeId },
+        select: {
+          userId: true,
+          teamId: true,
+          parentId: true,
+          schedulingType: true,
+          seatsPerTimeSlot: true,
+          metadata: true,
+          bookingLimits: true,
+          durationLimits: true,
+          restrictionScheduleId: true,
+          disableGuests: true,
+          owner: { select: { email: true } },
+        },
+      });
+      if (!row) return null;
+      const hasLimit = (value: unknown) => !!value && typeof value === "object" && Object.keys(value).length > 0;
+      return {
+        disableGuests: row.disableGuests,
+        ownerEmail: row.owner?.email ?? null,
+        // O trava por profissional (e a ocupacao conferida sob ele) so existe para tipo individual mapeado. Limite de
+        // quantidade ou de duracao e agenda de restricao so valem na conferencia padrao, que o horario personalizado
+        // dispensa: tipo que usa qualquer um deles nao aceita horario personalizado.
+        lockable:
+          clinicalMappedIndividualOwner(row) === ownerId &&
+          // Filho de tipo gerenciado responde tambem pelos limites da equipe do pai.
+          row.parentId === null &&
+          !hasLimit(row.bookingLimits) &&
+          !hasLimit(row.durationLimits) &&
+          row.restrictionScheduleId === null,
+      };
+    },
+    async droppedGuests(emails) {
+      // Mesma regra do servico de reserva (RegularBookingService): lista de bloqueio e conta que exige verificacao do e-mail.
+      const base = (email: string) => extractBaseEmail(email.trim()).toLowerCase();
+      const blocked = new Set(
+        (process.env.BLACKLISTED_GUEST_EMAILS ?? "")
+          .split(",")
+          .map((e) => e.trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const { UserRepository } = await import("@calcom/features/users/repositories/UserRepository");
+      const users = await new UserRepository(prisma).findManyByEmailsWithEmailVerificationSettings({
+        emails: emails.map(base),
+      });
+      const verified = new Set(
+        users.filter((u) => u.requiresBookerEmailVerification === true).map((u) => base(u.matchedEmail ?? u.email))
+      );
+      return emails.filter((email) => blocked.has(base(email)) || verified.has(base(email)));
+    },
+    async ownerBusy(input) {
+      // Fora do expediente nao ha o que o cal.com confira por nos: aqui entra o que ele conferiria. Qualquer falha LANCA.
+      const { findUsersForAvailabilityCheck } = await import(
+        "@calcom/features/availability/lib/findUsersForAvailabilityCheck"
+      );
+      const [owner, eventType, outOfOffice] = await Promise.all([
+        // Mesmo carregador da disponibilidade padrao: traz credenciais de delegacao e todos os calendarios marcados.
+        findUsersForAvailabilityCheck({ where: { id: input.ownerId } }),
+        prisma.eventType.findUnique({
+          where: { id: input.eventTypeId },
+          select: {
+            beforeEventBuffer: true,
+            afterEventBuffer: true,
+            seatsPerTimeSlot: true,
+            useEventLevelSelectedCalendars: true,
+          },
+        }),
+        prisma.outOfOfficeEntry.findFirst({
+          where: { userId: input.ownerId, start: { lt: input.end }, end: { gt: input.start } },
+          select: { id: true },
+        }),
+      ]);
+      if (!owner || !eventType) throw new Error("dono ou tipo inexistente");
+      if (outOfOffice) return "out_of_office";
+      // Tipo com calendarios proprios confere os dele, como a disponibilidade padrao faz.
+      const selectedCalendars = eventType.useEventLevelSelectedCalendars
+        ? owner.allSelectedCalendars.filter((calendar) => calendar.eventTypeId === input.eventTypeId)
+        : owner.userLevelSelectedCalendars;
+      const { getBusyTimesService } = await import("@calcom/features/di/containers/BusyTimes");
+      const busy = await getBusyTimesService().getBusyTimes({
+        credentials: owner.credentials,
+        userId: input.ownerId,
+        userEmail: owner.email,
+        username: owner.username ?? "",
+        eventTypeId: input.eventTypeId,
+        startTime: input.start.toISOString(),
+        endTime: input.end.toISOString(),
+        beforeEventBuffer: eventType.beforeEventBuffer,
+        afterEventBuffer: eventType.afterEventBuffer,
+        selectedCalendars,
+        seatedEvent: !!eventType.seatsPerTimeSlot,
+        rescheduleUid: input.excludeUid ?? null,
+        duration: Math.round((input.end.getTime() - input.start.getTime()) / 60_000),
+        bypassBusyCalendarTimes: false,
+        // Falha na agenda externa lanca em vez de virar "livre".
+        silentlyHandleCalendarFailures: false,
+        mode: "booking",
+      });
+      return busy.some((b) => new Date(b.start) < input.end && new Date(b.end) > input.start) ? "busy" : "free";
     },
     withProfessionalLock: withProfessionalBookingLock,
     hasProfessionalConflict: hasProfessionalBookingConflict,
@@ -52,20 +156,31 @@ export function createAgendaIaDeps(): AgendaIaDeps {
           start: input.start,
           timeZone: input.timeZone,
           language: "pt-BR",
-          metadata: { nexusOrigin: "agenda_ia" },
+          // A marca de horario personalizado so nasce aqui, do `relaxed` decidido pelo servidor; nunca vem do corpo do pedido.
+          metadata: { nexusOrigin: "agenda_ia", ...(input.relaxed ? { nexusCustomEnd: "true" } : {}) },
           creationSource: CreationSource.WEBAPP,
           ...(input.noEmail ? { noEmail: true } : {}),
           ...(input.rescheduleUid ? { rescheduleUid: input.rescheduleUid } : {}),
+          // Horario personalizado: o fim vai no corpo; so e aceito com as marcas de `relaxed` (abaixo).
+          ...(input.end ? { end: input.end } : {}),
           responses: {
             name: input.name,
             email: input.email,
-            guests: [],
+            guests: input.guests ?? [],
             ...(input.phone ? { attendeePhoneNumber: input.phone } : {}),
             ...(input.notes ? { notes: input.notes } : {}),
           },
         } as never,
-        // Sem skip: a IA respeita disponibilidade, limites e antecedencia como a pagina publica.
-        bookingMeta: { userId: input.ownerId, hostname: "" },
+        bookingMeta: {
+          userId: input.ownerId,
+          hostname: "",
+          // So quando a duracao ou o horario fogem do padrao do tipo (agendaIa.ts decide). Aqui o expediente deixa de valer,
+          // e SO ele: antes disso o servidor conferiu, sob o trava do profissional, reservas (como organizador ou participante),
+          // agenda externa, intervalos, retencao de Pix, ausencia e tipo com vagas. Antecedencia e janela seguem valendo.
+          // Tipo com limites ou agenda de restricao nem chega aqui (eventTypePolicy). Feriado conta como expediente.
+          ...(input.relaxed ? { allowCustomLength: true, skipAvailabilityCheck: true } : {}),
+          ...(input.title ? { customTitle: input.title } : {}),
+        },
       });
       return { uid: booking.uid ?? null };
     },
@@ -141,6 +256,7 @@ export function createAgendaIaDeps(): AgendaIaDeps {
             ? { name: a.name, email: a.email, ...(a.phoneNumber ? { phone: a.phoneNumber } : {}) }
             : null,
           clinicalReturn: metadataStrings(row.metadata)?.nexusClinicalReturnCorrelation !== undefined,
+          customLength: metadataStrings(row.metadata)?.nexusCustomEnd === "true",
         };
       });
     },

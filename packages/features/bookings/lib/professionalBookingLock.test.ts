@@ -144,4 +144,56 @@ describe("professionalBookingLock", () => {
     ]);
     await expect(hasProfessionalBookingConflict({ ownerId: 42, start, end })).resolves.toBe(true);
   });
+
+  it("aplica o filtro de verdade: sobreposicao parcial conflita, encostar no limite nao, hold Pix ainda valido conflita", async () => {
+    type Row = {
+      uid: string;
+      userId: number;
+      status: string;
+      startTime: Date;
+      endTime: Date;
+      createdAt: Date;
+      metadata: Record<string, unknown> | null;
+    };
+    const at = (hhmm: string) => new Date(`2026-12-20T${hhmm}:00.000Z`);
+    const row = (over: Partial<Row>): Row => ({
+      uid: "b1",
+      userId: 42,
+      status: "ACCEPTED",
+      startTime: at("15:00"),
+      endTime: at("16:00"),
+      createdAt: new Date(),
+      metadata: null,
+      ...over,
+    });
+    let table: Row[] = [];
+    // Avalia o `where` recebido contra as linhas, como o banco faria (lt/gt estritos).
+    mockFindBookings.mockImplementation(async (input: { where: Record<string, any> }) => {
+      const w = input.where;
+      return table.filter(
+        (r) =>
+          r.userId === w.userId &&
+          w.status.in.includes(r.status) &&
+          r.startTime < w.startTime.lt &&
+          r.endTime > w.endTime.gt &&
+          (!w.uid || r.uid !== w.uid.not)
+      );
+    });
+    const conflict = (start: string, end: string, excludeUid?: string) =>
+      hasProfessionalBookingConflict({ ownerId: 42, start: at(start), end: at(end), excludeUid });
+
+    table = [row({})];
+    expect(await conflict("15:30", "16:30")).toBe(true);
+    expect(await conflict("14:30", "15:30")).toBe(true);
+    expect(await conflict("16:00", "17:00")).toBe(false);
+    expect(await conflict("14:00", "15:00")).toBe(false);
+    expect(await conflict("15:30", "16:30", "b1")).toBe(false);
+
+    const pixFuture = new Date(Date.now() + 10 * 60_000).toISOString();
+    const pixPast = new Date(Date.now() - 10 * 60_000).toISOString();
+    table = [row({ status: "PENDING", metadata: { requiresBookingPayment: true, nexusPaymentExpiresAt: pixFuture } })];
+    expect(await conflict("15:30", "16:30")).toBe(true);
+    table = [row({ status: "PENDING", metadata: { requiresBookingPayment: true, nexusPaymentExpiresAt: pixPast } })];
+    expect(await conflict("15:30", "16:30")).toBe(false);
+  });
 });

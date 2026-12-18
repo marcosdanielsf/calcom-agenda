@@ -1,10 +1,13 @@
 // Criado: 2026-11-02 BRT. Operacoes que o agente de IA do Nexus faz na agenda do dono da subconta: ler horarios livres,
 // reservar, listar, remarcar e cancelar. Servidor a servidor (rota /api/nexus/agenda-ia). So tipo de agendamento pessoal
 // do proprio dono: tipo de outra conta responde como inexistente, igual ao createByOwner.
+import { extractBaseEmail } from "@calcom/lib/extract-base-email";
 import { z } from "zod";
 
 const isoDate = z.string().refine((v) => !Number.isNaN(Date.parse(v)), "data invalida");
 const timeZone = z.string().min(1).max(64).default("America/Sao_Paulo");
+const MAX_GUESTS = 10;
+const MAX_CUSTOM_MS = 24 * 3_600_000;
 const phone = z.string().regex(/^\+[1-9][0-9]{7,14}$/);
 
 export const nexusAgendaIaInputSchema = z.discriminatedUnion("op", [
@@ -32,6 +35,10 @@ export const nexusAgendaIaInputSchema = z.discriminatedUnion("op", [
         .strict()
         .refine((a) => !!a.email || !!a.phone, "email ou telefone"),
       notes: z.string().max(2000).optional(),
+      // Opcionais e aditivos: sem eles a reserva sai exatamente como antes.
+      title: z.string().trim().min(1).max(200).optional(),
+      end: isoDate.optional(),
+      guests: z.array(z.string().trim().email().max(254)).max(MAX_GUESTS).optional(),
     })
     .strict(),
   z
@@ -56,6 +63,16 @@ export class NexusAgendaIaError extends Error {
       | "not_found"
       | "slot_unavailable"
       | "clinical_return_requires_correlated_flow"
+      | "custom_time_unsupported"
+      | "owner_unavailable"
+      | "calendar_unavailable"
+      | "time_out_of_bounds"
+      | "invalid_duration"
+      | "title_invalid"
+      | "guests_disabled"
+      | "guests_invalid"
+      | "guests_need_attendee_email"
+      | "guests_not_included"
       | "failed",
     public readonly status: number
   ) {
@@ -72,12 +89,32 @@ export type AgendaIaBooking = {
   eventTypeId: number | null;
   attendee: { name: string; email: string; phone?: string } | null;
   clinicalReturn: boolean;
+  /** Reserva criada em horario personalizado pelo proprio servidor (marca no metadata); so ela mantem duracao diferente ao remarcar. */
+  customLength?: boolean;
 };
 
 export interface AgendaIaDeps {
   /** Dono do tipo de agendamento, ou null quando ele nao existe. */
   eventTypeOwner(eventTypeId: number): Promise<number | null>;
   eventTypeDuration(eventTypeId: number): Promise<number | null>;
+  /** Regras do tipo para os campos extras: convidados, dono e se o trava por profissional vale para ele. */
+  eventTypePolicy(
+    eventTypeId: number,
+    ownerId: number
+  ): Promise<{ disableGuests: boolean; ownerEmail: string | null; lockable: boolean } | null>;
+  /** Convidados que o servico de reserva descartaria em silencio (lista de bloqueio ou conta que exige verificacao). */
+  droppedGuests(emails: string[]): Promise<string[]>;
+  /**
+   * Ocupacao real do dono em [start, end): reservas dele (como organizador ou participante), agendas externas
+   * conectadas, folgas dos tipos e ausencia. Falha de agenda externa LANCA (nunca vira "livre").
+   */
+  ownerBusy(input: {
+    ownerId: number;
+    eventTypeId: number;
+    start: Date;
+    end: Date;
+    excludeUid?: string;
+  }): Promise<"free" | "busy" | "out_of_office">;
   withProfessionalLock<T>(ownerId: number, action: () => Promise<T>): Promise<T>;
   hasProfessionalConflict(input: {
     ownerId: number;
@@ -102,6 +139,11 @@ export interface AgendaIaDeps {
     phone?: string;
     notes?: string;
     rescheduleUid?: string;
+    title?: string;
+    end?: string;
+    guests?: string[];
+    /** Horario ou duracao fora do padrao do tipo: so o expediente deixa de valer, a ocupacao foi conferida antes. */
+    relaxed?: boolean;
   }): Promise<{ uid: string | null }>;
   cancelBooking(input: { ownerId: number; uid: string; reason?: string }): Promise<{ success: boolean }>;
   /** Reservas futuras do dono em que a pessoa participa, por e-mail ou telefone. */
@@ -117,6 +159,71 @@ export interface AgendaIaDeps {
 
 export const PLACEHOLDER_DOMAIN = "@sem-email.invalid";
 const MAX_RANGE_MS = 31 * 86_400_000;
+// Quebra de linha, controle e chaves: o servico de reserva trata o titulo como modelo e as chaves some em silencio.
+const hasInvalidTitleChar = (title: string) =>
+  Array.from(title).some((ch) => {
+    const code = ch.charCodeAt(0);
+    // Inclui NEL (U+0085) e os separadores de linha e paragrafo (U+2028, U+2029).
+    return code < 32 || code === 127 || code === 0x85 || code === 0x2028 || code === 0x2029 || ch === "{" || ch === "}";
+  });
+
+const baseKey = (email: string) => extractBaseEmail(email.trim()).toLowerCase();
+
+/** O horario pedido esta entre os livres do tipo? (sem isso, e horario fora do padrao). */
+async function onGrid(deps: AgendaIaDeps, eventTypeId: number, start: string, timeZone: string) {
+  const startMs = Date.parse(start);
+  const byDay = await deps.slots({
+    eventTypeId,
+    startTime: new Date(startMs - 3_600_000).toISOString(),
+    endTime: new Date(startMs + 3_600_000).toISOString(),
+    timeZone,
+  });
+  return Object.values(byDay)
+    .flat()
+    .some((slot) => Date.parse(slot.time) === startMs);
+}
+
+/**
+ * Confere se o dono esta livre no intervalo de uma reserva em horario personalizado.
+ *
+ * Limites do contrato (conhecidos, nao cobertos aqui):
+ * - reserva publica de tipo individual nao mapeado do mesmo dono nao passa pelo trava do profissional (ver proposta de
+ *   trava por dono), entao ha uma janela curta entre esta conferencia e o insert;
+ * - convidados nao sao repassados no reagendamento.
+ */
+async function requireOwnerFree(
+  deps: AgendaIaDeps,
+  input: { ownerId: number; eventTypeId: number; start: Date; end: Date; excludeUid?: string }
+) {
+  let state: Awaited<ReturnType<AgendaIaDeps["ownerBusy"]>>;
+  try {
+    state = await deps.ownerBusy(input);
+  } catch {
+    // Agenda externa fora do ar: sem saber se esta ocupado, recusa (nunca assume livre).
+    throw new NexusAgendaIaError("calendar_unavailable", 503);
+  }
+  if (state === "busy") throw new NexusAgendaIaError("slot_unavailable", 409);
+  if (state === "out_of_office") throw new NexusAgendaIaError("owner_unavailable", 409);
+}
+
+/** Convidados: tipo que nao aceita, sem e-mail do participante, repetidos, o proprio dono ou descartados pelo servico de reserva. */
+async function checkGuests(
+  deps: AgendaIaDeps,
+  input: { guests?: string[]; attendee: { email?: string } },
+  policy: { disableGuests: boolean; ownerEmail: string | null } | null
+) {
+  const guests = input.guests ?? [];
+  if (policy?.disableGuests) throw new NexusAgendaIaError("guests_disabled", 400);
+  // Sem e-mail do participante o aviso por e-mail fica desligado e o convidado nao receberia nada: recusa em vez de calar.
+  if (!input.attendee.email || input.attendee.email.endsWith(PLACEHOLDER_DOMAIN))
+    throw new NexusAgendaIaError("guests_need_attendee_email", 400);
+  const keys = guests.map(baseKey);
+  const forbidden = new Set([baseKey(input.attendee.email), ...(policy?.ownerEmail ? [baseKey(policy.ownerEmail)] : [])]);
+  if (new Set(keys).size !== keys.length || keys.some((k) => forbidden.has(k)))
+    throw new NexusAgendaIaError("guests_invalid", 400);
+  if ((await deps.droppedGuests(guests)).length) throw new NexusAgendaIaError("guests_not_included", 422);
+  return guests;
+}
 
 export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaInput, deps: AgendaIaDeps) {
   const now = (deps.now ?? (() => new Date()))();
@@ -144,13 +251,43 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
       if (Date.parse(input.start) <= now.getTime()) throw new NexusAgendaIaError("slot_unavailable", 409);
       const duration = await deps.eventTypeDuration(input.eventTypeId);
       if (!duration) throw new NexusAgendaIaError("not_found", 404);
+      const startMs = Date.parse(input.start);
+      const defaultEndMs = startMs + duration * 60_000;
+      // Horario personalizado: fim depois do inicio, em minutos cheios, ate 24 h. A checagem de ocupacao abaixo usa ESTE fim.
+      let customEndMs: number | undefined;
+      if (input.end !== undefined) {
+        const endMs = Date.parse(input.end);
+        if (endMs <= startMs || endMs - startMs > MAX_CUSTOM_MS || (endMs - startMs) % 60_000 !== 0)
+          throw new NexusAgendaIaError("failed", 400);
+        customEndMs = endMs;
+      }
+      if (input.title !== undefined && hasInvalidTitleChar(input.title))
+        throw new NexusAgendaIaError("title_invalid", 400);
+      const policy = input.guests?.length || customEndMs !== undefined
+        ? await deps.eventTypePolicy(input.eventTypeId, ownerId)
+        : null;
+      if ((input.guests?.length || customEndMs !== undefined) && !policy) throw new NexusAgendaIaError("not_found", 404);
+      const guests = input.guests?.length ? await checkGuests(deps, input, policy) : undefined;
+      // So sai do padrao do tipo quando a duracao difere ou o horario nao esta entre os livres: fim igual ao padrao segue o caminho de hoje.
+      let relaxed = false;
+      if (customEndMs !== undefined) {
+        relaxed = customEndMs !== defaultEndMs || !(await onGrid(deps, input.eventTypeId, input.start, input.timeZone));
+        // O trava por profissional so existe para tipo individual mapeado: sem ele nao ha como garantir ocupacao.
+        if (relaxed && !policy?.lockable) throw new NexusAgendaIaError("custom_time_unsupported", 409);
+      }
+      const end = relaxed && customEndMs !== undefined ? customEndMs : defaultEndMs;
       return deps.withProfessionalLock(ownerId, async () => {
-        const start = new Date(input.start);
-        const end = new Date(start.getTime() + duration * 60_000);
-        if (await deps.hasProfessionalConflict({ ownerId, start, end })) {
+        const start = new Date(startMs);
+        if (await deps.hasProfessionalConflict({ ownerId, start, end: new Date(end) })) {
           throw new NexusAgendaIaError("slot_unavailable", 409);
         }
-        const booking = await create(deps, ownerId, input.eventTypeId, input);
+        if (relaxed) await requireOwnerFree(deps, { ownerId, eventTypeId: input.eventTypeId, start, end: new Date(end) });
+        const booking = await create(deps, ownerId, input.eventTypeId, {
+          ...input,
+          end: undefined,
+          ...(relaxed ? { end: new Date(end).toISOString(), relaxed: true } : {}),
+          ...(guests ? { guests } : {}),
+        });
         return { uid: booking.uid };
       });
     }
@@ -169,17 +306,26 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
       const attendee = current.attendee;
       const duration = await deps.eventTypeDuration(eventTypeId);
       if (!duration) throw new NexusAgendaIaError("not_found", 404);
+      // So reserva criada em horario personalizado pelo servidor (marca no metadata) mantem a duracao ao remarcar. Sem a marca,
+      // o remarcar segue como antes: duracao do tipo, mesmo que a reserva antiga tenha outra (tipo editado, multiplas duracoes).
+      const keptMs = Date.parse(current.endTime) - Date.parse(current.startTime);
+      const customLength = current.customLength === true && Number.isFinite(keptMs) && keptMs > 0 && keptMs !== duration * 60_000;
+      if (customLength && !(await deps.eventTypePolicy(eventTypeId, ownerId))?.lockable)
+        throw new NexusAgendaIaError("custom_time_unsupported", 409);
       return deps.withProfessionalLock(ownerId, async () => {
         const start = new Date(input.start);
-        const end = new Date(start.getTime() + duration * 60_000);
+        const end = new Date(start.getTime() + (customLength ? keptMs : duration * 60_000));
         if (await deps.hasProfessionalConflict({ ownerId, start, end, excludeUid: current.uid })) {
           throw new NexusAgendaIaError("slot_unavailable", 409);
         }
+        if (customLength)
+          await requireOwnerFree(deps, { ownerId, eventTypeId, start, end, excludeUid: current.uid });
         const booking = await create(deps, ownerId, eventTypeId, {
           start: input.start,
           timeZone: input.timeZone,
           attendee,
           rescheduleUid: input.uid,
+          ...(customLength ? { end: end.toISOString(), relaxed: true } : {}),
         });
         return { uid: booking.uid };
       });
@@ -206,6 +352,10 @@ async function create(
     attendee: { name: string; email?: string; phone?: string };
     notes?: string;
     rescheduleUid?: string;
+    title?: string;
+    end?: string;
+    guests?: string[];
+    relaxed?: boolean;
   }
 ) {
   try {
@@ -224,16 +374,25 @@ async function create(
       phone: data.attendee.phone,
       notes: data.notes,
       rescheduleUid: data.rescheduleUid,
+      ...(data.title ? { title: data.title } : {}),
+      ...(data.end ? { end: data.end } : {}),
+      ...(data.guests?.length ? { guests: data.guests } : {}),
+      ...(data.relaxed ? { relaxed: true } : {}),
     });
     if (!booking.uid) throw new NexusAgendaIaError("failed", 502);
     return booking as { uid: string };
   } catch (e) {
     if (e instanceof NexusAgendaIaError) throw e;
-    // O cal.com recusa horario ocupado ou fora da janela com erro de dominio (HttpError 409/400): vira horario indisponivel.
+    // O cal.com recusa com erro de dominio (HttpError 409/400). Os motivos que a tela precisa distinguir saem com codigo proprio;
+    // o resto continua como horario indisponivel.
     const status =
       typeof (e as { statusCode?: unknown })?.statusCode === "number"
         ? (e as { statusCode: number }).statusCode
         : 0;
+    const message = (e as { message?: unknown })?.message;
+    if (status === 400 && message === "booking_time_out_of_bounds_error")
+      throw new NexusAgendaIaError("time_out_of_bounds", 422);
+    if (status === 400 && message === "Invalid event length") throw new NexusAgendaIaError("invalid_duration", 422);
     if (status === 409 || status === 400) throw new NexusAgendaIaError("slot_unavailable", 409);
     throw new NexusAgendaIaError("failed", 502);
   }
