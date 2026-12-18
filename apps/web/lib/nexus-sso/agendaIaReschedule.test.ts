@@ -1,7 +1,6 @@
 // Remarcacao de ponta a ponta no servico real de reservas, com banco simulado: a marca de horario personalizado
 // (nexusCustomEnd) nao e herdada pela remarcacao publica e e mantida quando o servidor do Nexus remarca.
 import prismaMock from "@calcom/testing/lib/__mocks__/prisma";
-import { BookingStatus } from "@calcom/prisma/enums";
 import {
   createBookingScenario,
   getDate,
@@ -12,6 +11,7 @@ import {
   mockSuccessfulVideoMeetingCreation,
   TestData,
 } from "@calcom/testing/lib/bookingScenario/bookingScenario";
+import { BookingStatus } from "@calcom/prisma/enums";
 import { getMockRequestDataForBooking } from "@calcom/testing/lib/bookingScenario/getMockRequestDataForBooking";
 import { setupAndTeardown } from "@calcom/testing/lib/bookingScenario/setupAndTeardown";
 import { describe, expect, it } from "vitest";
