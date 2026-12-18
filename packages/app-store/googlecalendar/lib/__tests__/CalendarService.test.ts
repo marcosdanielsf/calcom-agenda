@@ -866,6 +866,15 @@ describe("createEvent", () => {
     expect(patchCall.requestBody.location).toBe(mockHangoutLink);
     expect(patchCall.requestBody.description).toBeDefined();
 
+    // O evento já existe com link: recusa ao gravar o texto não pode derrubar a reserva
+    eventsPatchMock.mockRejectedValueOnce(new Error("Rate Limit Exceeded"));
+    const created = await calendarService.createEvent(testCalEvent, mockCredential.id);
+    expect(created).toMatchObject({
+      id: "mock-event-with-hangout",
+      additionalInfo: { hangoutLink: mockHangoutLink },
+    });
+    expect(eventsInsertMock).toHaveBeenCalledTimes(2);
+
     log.info("createEvent with hangoutLink patch test passed");
   });
 });
