@@ -248,8 +248,14 @@ function buildNewBookingData(params: CreateBookingParams) {
   let originalBookingUpdateDataForCancellation: Prisma.BookingUpdateArgs | undefined;
 
   if (originalRescheduledBooking) {
+    // A marca de horario personalizado do Nexus nao se herda: so vale se esta remarcacao a trouxer (ja filtrada no servico).
+    const { nexusCustomEnd: _customEnd, ...inheritedMetadata } = (
+      originalRescheduledBooking.metadata && typeof originalRescheduledBooking.metadata === "object"
+        ? originalRescheduledBooking.metadata
+        : {}
+    ) as Prisma.JsonObject;
     newBookingData.metadata = {
-      ...(typeof originalRescheduledBooking.metadata === "object" && originalRescheduledBooking.metadata),
+      ...inheritedMetadata,
       ...(persistedMetadata ?? reqBody.metadata),
     };
     newBookingData.paid = originalRescheduledBooking.paid;

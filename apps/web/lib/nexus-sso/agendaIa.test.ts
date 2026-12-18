@@ -179,7 +179,7 @@ describe("agenda da IA", () => {
   });
 
   it("remarcar reserva de 90 min num tipo de 30 mantem os 90 e confere a ocupacao igual a reserva", async () => {
-    const longa = { ...atendido, endTime: "2026-11-05T15:30:00.000Z" };
+    const longa = { ...atendido, endTime: "2026-11-05T15:30:00.000Z", customLength: true };
     const d = deps({ findBookings: vi.fn(async () => [longa]) });
     await runNexusAgendaIaOp(
       OWNER,
@@ -200,6 +200,73 @@ describe("agenda da IA", () => {
     );
     expect(sentTo(padrao).relaxed).toBeUndefined();
     expect(padrao.ownerBusy).not.toHaveBeenCalled();
+  });
+
+  it("remarcar SEM marca de horario personalizado segue o padrao do tipo, mapeado ou nao, com duracao diferente na reserva antiga", async () => {
+    const antiga = { ...atendido, endTime: "2026-11-05T15:00:00.000Z" }; // 60 min num tipo de 30, sem marca
+    for (const lockable of [true, false]) {
+      const d = deps({
+        findBookings: vi.fn(async () => [antiga]),
+        eventTypePolicy: vi.fn(async () => ({ disableGuests: false, ownerEmail: "dono@example.com", lockable })),
+      });
+      await runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atendido.uid, start: FUTURE }),
+        d
+      );
+      expect(sentTo(d).relaxed).toBeUndefined();
+      expect(sentTo(d).end).toBeUndefined();
+      expect(d.ownerBusy).not.toHaveBeenCalled();
+    }
+    // tipo com varias duracoes: o servico devolve a padrao e a reserva antiga de outra duracao tambem remarca como hoje
+    const multi = deps({ findBookings: vi.fn(async () => [{ ...atendido, endTime: "2026-11-05T14:45:00.000Z" }]) });
+    await runNexusAgendaIaOp(
+      OWNER,
+      nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atendido.uid, start: FUTURE }),
+      multi
+    );
+    expect(sentTo(multi).relaxed).toBeUndefined();
+  });
+
+  it("remarcar COM marca: tipo nao mapeado recusa e a duracao personalizada sobrevive a duas remarcacoes", async () => {
+    const marcada = { ...atendido, endTime: "2026-11-05T15:00:00.000Z", customLength: true };
+    const naoMapeado = deps({
+      findBookings: vi.fn(async () => [marcada]),
+      eventTypePolicy: vi.fn(async () => ({ disableGuests: false, ownerEmail: null, lockable: false })),
+    });
+    await expect(
+      runNexusAgendaIaOp(OWNER, nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atendido.uid, start: FUTURE }), naoMapeado)
+    ).rejects.toMatchObject({ code: "custom_time_unsupported", status: 409 });
+    // 1a remarcacao: o servidor reenvia a marca (relaxed), que e o que grava o metadata da reserva nova
+    let atual = marcada;
+    const d = deps({
+      findBookings: vi.fn(async () => [atual]),
+      createBooking: vi.fn(async (i) => {
+        const end = i.end ?? new Date(Date.parse(i.start) + 30 * 60_000).toISOString();
+        atual = { ...atendido, uid: "novo-uid-12345678", startTime: i.start, endTime: end, customLength: i.relaxed === true };
+        return { uid: atual.uid };
+      }),
+    });
+    for (const start of [FUTURE, "2026-11-04T16:00:00.000Z"]) {
+      await runNexusAgendaIaOp(OWNER, nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atual.uid, start }), d);
+    }
+    expect(Date.parse(atual.endTime) - Date.parse(atual.startTime)).toBe(60 * 60_000);
+    expect(atual.customLength).toBe(true);
+  });
+
+  it("a marca de horario personalizado nao e aceita no corpo do pedido", () => {
+    expect(
+      nexusAgendaIaInputSchema.safeParse({ ...BASE, metadata: { nexusCustomEnd: "true" } }).success
+    ).toBe(false);
+    expect(
+      nexusAgendaIaInputSchema.safeParse({ ...BASE, customLength: true, nexusCustomEnd: true }).success
+    ).toBe(false);
+  });
+
+  it("titulo com separador de linha ou paragrafo (U+2028, U+2029, U+0085) recusa", async () => {
+    for (const ch of ["\u2028", "\u2029", "\u0085"]) {
+      await expect(call(deps(), { title: `Reuniao${ch}x` })).rejects.toMatchObject({ code: "title_invalid", status: 400 });
+    }
   });
 
   it("convidados: tipo sem convidados, sem e-mail do participante, repetido (com +etiqueta), igual ao principal ou ao dono recusam", async () => {

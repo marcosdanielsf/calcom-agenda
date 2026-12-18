@@ -5,16 +5,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const createBookingMock = vi.fn(async (_input: unknown) => ({ uid: "uid-criado-1" }));
 const getBusyTimesMock = vi.fn();
-const findUserWithCredentialsMock = vi.fn();
+const findOwnerMock = vi.fn();
 const findVerificationMock = vi.fn();
 const eventTypeFind = vi.fn();
-const userFind = vi.fn();
 const oooFind = vi.fn();
 
 vi.mock("@calcom/prisma", () => ({
   default: {
     eventType: { findUnique: (i: unknown) => eventTypeFind(i) },
-    user: { findUnique: (i: unknown) => userFind(i) },
     outOfOfficeEntry: { findFirst: (i: unknown) => oooFind(i) },
   },
 }));
@@ -26,9 +24,11 @@ vi.mock("@calcom/features/bookings/di/RegularBookingService.container", () => ({
 vi.mock("@calcom/features/di/containers/BusyTimes", () => ({
   getBusyTimesService: () => ({ getBusyTimes: getBusyTimesMock }),
 }));
+vi.mock("@calcom/features/availability/lib/findUsersForAvailabilityCheck", () => ({
+  findUsersForAvailabilityCheck: findOwnerMock,
+}));
 vi.mock("@calcom/features/users/repositories/UserRepository", () => ({
   UserRepository: class {
-    findUserWithCredentials = findUserWithCredentialsMock;
     findManyByEmailsWithEmailVerificationSettings = findVerificationMock;
   },
 }));
@@ -50,7 +50,7 @@ const sentBooking = () => createBookingMock.mock.calls[0][0] as {
 
 describe("createAgendaIaDeps", () => {
   beforeEach(() => {
-    for (const m of [createBookingMock, getBusyTimesMock, findUserWithCredentialsMock, findVerificationMock, eventTypeFind, userFind, oooFind])
+    for (const m of [createBookingMock, getBusyTimesMock, findOwnerMock, findVerificationMock, eventTypeFind, oooFind])
       m.mockReset();
     createBookingMock.mockResolvedValue({ uid: "uid-criado-1" });
     delete process.env.BLACKLISTED_GUEST_EMAILS;
@@ -85,13 +85,19 @@ describe("createAgendaIaDeps", () => {
     });
     expect(sentBooking().bookingData.end).toBe("2026-11-04T15:15:00.000Z");
     expect(sentBooking().bookingData.responses.guests).toEqual(["b@example.com"]);
+    // a marca que faz o remarcar manter a duracao e gravada pelo servidor, so na reserva relaxada
+    expect(sentBooking().bookingData.metadata).toEqual({ nexusOrigin: "agenda_ia", nexusCustomEnd: "true" });
+  });
+
+  it("reserva comum nao grava a marca de horario personalizado", async () => {
+    await createAgendaIaDeps().createBooking(base);
+    expect(sentBooking().bookingData.metadata).toEqual({ nexusOrigin: "agenda_ia" });
   });
 
   it("ocupacao do dono: usa o servico de horarios ocupados com credenciais, agendas, intervalos e falha que lanca", async () => {
-    userFind.mockResolvedValue({ email: "dono@example.com", username: "dono" });
     eventTypeFind.mockResolvedValue({ beforeEventBuffer: 10, afterEventBuffer: 5, seatsPerTimeSlot: null });
     oooFind.mockResolvedValue(null);
-    findUserWithCredentialsMock.mockResolvedValue({ credentials: [{ id: 1 }], userLevelSelectedCalendars: [{ id: "cal" }] });
+    findOwnerMock.mockResolvedValue({ email: "dono@example.com", username: "dono", credentials: [{ id: 1 }], userLevelSelectedCalendars: [{ id: "cal" }] });
     getBusyTimesMock.mockResolvedValue([]);
     const start = new Date("2026-11-04T14:00:00.000Z");
     const end = new Date("2026-11-04T15:00:00.000Z");
@@ -112,11 +118,39 @@ describe("createAgendaIaDeps", () => {
     );
   });
 
+  it("ocupacao do dono: tipo com calendarios proprios confere os do tipo, nao os do usuario", async () => {
+    eventTypeFind.mockResolvedValue({
+      beforeEventBuffer: 0,
+      afterEventBuffer: 0,
+      seatsPerTimeSlot: null,
+      useEventLevelSelectedCalendars: true,
+    });
+    oooFind.mockResolvedValue(null);
+    findOwnerMock.mockResolvedValue({
+      email: "dono@example.com",
+      username: "dono",
+      credentials: [{ id: 1 }],
+      userLevelSelectedCalendars: [{ externalId: "usuario", eventTypeId: null }],
+      allSelectedCalendars: [
+        { externalId: "usuario", eventTypeId: null },
+        { externalId: "tipo", eventTypeId: 11 },
+        { externalId: "outro", eventTypeId: 12 },
+      ],
+    });
+    getBusyTimesMock.mockResolvedValue([]);
+    await createAgendaIaDeps().ownerBusy({
+      ownerId: 7,
+      eventTypeId: 11,
+      start: new Date("2026-11-04T14:00:00.000Z"),
+      end: new Date("2026-11-04T15:00:00.000Z"),
+    });
+    expect(getBusyTimesMock.mock.calls[0][0].selectedCalendars).toEqual([{ externalId: "tipo", eventTypeId: 11 }]);
+  });
+
   it("ocupacao do dono: sobreposicao parcial ocupa, encostar no limite nao, ausencia recusa, agenda externa fora do ar lanca", async () => {
-    userFind.mockResolvedValue({ email: "dono@example.com", username: "dono" });
     eventTypeFind.mockResolvedValue({ beforeEventBuffer: 0, afterEventBuffer: 0, seatsPerTimeSlot: null });
     oooFind.mockResolvedValue(null);
-    findUserWithCredentialsMock.mockResolvedValue({ credentials: [], userLevelSelectedCalendars: [] });
+    findOwnerMock.mockResolvedValue({ email: "dono@example.com", username: "dono", credentials: [], userLevelSelectedCalendars: [] });
     const deps = createAgendaIaDeps();
     const start = new Date("2026-11-04T14:00:00.000Z");
     const end = new Date("2026-11-04T15:00:00.000Z");
@@ -135,9 +169,13 @@ describe("createAgendaIaDeps", () => {
     const row = {
       userId: 7,
       teamId: null,
+      parentId: null,
       schedulingType: null,
       seatsPerTimeSlot: null,
       metadata: { nexusServiceId: "consulta" },
+      bookingLimits: null,
+      durationLimits: {},
+      restrictionScheduleId: null,
       disableGuests: true,
       owner: { email: "dono@example.com" },
     };
@@ -149,6 +187,11 @@ describe("createAgendaIaDeps", () => {
     expect((await deps.eventTypePolicy(11, 7))?.lockable).toBe(false);
     eventTypeFind.mockResolvedValue({ ...row, seatsPerTimeSlot: 4 });
     expect((await deps.eventTypePolicy(11, 7))?.lockable).toBe(false);
+    // limites e restricao so sao conferidos no caminho padrao: com qualquer um, horario personalizado e recusado
+    for (const rule of [{ bookingLimits: { PER_DAY: 3 } }, { durationLimits: { PER_WEEK: 120 } }, { restrictionScheduleId: 5 }, { parentId: 9 }]) {
+      eventTypeFind.mockResolvedValue({ ...row, ...rule });
+      expect((await deps.eventTypePolicy(11, 7))?.lockable).toBe(false);
+    }
     eventTypeFind.mockResolvedValue(null);
     expect(await deps.eventTypePolicy(11, 7)).toBeNull();
   });

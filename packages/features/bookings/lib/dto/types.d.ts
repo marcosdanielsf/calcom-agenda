@@ -34,8 +34,10 @@ export type PlatformParams = {
    */
   isOwnerBooking?: boolean;
   /**
-   * Reserva do Nexus com horario personalizado: aceita duracao diferente da do tipo (1 minuto a 24 h). A
-   * disponibilidade e os limites continuam sendo conferidos sobre o intervalo inteiro.
+   * Reserva do Nexus com horario personalizado: aceita duracao diferente da do tipo (1 minuto a 24 h). Vem sempre
+   * junto de `skipAvailabilityCheck`, que dispensa TODA a conferencia padrao (expediente, feriado, limites, restricao).
+   * Tipo com limites ou agenda de restricao e recusado antes pelo Nexus. A ocupacao (reservas, agenda externa, intervalos,
+   * Pix e ausencia) quem confere e o servidor do Nexus, sob o trava do profissional, antes de criar a reserva.
    */
   allowCustomLength?: boolean;
   /** Titulo da reserva escolhido pelo Nexus; substitui o modelo do tipo so nesta reserva. */

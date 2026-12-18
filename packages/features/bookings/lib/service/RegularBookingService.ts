@@ -695,6 +695,8 @@ async function handler(
   delete requestMetadata.nexusPaymentConfirmationState;
   delete requestMetadata.nexusPaymentConfirmationStartedAt;
   delete requestMetadata.nexusPaymentUnplacedReason;
+  // Marca de horario personalizado: so vale quando vem do servidor do Nexus, nunca do corpo de uma reserva publica.
+  if (!allowCustomLength) delete requestMetadata.nexusCustomEnd;
   reqBody.metadata = requestMetadata;
   const persistedBookingMetadata: Prisma.InputJsonObject = requiresNexusPayment
     ? {

@@ -89,6 +89,8 @@ export type AgendaIaBooking = {
   eventTypeId: number | null;
   attendee: { name: string; email: string; phone?: string } | null;
   clinicalReturn: boolean;
+  /** Reserva criada em horario personalizado pelo proprio servidor (marca no metadata); so ela mantem duracao diferente ao remarcar. */
+  customLength?: boolean;
 };
 
 export interface AgendaIaDeps {
@@ -161,7 +163,8 @@ const MAX_RANGE_MS = 31 * 86_400_000;
 const hasInvalidTitleChar = (title: string) =>
   Array.from(title).some((ch) => {
     const code = ch.charCodeAt(0);
-    return code < 32 || code === 127 || ch === "{" || ch === "}";
+    // Inclui NEL (U+0085) e os separadores de linha e paragrafo (U+2028, U+2029).
+    return code < 32 || code === 127 || code === 0x85 || code === 0x2028 || code === 0x2029 || ch === "{" || ch === "}";
   });
 
 const baseKey = (email: string) => extractBaseEmail(email.trim()).toLowerCase();
@@ -180,6 +183,14 @@ async function onGrid(deps: AgendaIaDeps, eventTypeId: number, start: string, ti
     .some((slot) => Date.parse(slot.time) === startMs);
 }
 
+/**
+ * Confere se o dono esta livre no intervalo de uma reserva em horario personalizado.
+ *
+ * Limites do contrato (conhecidos, nao cobertos aqui):
+ * - reserva publica de tipo individual nao mapeado do mesmo dono nao passa pelo trava do profissional (ver proposta de
+ *   trava por dono), entao ha uma janela curta entre esta conferencia e o insert;
+ * - convidados nao sao repassados no reagendamento.
+ */
 async function requireOwnerFree(
   deps: AgendaIaDeps,
   input: { ownerId: number; eventTypeId: number; start: Date; end: Date; excludeUid?: string }
@@ -295,9 +306,10 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
       const attendee = current.attendee;
       const duration = await deps.eventTypeDuration(eventTypeId);
       if (!duration) throw new NexusAgendaIaError("not_found", 404);
-      // Remarcar mantem a duracao da reserva: se ela difere da do tipo, o fim acompanha e a ocupacao e conferida igual a reserva.
+      // So reserva criada em horario personalizado pelo servidor (marca no metadata) mantem a duracao ao remarcar. Sem a marca,
+      // o remarcar segue como antes: duracao do tipo, mesmo que a reserva antiga tenha outra (tipo editado, multiplas duracoes).
       const keptMs = Date.parse(current.endTime) - Date.parse(current.startTime);
-      const customLength = Number.isFinite(keptMs) && keptMs > 0 && keptMs !== duration * 60_000;
+      const customLength = current.customLength === true && Number.isFinite(keptMs) && keptMs > 0 && keptMs !== duration * 60_000;
       if (customLength && !(await deps.eventTypePolicy(eventTypeId, ownerId))?.lockable)
         throw new NexusAgendaIaError("custom_time_unsupported", 409);
       return deps.withProfessionalLock(ownerId, async () => {
