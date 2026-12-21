@@ -206,6 +206,15 @@ export function createAgendaIaDeps(): AgendaIaDeps {
       }
       return { success: !!result.success };
     },
+    async markAttendance(input) {
+      const { default: handleMarkNoShow } = await import("@calcom/features/handleMarkNoShow");
+      const result = await handleMarkNoShow({
+        bookingUid: input.uid,
+        attendees: [{ email: input.email, noShow: input.noShow }],
+        userId: input.ownerId,
+      });
+      return result.attendees?.find((attendee) => attendee.email === input.email)?.noShow ?? null;
+    },
     async findBookings(input) {
       const phoneDigits = input.phone?.replace(/^\+/, "");
       const phoneVariants = phoneDigits ? [phoneDigits, `+${phoneDigits}`] : [];

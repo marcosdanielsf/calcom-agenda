@@ -36,6 +36,7 @@ function deps(over: Partial<AgendaIaDeps> = {}): AgendaIaDeps {
     })),
     createBooking: vi.fn(async () => ({ uid: "novo-uid-12345678" })),
     cancelBooking: vi.fn(async () => ({ success: true })),
+    markAttendance: vi.fn(async ({ noShow }) => noShow),
     findBookings: vi.fn(async () => [atendido]),
     now: () => NOW,
     ...over,
@@ -433,6 +434,20 @@ describe("agenda da IA", () => {
       status: 409,
     });
     expect(clinical.createBooking).not.toHaveBeenCalled();
+  });
+
+  it("presenca: so reserva do dono que ja comecou, e gravacao nao confirmada nao vira sucesso", async () => {
+    const input = nexusAgendaIaInputSchema.parse({ op: "attendance", uid: atendido.uid, noShow: true });
+    const begun = { ...atendido, startTime: "2026-11-03T11:00:00.000Z" };
+    const d = deps({ findBookings: vi.fn(async () => [begun]) });
+    expect(await runNexusAgendaIaOp(OWNER, input, d)).toEqual({ uid: atendido.uid, noShow: true });
+    expect(d.markAttendance).toHaveBeenCalledWith({ ownerId: OWNER, uid: atendido.uid, email: "ana@example.com", noShow: true });
+    await expect(runNexusAgendaIaOp(OWNER, input, deps({ findBookings: vi.fn(async () => []) }))).rejects.toMatchObject({ status: 404 });
+    const future = deps();
+    await expect(runNexusAgendaIaOp(OWNER, input, future)).rejects.toMatchObject({ status: 400 });
+    expect(future.markAttendance).not.toHaveBeenCalled();
+    const lost = deps({ findBookings: vi.fn(async () => [begun]), markAttendance: vi.fn(async () => null) });
+    await expect(runNexusAgendaIaOp(OWNER, input, lost)).rejects.toMatchObject({ status: 502 });
   });
 
   it("cancelar: so reserva do dono, e falha do motor nao vira sucesso", async () => {
