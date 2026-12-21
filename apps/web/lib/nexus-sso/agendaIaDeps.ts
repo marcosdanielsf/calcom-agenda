@@ -249,7 +249,7 @@ export function createAgendaIaDeps(): AgendaIaDeps {
           title: true,
           eventTypeId: true,
           metadata: true,
-          attendees: { select: { name: true, email: true, phoneNumber: true }, take: 1 },
+          attendees: { select: { name: true, email: true, phoneNumber: true }, orderBy: { id: "asc" }, take: 1 },
         },
       });
       return rows.map((row): AgendaIaBooking => {

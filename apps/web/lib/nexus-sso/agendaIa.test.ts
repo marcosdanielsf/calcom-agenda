@@ -446,6 +446,9 @@ describe("agenda da IA", () => {
     const future = deps();
     await expect(runNexusAgendaIaOp(OWNER, input, future)).rejects.toMatchObject({ status: 400 });
     expect(future.markAttendance).not.toHaveBeenCalled();
+    const clinical = deps({ findBookings: vi.fn(async () => [{ ...begun, clinicalReturn: true }]) });
+    await expect(runNexusAgendaIaOp(OWNER, input, clinical)).rejects.toMatchObject({ status: 409 });
+    expect(clinical.markAttendance).not.toHaveBeenCalled();
     const lost = deps({ findBookings: vi.fn(async () => [begun]), markAttendance: vi.fn(async () => null) });
     await expect(runNexusAgendaIaOp(OWNER, input, lost)).rejects.toMatchObject({ status: 502 });
   });

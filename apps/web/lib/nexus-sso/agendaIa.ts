@@ -348,6 +348,8 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
     case "attendance": {
       const [current] = await deps.findBookings({ ownerId, uid: input.uid, now: new Date(0) });
       if (!current?.attendee) throw new NexusAgendaIaError("not_found", 404);
+      if (current.clinicalReturn)
+        throw new NexusAgendaIaError("clinical_return_requires_correlated_flow", 409);
       if (current.status !== "accepted" || Date.parse(current.startTime) > now.getTime())
         throw new NexusAgendaIaError("failed", 400);
       const saved = await deps.markAttendance({
