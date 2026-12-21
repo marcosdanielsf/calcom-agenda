@@ -54,6 +54,10 @@ export const nexusAgendaIaInputSchema = z.discriminatedUnion("op", [
       reason: z.string().max(500).optional(),
     })
     .strict(),
+  // Presenca do participante numa reserva que ja comecou (Compareceu ou Nao compareceu nas Automacoes do Nexus).
+  z
+    .object({ op: z.literal("attendance"), uid: z.string().min(8).max(64), noShow: z.boolean() })
+    .strict(),
 ]);
 export type NexusAgendaIaInput = z.infer<typeof nexusAgendaIaInputSchema>;
 
@@ -146,6 +150,8 @@ export interface AgendaIaDeps {
     relaxed?: boolean;
   }): Promise<{ uid: string | null }>;
   cancelBooking(input: { ownerId: number; uid: string; reason?: string }): Promise<{ success: boolean }>;
+  /** Marca a falta do participante pelo mesmo servico da tela; devolve o valor gravado, ou null quando nao gravou. */
+  markAttendance(input: { ownerId: number; uid: string; email: string; noShow: boolean }): Promise<boolean | null>;
   /** Reservas futuras do dono em que a pessoa participa, por e-mail ou telefone. */
   findBookings(input: {
     ownerId: number;
@@ -338,6 +344,22 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
       const done = await deps.cancelBooking({ ownerId, uid: input.uid, reason: input.reason });
       if (!done.success) throw new NexusAgendaIaError("failed", 502);
       return { uid: input.uid, status: "cancelled" };
+    }
+    case "attendance": {
+      const [current] = await deps.findBookings({ ownerId, uid: input.uid, now: new Date(0) });
+      if (!current?.attendee) throw new NexusAgendaIaError("not_found", 404);
+      if (current.clinicalReturn)
+        throw new NexusAgendaIaError("clinical_return_requires_correlated_flow", 409);
+      if (current.status !== "accepted" || Date.parse(current.startTime) > now.getTime())
+        throw new NexusAgendaIaError("failed", 400);
+      const saved = await deps.markAttendance({
+        ownerId,
+        uid: input.uid,
+        email: current.attendee.email,
+        noShow: input.noShow,
+      });
+      if (saved !== input.noShow) throw new NexusAgendaIaError("failed", 502);
+      return { uid: input.uid, noShow: saved };
     }
   }
 }
