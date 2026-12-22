@@ -396,32 +396,40 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
         throw new NexusAgendaIaError("failed", 400);
       if (input.title !== undefined && hasInvalidTitleChar(input.title))
         throw new NexusAgendaIaError("title_invalid", 400);
-      const [current] = await deps.findBookings({ ownerId, uid: input.uid, now: new Date(0) });
-      if (!current?.attendee || current.eventTypeId === null) throw new NexusAgendaIaError("not_found", 404);
-      if (current.clinicalReturn)
-        throw new NexusAgendaIaError("clinical_return_requires_correlated_flow", 409);
-      if (current.status !== "accepted" && current.status !== "pending") throw new NexusAgendaIaError("not_found", 404);
-      await owns(current.eventTypeId);
-      const before = current.guests ?? [];
-      const wanted = input.guests ?? before;
-      const had = new Set(before.map(baseKey));
-      const keep = new Set(wanted.map(baseKey));
-      const addGuests = wanted.filter((email) => !had.has(baseKey(email)));
-      const removeGuests = before.filter((email) => !keep.has(baseKey(email)));
-      if (addGuests.length) {
-        const policy = await deps.eventTypePolicy(current.eventTypeId, ownerId);
-        if (!policy) throw new NexusAgendaIaError("not_found", 404);
-        await checkGuests(deps, { guests: wanted, attendee: current.attendee }, policy);
-      }
-      await deps.updateBooking({
-        ownerId,
-        uid: input.uid,
-        ...(input.title !== undefined && input.title !== current.title ? { title: input.title } : {}),
-        ...(input.notes !== undefined && input.notes !== (current.notes ?? "") ? { notes: input.notes } : {}),
-        addGuests,
-        removeGuests,
+      // Sob o trava, a segunda edicao le a lista ja atualizada: ninguem recebe convite em dobro.
+      return deps.withProfessionalLock(ownerId, async () => {
+        const [current] = await deps.findBookings({ ownerId, uid: input.uid, now: new Date(0) });
+        if (!current?.attendee || current.eventTypeId === null) throw new NexusAgendaIaError("not_found", 404);
+        if (current.clinicalReturn)
+          throw new NexusAgendaIaError("clinical_return_requires_correlated_flow", 409);
+        if (current.status !== "accepted" && current.status !== "pending") throw new NexusAgendaIaError("not_found", 404);
+        await owns(current.eventTypeId);
+        const before = current.guests ?? [];
+        const wanted = input.guests ?? before;
+        const had = new Set(before.map(baseKey));
+        const keep = new Set(wanted.map(baseKey));
+        const addGuests = wanted.filter((email) => !had.has(baseKey(email)));
+        const removeGuests = before.filter((email) => !keep.has(baseKey(email)));
+        if (addGuests.length) {
+          const policy = await deps.eventTypePolicy(current.eventTypeId, ownerId);
+          if (!policy) throw new NexusAgendaIaError("not_found", 404);
+          await checkGuests(deps, { guests: wanted, attendee: current.attendee }, policy);
+        }
+        try {
+          await deps.updateBooking({
+            ownerId,
+            uid: input.uid,
+            ...(input.title !== undefined && input.title !== current.title ? { title: input.title } : {}),
+            ...(input.notes !== undefined && input.notes !== (current.notes ?? "") ? { notes: input.notes } : {}),
+            addGuests,
+            removeGuests,
+          });
+        } catch (e) {
+          // Texto e convidados sao gravados em passos: qualquer falha no meio e efeito incerto, nunca recusa limpa.
+          throw e instanceof NexusAgendaIaError ? e : new NexusAgendaIaError("failed", 502);
+        }
+        return { uid: input.uid };
       });
-      return { uid: input.uid };
     }
     case "cancel": {
       const [current] = await deps.findBookings({ ownerId, uid: input.uid, now: new Date(0) });

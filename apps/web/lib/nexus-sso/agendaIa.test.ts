@@ -81,6 +81,24 @@ describe("agenda da IA", () => {
     expect(d.createBooking).not.toHaveBeenCalled();
   });
 
+  it("editar le e grava sob o trava, e falha no meio vira efeito incerto", async () => {
+    let locked = false;
+    const d = deps({
+      withProfessionalLock: vi.fn(async (_ownerId, action) => {
+        locked = true;
+        return action();
+      }),
+      findBookings: vi.fn(async () => {
+        expect(locked).toBe(true);
+        return [comExtras];
+      }),
+      updateBooking: vi.fn(async () => {
+        throw Object.assign(new Error("limite"), { statusCode: 429 });
+      }),
+    });
+    await expect(run({ op: "update", title: "Outro" }, d)).rejects.toMatchObject({ code: "failed", status: 502 });
+  });
+
   it("editar recusa reserva de outro dono, cancelada, clinica, titulo com chaves e corpo vazio", async () => {
     const casos: [Partial<AgendaIaBooking> | null, Record<string, unknown>, string][] = [
       [null, { title: "X" }, "not_found"],
