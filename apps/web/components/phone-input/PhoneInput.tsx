@@ -2,7 +2,7 @@
 
 import { isSupportedCountry } from "libphonenumber-js";
 import type { CSSProperties } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PhoneInput from "react-phone-input-2";
 import "react-phone-input-2/lib/style.css";
 
@@ -112,15 +112,16 @@ function BasePhoneInputWeb({
   ...rest
 }: Omit<PhoneInputProps, "defaultCountry">) {
   const defaultCountry = useDefaultCountry();
+  // O pais padrao chega depois da tela. Trocar `country` com numero ja preenchido (remarcacao) faz a
+  // biblioteca apagar o numero e deixar so o "+55"; com numero, o pais sai do proprio numero.
+  const countryRef = useRef(defaultCountry);
+  if (!value) countryRef.current = defaultCountry;
 
   return (
     <PhoneInput
       {...rest}
       value={value ? value.trim().replace(/^\+?/, "+") : undefined}
-      // react-phone-input-2 treats `country` as a fallback. Keeping it stable 
-      // preserves calling-code-only values like `+371` during async updates, 
-      // while full international numbers still resolve their country from `value`.
-      country={defaultCountry}
+      country={countryRef.current}
       enableSearch
       disableSearchIcon
       masks={CUSTOM_PHONE_MASKS}
