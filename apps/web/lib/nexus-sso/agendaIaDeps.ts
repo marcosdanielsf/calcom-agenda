@@ -13,7 +13,7 @@ import { extractBaseEmail } from "@calcom/lib/extract-base-email";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
 import type { AgendaIaBooking, AgendaIaDeps } from "./agendaIa";
-import { PLACEHOLDER_DOMAIN } from "./agendaIa";
+import { NexusAgendaIaError, PLACEHOLDER_DOMAIN } from "./agendaIa";
 import type { ClinicalReturnBooking, ClinicalReturnDeps } from "./clinicalReturn";
 import type { CommonAppointmentBooking, CommonAppointmentDeps } from "./commonAppointment";
 
@@ -206,6 +206,55 @@ export function createAgendaIaDeps(): AgendaIaDeps {
       }
       return { success: !!result.success };
     },
+    async updateBooking(input) {
+      const row = await prisma.booking.findFirst({
+        where: { uid: input.uid, userId: input.ownerId },
+        select: { id: true, responses: true, attendees: { select: { id: true, email: true } } },
+      });
+      if (!row) throw new NexusAgendaIaError("not_found", 404);
+      const owner = await prisma.user.findUniqueOrThrow({
+        where: { id: input.ownerId },
+        select: { id: true, email: true, uuid: true },
+      });
+      const user = { ...owner, organizationId: null };
+      const textChanged = input.title !== undefined || input.notes !== undefined;
+      if (textChanged) {
+        const responses =
+          row.responses && typeof row.responses === "object" && !Array.isArray(row.responses) ? row.responses : {};
+        await prisma.booking.update({
+          where: { id: row.id },
+          data: {
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.notes !== undefined
+              ? { description: input.notes, responses: { ...responses, notes: input.notes } }
+              : {}),
+          },
+        });
+      }
+      // Os servicos da casa gravam, atualizam a agenda externa e avisam so quem entrou ou saiu.
+      if (input.addGuests.length || input.removeGuests.length) {
+        const { getBookingAttendeesService } = await import(
+          "@calcom/features/bookings/di/BookingAttendeesService.container"
+        );
+        const service = getBookingAttendeesService();
+        for (const email of input.removeGuests) {
+          const attendee = row.attendees.find((item) => item.email === email);
+          if (attendee) await service.removeAttendee({ bookingId: row.id, attendeeId: attendee.id, user });
+        }
+        for (const email of input.addGuests)
+          await service.addAttendee({ bookingId: row.id, attendee: { email }, user });
+      } else if (textChanged) {
+        const { buildCalendarEvent, getBooking, getOrganizerData, prepareAttendeesList, updateCalendarEvent } =
+          await import("@calcom/trpc/server/routers/viewer/bookings/addGuests.handler");
+        const booking = await getBooking(row.id);
+        const evt = await buildCalendarEvent(
+          booking,
+          await getOrganizerData(booking.userId),
+          await prepareAttendeesList(booking.attendees)
+        );
+        await updateCalendarEvent(booking, evt);
+      }
+    },
     async markAttendance(input) {
       const { default: handleMarkNoShow } = await import("@calcom/features/handleMarkNoShow");
       const result = await handleMarkNoShow({
@@ -247,9 +296,10 @@ export function createAgendaIaDeps(): AgendaIaDeps {
           endTime: true,
           status: true,
           title: true,
+          description: true,
           eventTypeId: true,
           metadata: true,
-          attendees: { select: { name: true, email: true, phoneNumber: true }, orderBy: { id: "asc" }, take: 1 },
+          attendees: { select: { name: true, email: true, phoneNumber: true }, orderBy: { id: "asc" } },
         },
       });
       return rows.map((row): AgendaIaBooking => {
@@ -264,6 +314,8 @@ export function createAgendaIaDeps(): AgendaIaDeps {
           attendee: a
             ? { name: a.name, email: a.email, ...(a.phoneNumber ? { phone: a.phoneNumber } : {}) }
             : null,
+          ...(row.description ? { notes: row.description } : {}),
+          guests: row.attendees.slice(1).map((guest) => guest.email),
           clinicalReturn: metadataStrings(row.metadata)?.nexusClinicalReturnCorrelation !== undefined,
           customLength: metadataStrings(row.metadata)?.nexusCustomEnd === "true",
         };
