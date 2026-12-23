@@ -1,3 +1,4 @@
+import { newEventTypeBookingFields } from "@calcom/features/bookings/lib/guestPhoneField";
 import { randomBytes } from "node:crypto";
 import { getUserRepository } from "@calcom/features/di/containers/UserRepository";
 import logger from "@calcom/lib/logger";
@@ -76,6 +77,7 @@ async function seedNewUser(userId: number): Promise<void> {
         length: DEFAULT_EVENT_TYPE.length,
         hidden: false,
         locations: [],
+        bookingFields: newEventTypeBookingFields(),
         owner: { connect: { id: userId } },
         users: { connect: { id: userId } },
       },

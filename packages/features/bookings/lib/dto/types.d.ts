@@ -33,6 +33,8 @@ export type PlatformParams = {
    * datas e data no passado, dispensa verificação de e-mail e nasce confirmada quando não há pagamento.
    */
   isOwnerBooking?: boolean;
+  /** Página pública de reserva: cobra o telefone marcado como obrigatório só para o convidado. */
+  enforceGuestPhone?: boolean;
   /**
    * Reserva do Nexus com horario personalizado: aceita duracao diferente da do tipo (1 minuto a 24 h). Vem sempre
    * junto de `skipAvailabilityCheck`, que dispensa TODA a conferencia padrao (expediente, feriado, limites, restricao).

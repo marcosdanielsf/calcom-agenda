@@ -2,6 +2,7 @@
 // O catalogo (preco, foto, categoria) e do Nexus; aqui ficam so o que a reserva precisa:
 // titulo, duracao, descricao, visibilidade e ordem. Plano no repo do Nexus:
 // docs/plans/2026-10-08-1645-agenda-servicos-v2-catalogo-nexus-horario-motor.md.
+import { newEventTypeBookingFields } from "@calcom/features/bookings/lib/guestPhoneField";
 import { randomBytes, randomUUID } from "node:crypto";
 import slugify from "@calcom/lib/slugify";
 import prisma from "@calcom/prisma";
@@ -234,7 +235,13 @@ export function bookingFieldsWithServiceAddress(
   const addressAt = index === -1 ? others.length : index;
   others.forEach((f, i) => {
     if (i === addressAt) next.push(...(phone ? [] : [REQUIRED_PHONE_FIELD]), address);
-    next.push(f.name === PHONE_FIELD_NAME ? { ...f, required: true, hidden: false } : f);
+    if (f.name !== PHONE_FIELD_NAME) {
+      next.push(f);
+      return;
+    }
+    // Endereço pedido: o telefone passa a valer em todos os canais, inclusive IA e equipe.
+    const { guestOnlyRequired: _guestOnly, ...phoneField } = f;
+    next.push({ ...phoneField, required: true, hidden: false });
   });
   if (addressAt >= others.length) next.push(...(phone ? [] : [REQUIRED_PHONE_FIELD]), address);
   return next as Prisma.InputJsonObject[];
@@ -315,6 +322,7 @@ export async function upsertNexusEventType(
     try {
       const created = await prisma.eventType.create({
         data: {
+          bookingFields: newEventTypeBookingFields(),
           ...withFields,
           slug,
           locations: [],

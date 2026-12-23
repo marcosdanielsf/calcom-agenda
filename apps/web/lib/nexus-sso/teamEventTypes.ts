@@ -2,6 +2,7 @@
 // um atendente livre) e coletivo (todos os atendentes juntos). A escolha do atendente ja existe
 // no motor; esta versao MIT so nao tinha como criar a equipe, entao a equipe e criada por aqui.
 // Uma equipe por subconta. O slug e um hash, nada do Nexus fica legivel na pagina publica.
+import { newEventTypeBookingFields } from "@calcom/features/bookings/lib/guestPhoneField";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import process from "node:process";
 import slugify from "@calcom/lib/slugify";
@@ -289,6 +290,7 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
           ...data,
           slug,
           locations: [],
+          bookingFields: newEventTypeBookingFields(),
           metadata: { nexusRequestKey: input.requestKey },
           team: { connect: { id: team.id } },
           hosts: { create: hosts },

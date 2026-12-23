@@ -86,6 +86,7 @@ import { BookingActionMap, type BookingActionType, BookingEmailSmsHandler } from
 import { getAllCredentialsIncludeServiceAccountKey } from "../getAllCredentialsForUsersOnEvent/getAllCredentials";
 import { refreshCredentials } from "../getAllCredentialsForUsersOnEvent/refreshCredentials";
 import getBookingDataSchema from "../getBookingDataSchema";
+import { relaxGuestOnlyFields } from "@calcom/features/bookings/lib/guestPhoneField";
 import type { LuckyUserService } from "../getLuckyUser";
 import { checkActiveBookingsLimitForBooker } from "../handleNewBooking/checkActiveBookingsLimitForBooker";
 import { checkIfBookerEmailIsBlocked } from "../handleNewBooking/checkIfBookerEmailIsBlocked";
@@ -506,6 +507,7 @@ async function handler(
     skipEventLimitsCheck = false,
     skipCalendarSyncTaskCreation = false,
     isOwnerBooking = false,
+    enforceGuestPhone = false,
     allowCustomLength = false,
     customTitle,
     traceContext: passedTraceContext,
@@ -543,7 +545,7 @@ async function handler(
 
   const bookingDataSchema = bookingDataSchemaGetter({
     view: rawBookingData.rescheduleUid ? "reschedule" : "booking",
-    bookingFields: eventType.bookingFields,
+    bookingFields: enforceGuestPhone ? eventType.bookingFields : relaxGuestOnlyFields(eventType.bookingFields),
   });
 
   const bookingData = await getBookingData({

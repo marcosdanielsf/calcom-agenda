@@ -1151,6 +1151,8 @@ export const fieldSchema = baseFieldSchema.merge(
       )
       .optional(),
     disableOnPrefill: z.boolean().default(false).optional(),
+    // Obrigatório só na página pública; ver features/bookings/lib/guestPhoneField.ts
+    guestOnlyRequired: z.boolean().optional(),
   })
 );
 

@@ -57,6 +57,7 @@ async function handler(req: NextApiRequest & RequestMeta) {
       platformRescheduleUrl: req.platformRescheduleUrl,
       platformBookingLocation: req.platformBookingLocation,
       noEmail: req.noEmail,
+      enforceGuestPhone: true,
     },
     creationSource: "WEBAPP",
   });
