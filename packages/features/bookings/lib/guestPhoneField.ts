@@ -34,9 +34,3 @@ export function relaxGuestOnlyFields<
       : field
   ) as T;
 }
-
-/** O dono salvou a pergunta: a escolha dele passa a valer em todos os canais. */
-export function dropGuestOnlyMark<T extends { guestOnlyRequired?: boolean }>(field: T): T {
-  const { guestOnlyRequired: _mark, ...rest } = field;
-  return rest as T;
-}

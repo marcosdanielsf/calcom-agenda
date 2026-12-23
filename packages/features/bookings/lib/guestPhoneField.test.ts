@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { eventTypeBookingFields } from "@calcom/prisma/zod-utils";
 
-import { dropGuestOnlyMark, newEventTypeBookingFields, relaxGuestOnlyFields } from "./guestPhoneField";
+import { newEventTypeBookingFields, relaxGuestOnlyFields } from "./guestPhoneField";
 
 type Field = { name: string; required?: boolean; hidden?: boolean; guestOnlyRequired?: boolean };
 
@@ -30,10 +31,11 @@ describe("telefone do convidado: tipo novo x tipo existente", () => {
     expect(relaxGuestOnlyFields(opcional)).toEqual(opcional);
   });
 
-  it("campo salvo pelo dono perde a marca e vale em todos os canais", () => {
-    const salvo = dropGuestOnlyMark(novo[0]);
-    expect(salvo).not.toHaveProperty("guestOnlyRequired");
-    expect(relaxGuestOnlyFields([salvo])).toEqual([salvo]);
+  it("salvou o rótulo, a equipe ainda marca sem telefone", () => {
+    // O formulário e o update do tipo validam com este schema: a marca não pode ser descartada.
+    const salvo = eventTypeBookingFields.parse([{ ...novo[0], label: "WhatsApp" }]);
+    expect(salvo[0]).toMatchObject({ label: "WhatsApp", guestOnlyRequired: true });
+    expect(relaxGuestOnlyFields(salvo)[0]).toMatchObject({ required: false, hidden: true });
   });
 
   it("com endereço pedido o telefone vale para todos; sem ele, volta a valer a marca", () => {
