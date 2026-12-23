@@ -235,13 +235,7 @@ export function bookingFieldsWithServiceAddress(
   const addressAt = index === -1 ? others.length : index;
   others.forEach((f, i) => {
     if (i === addressAt) next.push(...(phone ? [] : [REQUIRED_PHONE_FIELD]), address);
-    if (f.name !== PHONE_FIELD_NAME) {
-      next.push(f);
-      return;
-    }
-    // Endereço pedido: o telefone passa a valer em todos os canais, inclusive IA e equipe.
-    const { guestOnlyRequired: _guestOnly, ...phoneField } = f;
-    next.push({ ...phoneField, required: true, hidden: false });
+    next.push(f.name === PHONE_FIELD_NAME ? { ...f, required: true, hidden: false } : f);
   });
   if (addressAt >= others.length) next.push(...(phone ? [] : [REQUIRED_PHONE_FIELD]), address);
   return next as Prisma.InputJsonObject[];
@@ -295,7 +289,11 @@ export async function upsertNexusEventType(
   const bookingFields =
     input.requireServiceAddress === undefined
       ? null
-      : bookingFieldsWithServiceAddress(existing?.bookingFields ?? null, input.requireServiceAddress);
+      : bookingFieldsWithServiceAddress(
+          // Tipo novo parte do padrão, para o telefone nascer marcado mesmo quando o endereço já vem pedido.
+          existing ? existing.bookingFields : newEventTypeBookingFields(),
+          input.requireServiceAddress
+        );
   const withFields = bookingFields ? { ...data, bookingFields } : data;
   const currentMetadata =
     existing?.metadata && typeof existing.metadata === "object" && !Array.isArray(existing.metadata)

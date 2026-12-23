@@ -463,6 +463,10 @@ function preprocess<T extends z.ZodType>({
         if (!hidden && isFieldApplicableToCurrentView) {
           isRequired = checkOptional || !!bookingField.required;
         }
+        // Remarcação de reserva criada sem telefone (IA, equipe, API): o campo vem só leitura e vazio.
+        if (currentView === "reschedule" && bookingField.guestOnlyRequired && !value) {
+          isRequired = false;
+        }
 
         if ((isPartialSchema || !isRequired) && value === undefined) {
           continue;

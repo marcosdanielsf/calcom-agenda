@@ -1,5 +1,6 @@
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { useEffect, useState } from "react";
+import { dropGuestOnlyMark } from "@calcom/features/bookings/lib/guestPhoneField";
 import type { SubmitHandler, UseFormReturn } from "react-hook-form";
 import { Controller, useFieldArray, useForm, useFormContext } from "react-hook-form";
 import type { z } from "zod";
@@ -206,7 +207,7 @@ export const FormBuilder = function FormBuilder({
                     required: true,
                   });
                   update(phoneFieldIndex, {
-                    ...fields[phoneFieldIndex],
+                    ...dropGuestOnlyMark(fields[phoneFieldIndex]),
                     hidden: true,
                     required: false,
                   });
@@ -217,7 +218,7 @@ export const FormBuilder = function FormBuilder({
                     required: false,
                   });
                   update(phoneFieldIndex, {
-                    ...fields[phoneFieldIndex],
+                    ...dropGuestOnlyMark(fields[phoneFieldIndex]),
                     hidden: false,
                     required: true,
                   });
@@ -419,7 +420,7 @@ export const FormBuilder = function FormBuilder({
               return;
             }
             if (fieldDialog.data) {
-              update(fieldDialog.fieldIndex, data);
+              update(fieldDialog.fieldIndex, dropGuestOnlyMark(data));
             } else {
               const field: RhfFormField = {
                 ...data,

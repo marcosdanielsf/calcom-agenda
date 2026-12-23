@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { newEventTypeBookingFields, relaxGuestOnlyFields } from "./guestPhoneField";
+import { dropGuestOnlyMark, newEventTypeBookingFields, relaxGuestOnlyFields } from "./guestPhoneField";
 
 type Field = { name: string; required?: boolean; hidden?: boolean; guestOnlyRequired?: boolean };
 
@@ -28,5 +28,17 @@ describe("telefone do convidado: tipo novo x tipo existente", () => {
   it("escolha do dono em tipo novo é respeitada", () => {
     const opcional: Field[] = [{ ...novo[0], required: false }];
     expect(relaxGuestOnlyFields(opcional)).toEqual(opcional);
+  });
+
+  it("campo salvo pelo dono perde a marca e vale em todos os canais", () => {
+    const salvo = dropGuestOnlyMark(novo[0]);
+    expect(salvo).not.toHaveProperty("guestOnlyRequired");
+    expect(relaxGuestOnlyFields([salvo])).toEqual([salvo]);
+  });
+
+  it("com endereço pedido o telefone vale para todos; sem ele, volta a valer a marca", () => {
+    const endereco: Field = { name: "serviceAddress", required: true, hidden: false };
+    expect(relaxGuestOnlyFields([...novo, endereco])).toEqual([...novo, endereco]);
+    expect(relaxGuestOnlyFields(novo)[0]).toMatchObject({ required: false, hidden: true });
   });
 });

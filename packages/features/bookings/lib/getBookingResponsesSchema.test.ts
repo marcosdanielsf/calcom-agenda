@@ -2521,3 +2521,33 @@ describe("getBookingResponsesPartialSchema - Prefill validation", () => {
     expect(parsedResponses.success).toBe(true);
   });
 });
+
+describe("telefone obrigatório só para o convidado", () => {
+  const schemaFor = (view: string, mark: boolean) =>
+    getBookingResponsesSchema({
+      bookingFields: [
+        { name: "name", type: "name", required: true },
+        { name: "email", type: "email", required: true },
+        {
+          name: "attendeePhoneNumber",
+          type: "phone",
+          required: true,
+          ...(mark ? { guestOnlyRequired: true } : {}),
+        },
+      ] as z.infer<typeof eventTypeBookingFields> & z.BRAND<"HAS_SYSTEM_FIELDS">,
+      view,
+    });
+  const semTelefone = { name: "test", email: "test@test.com" };
+
+  test("remarcação sem telefone passa em tipo novo", async () => {
+    expect((await schemaFor("reschedule", true).safeParseAsync(semTelefone)).success).toBe(true);
+  });
+
+  test("reserva nova segue exigindo o telefone", async () => {
+    expect((await schemaFor("booking", true).safeParseAsync(semTelefone)).success).toBe(false);
+  });
+
+  test("tipo sem a marca segue exigindo também na remarcação", async () => {
+    expect((await schemaFor("reschedule", false).safeParseAsync(semTelefone)).success).toBe(false);
+  });
+});

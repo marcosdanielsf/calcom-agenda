@@ -388,7 +388,7 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
     const res = await okCall({ requireServiceAddress: true });
     expect(res.status).toBe(200);
     const args = prismaMock.eventType.create.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(args.data.bookingFields).toEqual([telefone, pergunta]);
+    expect(args.data.bookingFields).toEqual([{ ...telefone, guestOnlyRequired: true }, pergunta]);
   });
 
   it("true preserva as perguntas do dono e as de sistema", async () => {
@@ -438,6 +438,26 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
     expect(dadosDoUpdate().bookingFields).toEqual([telefone, pergunta]);
   });
 
+  it("ligar e desligar o endereco em tipo novo mantem a marca do telefone", async () => {
+    const marcado = { ...telefone, guestOnlyRequired: true };
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [marcado],
+    } as never);
+    await okCall({ eventTypeId: 7, requireServiceAddress: true });
+    expect(dadosDoUpdate().bookingFields).toEqual([marcado, pergunta]);
+
+    prismaMock.eventType.update.mockClear();
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      bookingFields: [marcado, pergunta],
+    } as never);
+    await okCall({ eventTypeId: 7, requireServiceAddress: false });
+    expect(dadosDoUpdate().bookingFields).toEqual([marcado]);
+  });
+
   it("false remove so a pergunta de endereco", async () => {
     prismaMock.eventType.findFirst.mockResolvedValueOnce({
       id: 7,
@@ -458,10 +478,10 @@ describe("POST /api/nexus/event-types, endereco do atendimento", () => {
     expect(dadosDoUpdate()).not.toHaveProperty("bookingFields");
   });
 
-  it("ausente (Nexus antigo) nao toca nas perguntas, nem na criacao nem na atualizacao", async () => {
+  it("ausente (Nexus antigo): tipo novo nasce com o telefone e a atualizacao nao toca nas perguntas", async () => {
     await okCall();
     const criado = prismaMock.eventType.create.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(criado.data).not.toHaveProperty("bookingFields");
+    expect(criado.data.bookingFields).toEqual([{ ...telefone, guestOnlyRequired: true }]);
     prismaMock.eventType.findFirst.mockResolvedValueOnce({
       id: 7,
       slug: "dermaplaning",

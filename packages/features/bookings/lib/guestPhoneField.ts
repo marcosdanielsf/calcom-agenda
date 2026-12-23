@@ -20,13 +20,23 @@ export function newEventTypeBookingFields(): Prisma.InputJsonObject[] {
   ];
 }
 
-/** IA, equipe e API: o campo marcado volta ao padrão antigo (oculto e opcional). Sem a marca, nada muda. */
+/**
+ * IA, equipe e API: o campo marcado volta ao padrão antigo (oculto e opcional). Sem a marca, nada muda.
+ * Com endereço de atendimento pedido, o telefone vale para todos os canais.
+ */
 export function relaxGuestOnlyFields<
-  T extends { required?: boolean; hidden?: boolean; guestOnlyRequired?: boolean }[],
+  T extends { name?: string; required?: boolean; hidden?: boolean; guestOnlyRequired?: boolean }[],
 >(fields: T): T {
+  if (fields.some((field) => field.name === "serviceAddress" && field.required && !field.hidden)) return fields;
   return fields.map((field) =>
     field.guestOnlyRequired && field.required && !field.hidden
       ? { ...field, required: false, hidden: true }
       : field
   ) as T;
+}
+
+/** O dono salvou a pergunta: a escolha dele passa a valer em todos os canais. */
+export function dropGuestOnlyMark<T extends { guestOnlyRequired?: boolean }>(field: T): T {
+  const { guestOnlyRequired: _mark, ...rest } = field;
+  return rest as T;
 }
