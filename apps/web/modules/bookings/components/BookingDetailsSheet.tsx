@@ -469,6 +469,7 @@ function BookingDetailsSheetInner({
             )}
 
             <BookingActionsDropdown
+              key={booking.uid}
               booking={{
                 ...booking,
                 listingStatus:
@@ -484,6 +485,7 @@ function BookingDetailsSheetInner({
               }}
               usePortal={false}
               context="details"
+              onOwnerChange={handleClose}
             />
           </div>
         </SheetFooter>

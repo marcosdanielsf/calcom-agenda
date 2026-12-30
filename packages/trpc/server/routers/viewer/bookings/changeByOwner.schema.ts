@@ -1,0 +1,13 @@
+import { z } from "zod";
+
+const occurrence = {
+  uid: z.string().min(1).max(128),
+  version: z.string().datetime().nullable(),
+  scope: z.enum(["one", "following", "all"]),
+};
+export const changeByOwnerInput = z.discriminatedUnion("action", [
+  z.object({ ...occurrence, action: z.literal("edit"), title: z.string().trim().min(1).max(200) }).strict(),
+  z.object({
+    ...occurrence, action: z.literal("remove"), cancel: z.boolean(), reason: z.string().trim().max(500).optional(),
+  }).strict(),
+]);

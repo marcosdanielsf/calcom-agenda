@@ -58,6 +58,7 @@ interface BookingActionsDropdownProps {
    * - "details": Used in booking details view (shows all actions)
    */
   context: "list" | "details";
+  onOwnerChange?: () => void;
 }
 
 export function BookingActionsDropdown({
@@ -66,6 +67,7 @@ export function BookingActionsDropdown({
   className,
   usePortal = true,
   context,
+  onOwnerChange,
 }: BookingActionsDropdownProps) {
   const { t } = useLocale();
   const utils = trpc.useUtils();
@@ -219,6 +221,36 @@ export function BookingActionsDropdown({
   // Calculate showPendingPayment based on payment logic
   const hasPayment = booking.payment.length > 0;
   const showPendingPayment = hasPayment;
+  const canRename = isHost && isConfirmed && isUpcoming && !isOngoing && !booking.paid && !hasPayment &&
+    !booking.eventType.seatsPerTimeSlot && !booking.rescheduled;
+  const canRemove = (isHost && isCancelled && !booking.rescheduled) || (canRename && !isDisabledCancelling);
+  const [operation, setOperation] = useState<"edit" | "remove" | null>(null);
+  const [scope, setScope] = useState<"one" | "following" | "all">("one");
+  const [title, setTitle] = useState("");
+  const [reason, setReason] = useState("");
+  const openChange = (action: "edit" | "remove") => {
+    setOperation(action);
+    setScope("one");
+    setTitle(booking.title);
+    setReason("");
+  };
+  const change = trpc.viewer.bookings.changeByOwner.useMutation({
+    onSuccess: async ({ uncertain, completed, total }) => {
+      setOperation(null);
+      if (uncertain) {
+        showToast(t("agenda_change_uncertain", { completed, total }), "error");
+      } else {
+        showToast(t("agenda_change_complete", { completed }), "success");
+      }
+      onOwnerChange?.();
+      await utils.viewer.bookings.invalidate();
+    },
+    onError: async () => {
+      setOperation(null);
+      showToast(t("agenda_change_failed"), "error");
+      await utils.viewer.bookings.invalidate();
+    },
+  });
 
   const actionContext: BookingActionContext = {
     booking,
@@ -403,6 +435,59 @@ export function BookingActionsDropdown({
   // Render dialogs that might be triggered from BookingListItem even if dropdown is not shown
   const dialogs = (
     <>
+      {operation && (
+        <Dialog open onOpenChange={(open) => !open && !change.isPending && setOperation(null)}>
+          <DialogContent title={t(operation === "edit" ? "agenda_rename" : "agenda_remove")}>
+            <form className="space-y-4" onSubmit={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (change.isPending) return;
+              const selection = { uid: booking.uid, scope, version: booking.updatedAt ? new Date(booking.updatedAt).toISOString() : null };
+              change.mutate(operation === "edit"
+                ? { ...selection, action: "edit", title }
+                : { ...selection, action: "remove", cancel: !isCancelled, reason: reason.trim() || undefined });
+            }}>
+              <p className="break-words font-medium">{booking.title}</p>
+              {isRecurring && (
+                <fieldset className="space-y-2" disabled={change.isPending}>
+                  <legend>{t("agenda_apply_to")}</legend>
+                  {(["one", "following", "all"] as const).map((value) => (
+                    <label key={value} className="flex items-center gap-2">
+                      <input type="radio" name="scope" value={value} checked={scope === value} onChange={() => setScope(value)} />
+                      {t(value === "one" ? "agenda_one" : value === "following" ? "agenda_following" : isCancelled ? "agenda_all_cancelled" : "agenda_all_upcoming")}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              {operation === "edit" ? (
+                <label className="block">
+                  {t("agenda_new_title")}
+                  <input className="mt-1 w-full rounded-md border border-default bg-default p-2" value={title}
+                    disabled={change.isPending} required maxLength={200} onChange={(event) => setTitle(event.target.value)} />
+                </label>
+              ) : (
+                <>
+                  <p>{t(isCancelled ? "agenda_archive_info" : "agenda_cancel_remove_info")}</p>
+                  {!isCancelled && (
+                    <label className="block">
+                      {t("cancellation_reason")}
+                      <input className="mt-1 w-full rounded-md border border-default bg-default p-2" value={reason}
+                        disabled={change.isPending} maxLength={500} onChange={(event) => setReason(event.target.value)} />
+                    </label>
+                  )}
+                </>
+              )}
+              <DialogFooter>
+                <Button type="button" color="secondary" disabled={change.isPending} onClick={() => setOperation(null)}>{t("cancel")}</Button>
+                <Button type="submit" color={operation === "remove" ? "destructive" : "primary"} loading={change.isPending}
+                  disabled={operation === "edit" && (!title.trim() || title.trim() === booking.title)}>
+                  {t(operation === "edit" ? "save" : isCancelled ? "agenda_remove" : "agenda_cancel_remove")}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
       <RescheduleDialog
         isOpenDialog={isOpenRescheduleDialog}
         setIsOpenDialog={setIsOpenRescheduleDialog}
@@ -506,6 +591,8 @@ export function BookingActionsDropdown({
     const isCancelAvailable = !cancelEventAction.disabled;
 
     return (
+      canRemove ||
+      canRename ||
       hasAvailablePendingAction ||
       hasAvailableEditAction ||
       hasAvailableAfterAction ||
@@ -666,6 +753,20 @@ export function BookingActionsDropdown({
                 </DropdownItem>
               </DropdownMenuItem>
             </Tooltip>
+            {canRename && (
+              <DropdownMenuItem className="rounded-lg">
+                <DropdownItem type="button" StartIcon="pencil" onClick={(event) => { event.stopPropagation(); openChange("edit"); }}>
+                  {t("agenda_rename")}
+                </DropdownItem>
+              </DropdownMenuItem>
+            )}
+            {canRemove && (
+              <DropdownMenuItem className="rounded-lg">
+                <DropdownItem type="button" color="destructive" StartIcon="trash" onClick={(event) => { event.stopPropagation(); openChange("remove"); }}>
+                  {t("agenda_remove")}
+                </DropdownItem>
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </ConditionalPortal>
       </Dropdown>

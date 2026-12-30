@@ -850,12 +850,26 @@ export default class EventManager {
     }
   }
 
-  public async updateCalendarAttendees(event: CalendarEvent, booking: PartialBooking) {
+  public async updateCalendarAttendees(event: CalendarEvent, booking: PartialBooking, verifyUpdates = false) {
     if (booking.references.length === 0) {
       console.error("Tried to update references but there wasn't any.");
       return;
     }
-    await this.updateAllCalendarEvents(event, booking);
+    const results = await this.updateAllCalendarEvents(event, booking);
+    if (verifyUpdates) {
+      const references = booking.references.filter(({ type }) => type.includes("_calendar"));
+      const unconfirmed = results.some(({ success, updatedEvent, type }) => {
+        if (!success || !updatedEvent) return true;
+        const events = Array.isArray(updatedEvent) ? updatedEvent : [updatedEvent];
+        if (!events.length) return true;
+        // A failed calendar write can resolve with a fallback event instead of rejecting.
+        return (type === "apple_calendar" || type === "caldav_calendar") &&
+          events.some((updated) => updated.type !== type || updated.id === "-1");
+      });
+      if (results.length < references.length || unconfirmed) {
+        throw new Error("Calendar update not confirmed");
+      }
+    }
   }
 
   /**

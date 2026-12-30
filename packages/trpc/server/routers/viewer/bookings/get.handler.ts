@@ -14,6 +14,7 @@ import { BookingStatus, MembershipRole, SchedulingType } from "@calcom/prisma/en
 import { EventTypeMetaDataSchema } from "@calcom/prisma/zod-utils";
 import { TRPCError } from "@trpc/server";
 import type { Kysely, SelectQueryBuilder } from "kysely";
+import { sql } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import type { TrpcSessionUser } from "../../../types";
 import type { TGetInputSchema } from "./get.schema";
@@ -341,7 +342,10 @@ export async function getBookings({
 
   const queriesWithFilters = bookingQueries.map(({ query, tables }) => {
     // 1. Apply mandatory status filter
-    let fullQuery = addStatusesQueryFilters(query, bookingListingByStatus);
+    let fullQuery = addStatusesQueryFilters(query, bookingListingByStatus).where(
+      sql<boolean>`CASE WHEN "Booking".status = 'cancelled' AND "Booking"."userId" = ${user.id}
+        THEN to_jsonb("Booking")->>'nexusArchivedBy' IS DISTINCT FROM ${String(user.id)} ELSE TRUE END`
+    );
 
     // 2. Filter by Event Type IDs derived from Team IDs (if provided)
     if (eventTypeIdsFromTeamIdsFilter && eventTypeIdsFromTeamIdsFilter.length > 0) {

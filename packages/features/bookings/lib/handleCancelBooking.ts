@@ -65,6 +65,7 @@ export type BookingToDelete = Awaited<ReturnType<typeof getBookingToDelete>>;
 
 export type CancelBookingInput = {
   userId?: number;
+  ownerGuard?: { updatedAt: Date | null; eventTypeId: number | null; recurringEventId: string | null };
   userUuid?: string;
   bookingData: z.infer<typeof bookingCancelInput>;
   actionSource?: string;
@@ -152,6 +153,12 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
 
   const isCancellationUserHost =
     bookingToDelete.userId === userId || bookingToDelete.user.email === cancelledBy;
+
+  if (input.ownerGuard && (
+    bookingToDelete.userId !== userId || bookingToDelete.status !== BookingStatus.ACCEPTED ||
+    bookingToDelete.paid || bookingToDelete.payment.length || bookingToDelete.eventType?.seatsPerTimeSlot ||
+    allRemainingBookings || cancelSubsequentBookings || seatReferenceUid
+  )) throw new HttpError({ statusCode: 409, message: "Booking changed" });
 
   const isReasonRequired = isCancellationReasonRequired(
     bookingToDelete.eventType?.requiresCancellationReason,
@@ -394,6 +401,15 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
     const updatedBooking = await bookingRepository.updateIncludeReferences({
       where: {
         uid: bookingToDelete.uid,
+        ...(input.ownerGuard ? {
+          ...input.ownerGuard,
+          userId,
+          status: BookingStatus.ACCEPTED,
+          startTime: { gt: new Date() },
+          paid: false,
+          payment: { none: {} },
+          eventType: { disableCancelling: false, seatsPerTimeSlot: null },
+        } : {}),
       },
       data: {
         status: BookingStatus.CANCELLED,

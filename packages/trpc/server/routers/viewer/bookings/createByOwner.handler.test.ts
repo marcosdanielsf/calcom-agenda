@@ -3,9 +3,26 @@ import { Frequency } from "@calcom/prisma/zod-utils";
 import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createByOwnerHandler, NEXUS_OWNER_BOOKING_ORIGIN } from "./createByOwner.handler";
+import { changeByOwnerHandler } from "./changeByOwner.handler";
+import { changeByOwnerInput } from "./changeByOwner.schema";
 import { ZCreateByOwnerInputSchema } from "./createByOwner.schema";
 
 const mockFindUnique = vi.fn();
+const mockSelected = vi.fn();
+const mockArchive = vi.fn();
+const mockRename = vi.fn();
+const mockCancel = vi.fn();
+const mockSync = vi.fn();
+vi.mock("@calcom/features/bookings/lib/handleCancelBooking", () => ({
+  default: (...args: unknown[]) => mockCancel(...args),
+}));
+vi.mock("./addGuests.handler", () => ({
+  getBooking: async () => ({ userId: 42, title: "Alterado", status: "ACCEPTED", attendees: [] }),
+  getOrganizerData: vi.fn(),
+  prepareAttendeesList: vi.fn(),
+  buildCalendarEvent: vi.fn(),
+  updateCalendarEvent: (...args: unknown[]) => mockSync(...args),
+}));
 const mockGridRoundRobins = vi.fn();
 const mockFindSeries = vi.fn();
 const mockSeriesLock = vi.fn();
@@ -26,7 +43,13 @@ vi.mock("@calcom/prisma/withBookingSeriesLock", () => ({
 vi.mock("@calcom/prisma", () => ({
   prisma: {
     eventType: { findUnique: (...args: unknown[]) => mockFindUnique(...args) },
-    booking: { findMany: (...args: unknown[]) => mockFindSeries(...args) },
+    booking: {
+      findMany: (...args: unknown[]) => mockFindSeries(...args),
+      findFirst: (...args: unknown[]) => mockSelected(...args),
+      updateMany: (...args: unknown[]) => mockRename(...args),
+    },
+    $executeRaw: (...args: unknown[]) => mockArchive(...args),
+    $queryRaw: async () => [{ ready: true }],
   },
   default: {},
 }));
@@ -82,6 +105,73 @@ const recurringInput = {
   end: "2026-10-30T14:30:00.000Z",
   recurrence: { count: 3, requestId: "c4761a64-28b4-4a3e-89e7-6427315d9862" },
 };
+
+describe("changeByOwnerHandler", () => {
+  const owner = { id: 42, email: "owner@example.test" };
+  const row = {
+    uid: "selected", userId: 42, id: 101, recurringEventId: "series", eventTypeId: 1,
+    status: "ACCEPTED", startTime: new Date("2099-05-01T12:00Z"), payment: [], eventType: {},
+  };
+  const remove = { uid: row.uid, scope: "one", action: "remove", cancel: true, version: null } as const;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSeriesLock.mockResolvedValue([{ acquired: true }]);
+    mockSelected.mockResolvedValue(row);
+    mockFindSeries.mockResolvedValue([row]);
+    mockCancel.mockResolvedValue({ success: true });
+    mockArchive.mockResolvedValue(1);
+    mockRename.mockResolvedValue({ count: 1 });
+  });
+  it("requires an explicit scope and refuses a different owner or status before cancellation", async () => {
+    expect(changeByOwnerInput.safeParse({ ...remove, scope: undefined }).success).toBe(false);
+    expect(changeByOwnerInput.safeParse({ ...remove, seriesId: "other" }).success).toBe(false);
+    mockSelected.mockResolvedValueOnce(null);
+    await expect(changeByOwnerHandler(owner, remove)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(mockSelected.mock.calls[0][0].where).toEqual({ uid: row.uid, userId: owner.id });
+    await expect(changeByOwnerHandler(owner, { ...remove, cancel: false })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mockCancel).not.toHaveBeenCalled();
+    expect(mockArchive).not.toHaveBeenCalled();
+  });
+  it("archives a cancelled booking without sending another cancellation", async () => {
+    const cancelled = { ...row, status: "CANCELLED" };
+    mockSelected.mockResolvedValueOnce(cancelled);
+    mockFindSeries.mockResolvedValueOnce([cancelled]);
+    expect(await changeByOwnerHandler(owner, { ...remove, cancel: false })).toMatchObject({ completed: 1, uncertain: false });
+    expect(mockCancel).not.toHaveBeenCalled();
+    expect(mockArchive).toHaveBeenCalledTimes(1);
+    expect(mockFindSeries.mock.calls[0][0].where).toMatchObject({ uid: row.uid, userId: owner.id, status: "CANCELLED" });
+  });
+  it("rejects a stale version and a second concurrent writer before any effects", async () => {
+    await expect(changeByOwnerHandler(owner, { ...remove, version: "2030-01-01T00:00:00.000Z" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    mockSeriesLock.mockResolvedValueOnce([{ acquired: false }]);
+    await expect(changeByOwnerHandler(owner, remove)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mockCancel).not.toHaveBeenCalled();
+    expect(mockArchive).not.toHaveBeenCalled();
+  });
+  it("limits subsequent bookings to the same owner and stops on an uncertain cancellation", async () => {
+    mockFindSeries.mockResolvedValueOnce([row, { ...row, id: 102, uid: "next" }, { ...row, id: 103, uid: "third" }]);
+    mockCancel.mockResolvedValueOnce({ success: true }).mockRejectedValueOnce(new Error("timeout"));
+    expect(await changeByOwnerHandler(owner, { ...remove, scope: "following" })).toEqual({ completed: 1, total: 3, uncertain: true });
+    expect(mockFindSeries.mock.calls[0][0].where).toMatchObject({
+      userId: 42, eventTypeId: 1, recurringEventId: "series", startTime: { gte: row.startTime },
+    });
+    expect(mockCancel).toHaveBeenCalledTimes(2);
+    expect(mockCancel.mock.calls[0][0]).toMatchObject({ userId: 42, ownerGuard: { eventTypeId: 1, recurringEventId: "series" } });
+    expect(mockArchive).toHaveBeenCalledTimes(1);
+  });
+  it("edits all upcoming titles with a version check and synchronizes the calendar", async () => {
+    expect(await changeByOwnerHandler(owner, { uid: row.uid, action: "edit", scope: "all", title: "Alterado", version: null })).toMatchObject({ completed: 1, uncertain: false });
+    expect(mockFindSeries.mock.calls[0][0].where).toMatchObject({ startTime: { gt: expect.any(Date) } });
+    expect(mockRename.mock.calls[0][0].where).toMatchObject({ id: 101, userId: owner.id, status: "ACCEPTED" });
+    expect(mockSync).toHaveBeenCalledTimes(1);
+    expect(mockSync.mock.calls[0][2]).toBe(true);
+  });
+  it("refuses a whole series if an occurrence requires payment handling", async () => {
+    mockFindSeries.mockResolvedValueOnce([row, { ...row, id: 102, paid: true }]);
+    await expect(changeByOwnerHandler(owner, { ...remove, scope: "all" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mockCancel).not.toHaveBeenCalled();
+  });
+});
 
 describe("createByOwnerHandler", () => {
   beforeEach(() => {

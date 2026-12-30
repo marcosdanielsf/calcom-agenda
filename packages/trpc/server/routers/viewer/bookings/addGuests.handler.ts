@@ -330,7 +330,7 @@ export async function buildCalendarEvent(
   return evt;
 }
 
-export async function updateCalendarEvent(booking: Booking, evt: CalendarEvent): Promise<void> {
+export async function updateCalendarEvent(booking: Booking, evt: CalendarEvent, verifyUpdates = false): Promise<void> {
   if (!booking.user) {
     throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking user not found" });
   }
@@ -342,7 +342,7 @@ export async function updateCalendarEvent(booking: Booking, evt: CalendarEvent):
     credentials: [...credentials],
   });
 
-  await eventManager.updateCalendarAttendees(evt, booking);
+  await eventManager.updateCalendarAttendees(evt, booking, verifyUpdates);
 }
 
 async function sendGuestNotifications(
