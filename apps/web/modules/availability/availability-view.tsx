@@ -3,14 +3,17 @@
 import type { BulkUpdatParams } from "@calcom/features/eventtypes/components/BulkEditDefaultForEventsModal";
 import { BulkEditDefaultForEventsModal } from "@calcom/features/eventtypes/components/BulkEditDefaultForEventsModal";
 import { ScheduleListItem } from "@calcom/features/schedules/components/ScheduleListItem";
+import { useCopy } from "@calcom/lib/hooks/useCopy";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { HttpError } from "@calcom/lib/http-error";
 import type { RouterOutputs } from "@calcom/trpc/react";
 import { trpc } from "@calcom/trpc/react";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
+import { Button } from "@calcom/ui/components/button";
 import { EmptyScreen } from "@calcom/ui/components/empty-screen";
 import { showToast } from "@calcom/ui/components/toast";
 import { NewScheduleButton } from "@calcom/web/modules/schedules/components/NewScheduleButton";
+import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { revalidateAvailabilityList } from "app/(use-page-wrapper)/(main-nav)/availability/actions";
 import Link from "next/link";
@@ -22,10 +25,12 @@ type AvailabilityListProps = {
 };
 export function AvailabilityList({ availabilities }: AvailabilityListProps) {
   const { t } = useLocale();
+  const nexus = useNexusShell();
+  const { copyToClipboard } = useCopy();
   const [bulkUpdateModal, setBulkUpdateModal] = useState(false);
   const utils = trpc.useUtils();
   const router = useRouter();
-  const { data: user } = useMeQuery();
+  const { data: user, refetch: refetchMe } = useMeQuery();
 
   const deleteMutation = trpc.viewer.availability.schedule.delete.useMutation({
     onMutate: async ({ scheduleId }) => {
@@ -46,21 +51,31 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
       if (err instanceof HttpError) {
         const message = `${err.statusCode}: ${err.message}`;
         showToast(message, "error");
+      } else {
+        showToast(t("something_went_wrong"), "error");
       }
     },
     onSettled: () => {
       utils.viewer.availability.list.invalidate();
     },
-    onSuccess: () => {
-      revalidateAvailabilityList();
+    onSuccess: async () => {
+      await Promise.allSettled([
+        revalidateAvailabilityList(),
+        refetchMe(),
+        utils.viewer.availability.schedule.personalCalendars.invalidate(),
+      ]);
       showToast(t("schedule_deleted_successfully"), "success");
     },
   });
 
   const updateMutation = trpc.viewer.availability.schedule.update.useMutation({
     onSuccess: async ({ schedule }) => {
-      await utils.viewer.availability.list.invalidate();
-      revalidateAvailabilityList();
+      await Promise.allSettled([
+        revalidateAvailabilityList(),
+        utils.viewer.availability.list.invalidate(),
+        refetchMe(),
+        utils.viewer.availability.schedule.personalCalendars.invalidate(),
+      ]);
       showToast(
         t("availability_updated_successfully", {
           scheduleName: schedule.name,
@@ -73,6 +88,8 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
       if (err instanceof HttpError) {
         const message = `${err.statusCode}: ${err.message}`;
         showToast(message, "error");
+      } else {
+        showToast(t("something_went_wrong"), "error");
       }
     },
   });
@@ -89,11 +106,17 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
         eventTypeIds,
       },
       {
-        onSuccess: () => {
-          utils.viewer.availability.list.invalidate();
-          revalidateAvailabilityList();
+        onSuccess: async () => {
+          await Promise.allSettled([
+            revalidateAvailabilityList(),
+            utils.viewer.availability.list.invalidate(),
+            utils.viewer.availability.schedule.personalCalendars.invalidate(),
+          ]);
           showToast(t("bulk_updated_schedule_successfully"), "success");
           callback();
+        },
+        onError: () => {
+          showToast(t("something_went_wrong"), "error");
         },
       }
     );
@@ -105,14 +128,16 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
 
   const duplicateMutation = trpc.viewer.availability.schedule.duplicate.useMutation({
     onSuccess: async ({ schedule }) => {
-      await router.push(`/availability/${schedule.id}`);
+      await Promise.allSettled([revalidateAvailabilityList(), utils.viewer.availability.list.invalidate()]);
+      router.push(`/availability/${schedule.id}`);
       showToast(t("schedule_created_successfully", { scheduleName: schedule.name }), "success");
     },
     onError: (err) => {
       if (err instanceof HttpError) {
-        const message = `${err.statusCode}: ${err.message}`;
-        showToast(message, "error");
+        showToast(`${err.statusCode}: ${err.message}`, "error");
+        return;
       }
+      showToast(t("something_went_wrong"), "error");
     },
   });
 
@@ -136,22 +161,56 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
         <>
           <div className="border-subtle bg-default overflow-hidden rounded-md border">
             <ul className="divide-subtle divide-y" data-testid="schedules" ref={animationParentRef}>
-              {availabilities.schedules.map((schedule) => (
-                <ScheduleListItem
-                  redirectUrl={`/availability/${schedule.id}`}
-                  displayOptions={{
-                    hour12: user?.timeFormat ? user.timeFormat === 12 : undefined,
-                    timeZone: user?.timeZone,
-                    weekStart: user?.weekStart || "Sunday",
-                  }}
-                  key={schedule.id}
-                  schedule={schedule}
-                  isDeletable={availabilities.schedules.length !== 1}
-                  updateDefault={updateMutation.mutate}
-                  deleteFunction={deleteMutation.mutate}
-                  duplicateFunction={duplicateMutation.mutate}
-                />
-              ))}
+              {availabilities.schedules.map((schedule) => {
+                const item = (
+                  <ScheduleListItem
+                    redirectUrl={`/availability/${schedule.id}`}
+                    displayOptions={{
+                      hour12: user?.timeFormat ? user.timeFormat === 12 : undefined,
+                      timeZone: user?.timeZone,
+                      weekStart: user?.weekStart || "Sunday",
+                    }}
+                    key={schedule.id}
+                    schedule={schedule}
+                    isDeletable={availabilities.schedules.length !== 1}
+                    updateDefault={(input) =>
+                      updateMutation.mutate({
+                        ...input,
+                        expectedDefaultId:
+                          availabilities.schedules.find((item) => item.isDefault)?.id ?? null,
+                      })
+                    }
+                    deleteFunction={deleteMutation.mutate}
+                    duplicateFunction={duplicateMutation.mutate}
+                  />
+                );
+                if (!nexus) return item;
+                return (
+                  <li key={schedule.id} className="flex min-w-0 flex-wrap items-center sm:flex-nowrap">
+                    <ul role="presentation" className="min-w-0 grow">
+                      {item}
+                    </ul>
+                    <div className="flex shrink-0 items-center gap-2 px-3 pb-3 sm:px-4 sm:pb-0">
+                      <span className="text-subtle text-xs tabular-nums">ID {schedule.id}</span>
+                      <Button
+                        type="button"
+                        variant="icon"
+                        color="secondary"
+                        size="sm"
+                        StartIcon="copy"
+                        title="Copiar ID"
+                        aria-label={`Copiar ID de ${schedule.name}`}
+                        onClick={() =>
+                          copyToClipboard(String(schedule.id), {
+                            onSuccess: () => showToast(t("copied"), "success"),
+                            onFailure: () => showToast(t("error_copying_to_clipboard"), "error"),
+                          })
+                        }
+                      />
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           </div>
           <div className="text-default mb-16 mt-4 block text-center text-sm">

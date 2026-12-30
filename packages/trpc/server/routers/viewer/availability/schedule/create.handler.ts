@@ -1,9 +1,7 @@
 import { DEFAULT_SCHEDULE, getAvailabilityFromSchedule } from "@calcom/lib/availability";
 import { prisma } from "@calcom/prisma";
 import type { Prisma } from "@calcom/prisma/client";
-
 import { TRPCError } from "@trpc/server";
-
 import type { TrpcSessionUser } from "../../../../types";
 import type { TCreateInputSchema } from "./create.schema";
 
@@ -58,20 +56,14 @@ export const createHandler = async ({ input, ctx }: CreateOptions) => {
 
   data.timeZone = user.timeZone;
 
-  const schedule = await prisma.schedule.create({
-    data,
+  return prisma.$transaction(async (tx) => {
+    const schedule = await tx.schedule.create({ data });
+    if (!user.defaultScheduleId) {
+      await tx.user.updateMany({
+        where: { id: user.id, defaultScheduleId: null },
+        data: { defaultScheduleId: schedule.id },
+      });
+    }
+    return { schedule };
   });
-
-  if (!user.defaultScheduleId) {
-    await prisma.user.update({
-      where: {
-        id: user.id,
-      },
-      data: {
-        defaultScheduleId: schedule.id,
-      },
-    });
-  }
-
-  return { schedule };
 };

@@ -1,3 +1,4 @@
+import type { UserFromSession } from "@calcom/features/auth/lib/userFromSessionUtils";
 import { getAvailabilityFromSchedule } from "@calcom/lib/availability";
 import { timeZoneSchema } from "@calcom/lib/dayjs/timeZone.schema";
 import { hasEditPermissionForUserID } from "@calcom/lib/hasEditPermissionForUser";
@@ -5,14 +6,13 @@ import { HttpError } from "@calcom/lib/http-error";
 import { transformScheduleToAvailabilityForAtom } from "@calcom/lib/schedules/transformers/for-atom";
 import type { PrismaClient } from "@calcom/prisma";
 import { z } from "zod";
-import type { UserFromSession } from "@calcom/features/auth/lib/userFromSessionUtils";
-import { ScheduleRepository } from "../repositories/ScheduleRepository";
 
 export const ZUpdateInputSchema = z.object({
   scheduleId: z.number(),
   timeZone: timeZoneSchema.optional(),
   name: z.string().trim().min(1, "Schedule name cannot be empty").optional(),
   isDefault: z.boolean().optional(),
+  expectedDefaultId: z.number().int().positive().nullable().optional(),
   schedule: z
     .array(
       z.array(
@@ -94,55 +94,56 @@ export class ScheduleService {
       }
     }
 
-    let updatedUser;
-    if (input.isDefault) {
-      const scheduleRepo = new ScheduleRepository(this.prisma);
-
-      const setupDefault = await scheduleRepo.setupDefaultSchedule(user.id, input.scheduleId);
-      updatedUser = setupDefault;
+    if (input.isDefault && userSchedule.userId !== user.id) {
+      throw new HttpError({ statusCode: 403, message: "Forbidden" });
     }
-
-    if (!input.name && !input.timeZone && !replaceHours) {
-      return {
-        schedule: userSchedule,
-        isDefault: updatedUser
-          ? updatedUser.defaultScheduleId === input.scheduleId
-          : user.defaultScheduleId === input.scheduleId,
-      };
-    }
-
-    const schedule = await this.prisma.schedule.update({
-      where: {
-        id: input.scheduleId,
-      },
-      data: {
-        timeZone: input.timeZone,
-        name: input.name,
-        availability: replaceHours
-          ? {
-              deleteMany: {
-                scheduleId: input.scheduleId,
-                ...(input.schedule === undefined && { date: { not: null } }),
-                ...(input.dateOverrides === undefined && { date: null }),
-              },
-              createMany: { data: availability },
-            }
-          : undefined,
-      },
-      select: {
-        id: true,
-        userId: true,
-        name: true,
-        availability: true,
-        timeZone: true,
-        eventType: {
+    const schedule = await this.prisma.$transaction(
+      async (tx) => {
+        if (input.isDefault) {
+          const promotion = await tx.user.updateMany({
+            where: {
+              id: user.id,
+              defaultScheduleId:
+                input.expectedDefaultId === undefined ? user.defaultScheduleId : input.expectedDefaultId,
+            },
+            data: { defaultScheduleId: input.scheduleId },
+          });
+          if (promotion.count !== 1)
+            throw new HttpError({ statusCode: 409, message: "Default schedule changed" });
+        }
+        return tx.schedule.update({
+          where: { id: input.scheduleId, userId: userSchedule.userId },
+          data: {
+            timeZone: input.timeZone,
+            name: input.name,
+            availability: replaceHours
+              ? {
+                  deleteMany: {
+                    scheduleId: input.scheduleId,
+                    ...(input.schedule === undefined && { date: { not: null } }),
+                    ...(input.dateOverrides === undefined && { date: null }),
+                  },
+                  createMany: { data: availability },
+                }
+              : undefined,
+          },
           select: {
             id: true,
-            eventName: true,
+            userId: true,
+            name: true,
+            availability: true,
+            timeZone: true,
+            eventType: {
+              select: {
+                id: true,
+                eventName: true,
+              },
+            },
           },
-        },
+        });
       },
-    });
+      input.isDefault ? { isolationLevel: "Serializable" } : undefined
+    );
 
     const userAvailability = transformScheduleToAvailabilityForAtom(schedule);
 
@@ -150,11 +151,9 @@ export class ScheduleService {
       schedule,
       availability: userAvailability,
       timeZone: schedule.timeZone || user.timeZone,
-      isDefault: updatedUser
-        ? updatedUser.defaultScheduleId === schedule.id
-        : user.defaultScheduleId === schedule.id,
+      isDefault: Boolean(input.isDefault) || user.defaultScheduleId === schedule.id,
       prevDefaultId: user.defaultScheduleId,
-      currentDefaultId: updatedUser ? updatedUser.defaultScheduleId : user.defaultScheduleId,
+      currentDefaultId: input.isDefault ? schedule.id : user.defaultScheduleId,
     };
   }
 }
