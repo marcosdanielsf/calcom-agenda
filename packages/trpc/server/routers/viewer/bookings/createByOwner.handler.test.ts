@@ -189,6 +189,11 @@ describe("createByOwnerHandler", () => {
     expect(mockCreateBooking).not.toHaveBeenCalled();
     await expect(createByOwnerHandler({ ctx, input })).resolves.toMatchObject({ id: 99 });
     expect(mockValidateCollective).toHaveBeenCalledWith(42, collective);
+    mockCreateBooking.mockRejectedValueOnce(new Error("nexus_collective_changed"));
+    await expect(createByOwnerHandler({ ctx, input })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "agenda_new_booking_collective_stale",
+    });
     expect(mockCreateBooking).toHaveBeenCalledWith(
       expect.objectContaining({
         bookingMeta: expect.objectContaining({

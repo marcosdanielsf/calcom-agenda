@@ -4849,6 +4849,7 @@
   "agenda_view_calendar": "Calendar",
   "agenda_google_busy": "Busy in Google",
   "agenda_new_booking": "New booking",
+  "agenda_new_booking_existing_contact": "With an existing contact",
   "agenda_new_booking_service": "Service",
   "agenda_new_booking_host": "Host",
   "agenda_new_booking_host_unavailable": "Choose an available host for this service.",

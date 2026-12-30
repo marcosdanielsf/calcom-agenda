@@ -15,6 +15,7 @@ const NexusShellContext = createContext(false);
 type NexusTheme = "light" | "dark";
 type ParentTheme = { theme: NexusTheme; requestSignature: string };
 const NexusThemeContext = createContext<NexusTheme | null>(null);
+const NexusContactBookingContext = createContext<(() => void) | null>(null);
 
 function applyDocumentTheme(theme: NexusTheme) {
   const root = document.documentElement;
@@ -65,6 +66,18 @@ function isNavigateMessage(data: unknown): data is { type: "nexus:navigate"; des
   return message.type === "nexus:navigate" && typeof message.dest === "string";
 }
 
+function isContactBookingReady(data: unknown): boolean {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return false;
+  const prototype = Object.getPrototypeOf(data);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  const keys = Object.keys(data);
+  return (
+    keys.length === 1 &&
+    keys[0] === "type" &&
+    (data as { type: unknown }).type === "nexus:contact-booking-ready"
+  );
+}
+
 export function isNexusShellRoute(pathname: string | null) {
   return routes.some((route) => pathname === route || pathname?.startsWith(`${route}/`));
 }
@@ -94,6 +107,7 @@ export function NexusShellProvider({
     initialTheme === "dark" ? "dark" : "light"
   );
   const [parentTheme, setParentTheme] = useState<ParentTheme | null>(null);
+  const [contactBookingOrigin, setContactBookingOrigin] = useState<string | null>(null);
   const allowed = isNexusShellRoute(pathname);
   // A URL explicita ganha do cookie, inclusive para sair do modo integrado.
   const active = allowed && !isStandalone && (requested == null ? preference : requested === "nexus");
@@ -128,10 +142,17 @@ export function NexusShellProvider({
   }, [active, theme]);
 
   useEffect(() => {
-    if (!active) return;
-    const handleThemeMessage = (event: MessageEvent) => {
+    if (!active) {
+      setContactBookingOrigin(null);
+      return;
+    }
+    const handleParentMessage = (event: MessageEvent) => {
       if (event.source !== window.parent) return;
       if (event.origin !== NEXUS_THEME_PARENT_ORIGIN && event.origin !== localThemeMessageOrigin) return;
+      if (window.parent !== window && isContactBookingReady(event.data)) {
+        setContactBookingOrigin(event.origin);
+        return;
+      }
       if (!isThemeMessage(event.data)) return;
       const url = new URL(window.location.href);
       url.searchParams.set("theme", event.data.theme);
@@ -140,14 +161,14 @@ export function NexusShellProvider({
       setThemePreference(event.data.theme);
       writeThemeCookie(event.data.theme);
     };
-    window.addEventListener("message", handleThemeMessage);
+    window.addEventListener("message", handleParentMessage);
     if (window.parent !== window) {
       window.parent.postMessage(
         { type: "nexus:theme-ready" },
         localThemeMessageOrigin ?? NEXUS_THEME_PARENT_ORIGIN
       );
     }
-    return () => window.removeEventListener("message", handleThemeMessage);
+    return () => window.removeEventListener("message", handleParentMessage);
   }, [active, localThemeMessageOrigin, requestSignature]);
 
   // Navegacao sem recarregar: o Nexus pede a aba, o motor troca a rota dentro do mesmo documento.
@@ -176,11 +197,24 @@ export function NexusShellProvider({
     );
   }, [active, pathname, localThemeMessageOrigin]);
 
+  const canRequestContactBooking =
+    active &&
+    contactBookingOrigin &&
+    (contactBookingOrigin === NEXUS_THEME_PARENT_ORIGIN || contactBookingOrigin === localThemeMessageOrigin);
   return (
     <NexusShellContext.Provider value={active}>
       <NexusThemeContext.Provider value={active ? theme : null}>
         {active && <span hidden data-nexus-shell="true" data-nexus-theme={theme} />}
-        {children}
+        <NexusContactBookingContext.Provider
+          value={
+            canRequestContactBooking
+              ? () => {
+                  window.parent.postMessage({ type: "nexus:contact-booking" }, contactBookingOrigin);
+                }
+              : null
+          }>
+          {children}
+        </NexusContactBookingContext.Provider>
       </NexusThemeContext.Provider>
     </NexusShellContext.Provider>
   );
@@ -188,3 +222,4 @@ export function NexusShellProvider({
 
 export const useNexusShell = () => useContext(NexusShellContext);
 export const useNexusTheme = () => useContext(NexusThemeContext);
+export const useNexusContactBooking = () => useContext(NexusContactBookingContext);

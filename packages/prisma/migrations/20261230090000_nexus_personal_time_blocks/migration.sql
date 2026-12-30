@@ -10,6 +10,9 @@ CREATE TABLE "NexusTimeBlock" (
 );
 CREATE INDEX "NexusTimeBlock_userId_endTime_idx" ON "NexusTimeBlock" ("userId", "endTime");
 
+-- Never reassign past or future commitments when a service changes its roster.
+ALTER TABLE "Booking" ADD COLUMN "nexusCollectiveHosts" INTEGER[] NOT NULL DEFAULT '{}';
+
 -- Only the organizer is free during the processing phase. The stored snapshot
 -- is authoritative, not the current duration or configuration of the service.
 CREATE FUNCTION nexus_processing_gap(meeting "Booking", person INTEGER)
@@ -48,12 +51,9 @@ BEGIN
     SELECT FROM "Booking" b LEFT JOIN "EventType" t ON t.id=b."eventTypeId"
     WHERE b.id<>meeting.id AND b.status='accepted'
       AND (meeting.metadata->>'nexusRequestedByOperator'='true' OR b.metadata->>'nexusRequestedByOperator'='true'
-        OR t.metadata->>'nexusCollectiveServiceId' IS NOT NULL
-        OR EXISTS (SELECT FROM "EventType" c WHERE c.id=meeting."eventTypeId"
-          AND c.metadata->>'nexusCollectiveServiceId' IS NOT NULL))
-      AND (b."userId"=person OR (t.metadata->>'nexusCollectiveServiceId' IS NOT NULL
-        AND EXISTS (SELECT FROM "Host" h WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=person))
-        OR EXISTS (
+        OR cardinality(b."nexusCollectiveHosts")>0 OR cardinality(meeting."nexusCollectiveHosts")>0)
+      AND (b."userId"=person OR person=ANY(b."nexusCollectiveHosts")
+        OR cardinality(b."nexusCollectiveHosts")=0 AND EXISTS (
         SELECT FROM "Host" h JOIN users u ON u.id=h."userId" JOIN "Attendee" a ON a.email=u.email
         WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=person AND a."bookingId"=b.id))
       AND b."startTime" < ends + make_interval(mins => COALESCE(t."beforeEventBuffer",0))
@@ -72,30 +72,47 @@ CREATE FUNCTION nexus_guard_time_block() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE host_id INTEGER;
 BEGIN
   IF TG_TABLE_NAME = 'Booking' THEN
+    IF TG_OP='INSERT' THEN
+      NEW."nexusCollectiveHosts" := '{}';
+      IF EXISTS (SELECT FROM "EventType" t WHERE t.id=NEW."eventTypeId"
+          AND t.metadata->>'nexusCollectiveServiceId' IS NOT NULL) THEN
+        NEW."nexusCollectiveHosts" := ARRAY(SELECT h."userId" FROM "Host" h
+          WHERE h."eventTypeId"=NEW."eventTypeId" ORDER BY h."userId");
+        IF cardinality(NEW."nexusCollectiveHosts") < 2 OR NEW."userId" IS NULL
+          OR NOT NEW."userId"=ANY(NEW."nexusCollectiveHosts")
+          OR NEW.metadata->>'nexusCollectiveRoster' IS DISTINCT FROM array_to_string(NEW."nexusCollectiveHosts", ',') THEN
+          RAISE EXCEPTION 'nexus_collective_changed' USING ERRCODE='23P01';
+        END IF;
+        NEW.metadata := NEW.metadata - 'nexusCollectiveRoster';
+      END IF;
+    ELSE
+      NEW."nexusCollectiveHosts" := OLD."nexusCollectiveHosts";
+    END IF;
     IF NEW.status NOT IN ('accepted','pending','awaiting_host') THEN RETURN NEW; END IF;
     -- Attendees arrive in separate INSERTs. Lock all potential hosts together
     -- before the organizer check, so opposite organizer choices cannot invert the locks.
     FOR host_id IN
-      SELECT NEW."userId" UNION SELECT h."userId" FROM "Host" h WHERE h."eventTypeId"=NEW."eventTypeId"
+      SELECT NEW."userId" UNION SELECT unnest(NEW."nexusCollectiveHosts")
+      UNION SELECT h."userId" FROM "Host" h WHERE h."eventTypeId"=NEW."eventTypeId"
+        AND cardinality(NEW."nexusCollectiveHosts")=0
       ORDER BY 1
     LOOP
       PERFORM pg_advisory_xact_lock(19590530, host_id);
     END LOOP;
     PERFORM nexus_check_block_owner(NEW."userId", NEW::"Booking");
-    FOR host_id IN SELECT h."userId" FROM "Host" h JOIN users u ON u.id=h."userId"
-      JOIN "EventType" t ON t.id=h."eventTypeId"
-      WHERE h."eventTypeId"=NEW."eventTypeId" AND (t.metadata->>'nexusCollectiveServiceId' IS NOT NULL
-        OR EXISTS (SELECT FROM "Attendee" a WHERE a.email=u.email AND a."bookingId"=NEW.id))
-      ORDER BY h."userId"
+    FOR host_id IN SELECT unnest(NEW."nexusCollectiveHosts")
+      UNION SELECT h."userId" FROM "Host" h JOIN users u ON u.id=h."userId"
+      WHERE h."eventTypeId"=NEW."eventTypeId" AND cardinality(NEW."nexusCollectiveHosts")=0
+        AND EXISTS (SELECT FROM "Attendee" a WHERE a.email=u.email AND a."bookingId"=NEW.id)
+      ORDER BY 1
     LOOP
       PERFORM nexus_check_block_owner(host_id, NEW::"Booking");
     END LOOP;
   ELSE
     PERFORM pg_advisory_xact_lock(19590530, NEW."userId");
     IF EXISTS (SELECT FROM "Booking" b LEFT JOIN "EventType" t ON t.id=b."eventTypeId"
-      WHERE (b."userId" = NEW."userId" OR (t.metadata->>'nexusCollectiveServiceId' IS NOT NULL
-        AND EXISTS (SELECT FROM "Host" h WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=NEW."userId"))
-        OR EXISTS (
+      WHERE (b."userId" = NEW."userId" OR NEW."userId"=ANY(b."nexusCollectiveHosts")
+        OR cardinality(b."nexusCollectiveHosts")=0 AND EXISTS (
         SELECT FROM "Host" h JOIN users u ON u.id=h."userId" JOIN "Attendee" a ON a.email=u.email
         WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=NEW."userId" AND a."bookingId"=b.id))
       AND b.status IN ('accepted','pending','awaiting_host')
@@ -121,7 +138,8 @@ DECLARE meeting "Booking"%ROWTYPE;
 DECLARE host_id INTEGER;
 BEGIN
   SELECT * INTO meeting FROM "Booking" WHERE id=NEW."bookingId" FOR SHARE;
-  IF NOT FOUND OR meeting.status NOT IN ('accepted','pending','awaiting_host') THEN RETURN NEW; END IF;
+  IF NOT FOUND OR meeting.status NOT IN ('accepted','pending','awaiting_host')
+    OR cardinality(meeting."nexusCollectiveHosts")>0 THEN RETURN NEW; END IF;
   FOR host_id IN SELECT h."userId" FROM "Host" h JOIN users u ON u.id=h."userId"
     WHERE h."eventTypeId"=meeting."eventTypeId" AND u.email=NEW.email ORDER BY h."userId"
   LOOP

@@ -274,6 +274,9 @@ export async function createByOwnerHandler({
         if (cause instanceof HttpError && cause.message === "agenda_new_booking_host_unavailable") {
           throw new TRPCError({ code: "CONFLICT", message: cause.message, cause });
         }
+        if (collective && String(cause).includes("nexus_collective_changed")) {
+          throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_collective_stale", cause });
+        }
         if (String(cause).includes("nexus_time_conflict")) {
           throw new TRPCError({ code: "CONFLICT", message: "agenda_block_conflict", cause });
         }

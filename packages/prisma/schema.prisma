@@ -871,6 +871,7 @@ model Booking {
   startTime                DateTime
   endTime                  DateTime
   attendees                Attendee[]
+  nexusCollectiveHosts     Int[] @default([]) @ignore
   location                 String?
   createdAt                DateTime                         @default(now())
   updatedAt                DateTime?                        @updatedAt

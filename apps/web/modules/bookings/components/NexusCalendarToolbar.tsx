@@ -18,6 +18,7 @@ import {
   PlusIcon,
 } from "@coss/ui/icons";
 import type { ReactNode } from "react";
+import { useNexusContactBooking } from "~/shell/NexusShell";
 import { useBookingsView } from "../hooks/useBookingsView";
 import type { useCalendarRange } from "../hooks/useCalendarRange";
 import { CALENDAR_RANGES } from "../lib/calendarRange";
@@ -92,6 +93,7 @@ export function NexusCalendarToolbar({
   createBlock,
 }: Props) {
   const { t } = useLocale();
+  const createContactBooking = useNexusContactBooking();
   const [, setView] = useBookingsView({ bookingsV3Enabled });
   const { anchor, setAnchor, range, setRange } = calendarRange;
   const labels = {
@@ -105,7 +107,7 @@ export function NexusCalendarToolbar({
       type="button"
       className={action + " min-w-[86px]"}
       data-testid="new-booking-button"
-      onClick={createBlock ? undefined : createBooking}>
+      onClick={createBlock || createContactBooking ? undefined : createBooking}>
       <PlusIcon className="size-4" />
       {t("new")}
     </button>
@@ -194,12 +196,21 @@ export function NexusCalendarToolbar({
             },
           ]}
         />
-        {createBlock ? (
+        {createBlock || createContactBooking ? (
           <Options
             trigger={newButton}
             items={[
               { label: t("agenda_new_booking"), run: createBooking },
-              { label: t("agenda_block_title"), run: createBlock },
+              ...(createContactBooking
+                ? [
+                    {
+                      label: t("agenda_new_booking_existing_contact"),
+                      run: createContactBooking,
+                      id: "new-booking-existing-contact",
+                    },
+                  ]
+                : []),
+              ...(createBlock ? [{ label: t("agenda_block_title"), run: createBlock }] : []),
             ]}
           />
         ) : (

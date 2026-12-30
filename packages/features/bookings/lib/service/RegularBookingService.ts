@@ -735,12 +735,16 @@ async function handler(
   delete requestMetadata.nexusPaymentUnplacedReason;
   delete requestMetadata.nexusRequestedByOperator;
   delete requestMetadata.nexusProcessing;
+  delete requestMetadata.nexusCollectiveRoster;
   if (forceUnconfirmed) requestMetadata.nexusRequestedByOperator = "true";
   // Marca de horario personalizado: so vale quando vem do servidor do Nexus, nunca do corpo de uma reserva publica.
   if (!allowCustomLength) delete requestMetadata.nexusCustomEnd;
   reqBody.metadata = requestMetadata;
   const persistedBookingMetadata: Prisma.InputJsonObject = {
     ...requestMetadata,
+    ...(internalServiceCollective
+      ? { nexusCollectiveRoster: [...internalServiceCollective.hostIds].sort((a, b) => a - b).join(",") }
+      : {}),
     ...(eventType.metadata?.nexusServiceId &&
     eventType.metadata.nexusProcessing &&
     !eventType.seatsPerTimeSlot

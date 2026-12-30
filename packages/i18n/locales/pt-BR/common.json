@@ -4681,6 +4681,7 @@
   "agenda_view_calendar": "Calendário",
   "agenda_google_busy": "Ocupado no Google",
   "agenda_new_booking": "Novo agendamento",
+  "agenda_new_booking_existing_contact": "Com contato existente",
   "agenda_new_booking_service": "Serviço",
   "agenda_new_booking_host": "Responsável",
   "agenda_new_booking_host_unavailable": "Escolha um responsável disponível para este serviço.",

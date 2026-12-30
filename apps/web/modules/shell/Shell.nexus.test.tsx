@@ -4,7 +4,12 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NEXUS_SHELL_COOKIE, NEXUS_THEME_COOKIE, NexusShellProvider } from "./NexusShell";
+import {
+  NEXUS_SHELL_COOKIE,
+  NEXUS_THEME_COOKIE,
+  NexusShellProvider,
+  useNexusContactBooking,
+} from "./NexusShell";
 import { applyNexusThemeBeforePaint, resolveLocalThemeMessageOrigin } from "./nexusThemeOrigin";
 import Shell from "./Shell";
 
@@ -70,6 +75,52 @@ afterEach(() => {
 });
 
 describe("Agenda dentro da casca Nexus", () => {
+  it("habilita contato existente só com anúncio estrito do parent e envia apenas o tipo", () => {
+    function ContactBooking() {
+      const open = useNexusContactBooking();
+      return (
+        open && (
+          <button type="button" onClick={open}>
+            Com contato existente
+          </button>
+        )
+      );
+    }
+
+    const iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    const parent = iframe.contentWindow!;
+    const descriptor = Object.getOwnPropertyDescriptor(window, "parent");
+    const postMessage = vi.spyOn(parent, "postMessage").mockImplementation(() => undefined);
+    const origin = "https://nexus.local.test";
+    const ready = { type: "nexus:contact-booking-ready" };
+    const message = (source: Window, senderOrigin: string, data = ready) => {
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", { source, origin: senderOrigin, data }));
+      });
+    };
+    Object.defineProperty(window, "parent", { configurable: true, value: parent });
+    try {
+      render(
+        <NexusShellProvider localThemeMessageOrigin={origin}>
+          <ContactBooking />
+        </NexusShellProvider>
+      );
+      message(window, origin);
+      message(parent, "https://other.test");
+      const malformed = { ...ready, contactId: "fixture" };
+      message(parent, origin, malformed);
+      expect(screen.queryByRole("button")).toBeNull();
+      message(parent, origin);
+      postMessage.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Com contato existente" }));
+      expect(postMessage.mock.calls).toEqual([[{ type: "nexus:contact-booking" }, origin]]);
+    } finally {
+      if (descriptor) Object.defineProperty(window, "parent", descriptor);
+      iframe.remove();
+    }
+  });
+
   it("grava somente preferencia host-only, Secure e SameSite=Lax", () => {
     const write = vi.spyOn(document, "cookie", "set");
     render(<Shell>Conteudo</Shell>, { wrapper });
