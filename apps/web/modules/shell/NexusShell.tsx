@@ -16,6 +16,9 @@ type NexusTheme = "light" | "dark";
 type ParentTheme = { theme: NexusTheme; requestSignature: string };
 const NexusThemeContext = createContext<NexusTheme | null>(null);
 const NexusContactBookingContext = createContext<(() => void) | null>(null);
+type SchedulePreview = { savedAt: number; content: ReactNode };
+const SchedulePreviewContext = createContext<{ current: SchedulePreview | null } | null>(null);
+export const useSchedulePreview = () => useContext(SchedulePreviewContext);
 
 function applyDocumentTheme(theme: NexusTheme) {
   const root = document.documentElement;
@@ -108,6 +111,9 @@ export function NexusShellProvider({
   );
   const [parentTheme, setParentTheme] = useState<ParentTheme | null>(null);
   const [contactBookingOrigin, setContactBookingOrigin] = useState<string | null>(null);
+  // Only noninteractive text, kept inside this SSO document. Never send schedules to the parent.
+  const schedules = useRef<SchedulePreview | null>(null);
+  const [preview, setPreview] = useState<SchedulePreview | null>(null);
   const allowed = isNexusShellRoute(pathname);
   // A URL explicita ganha do cookie, inclusive para sair do modo integrado.
   const active = allowed && !isStandalone && (requested == null ? preference : requested === "nexus");
@@ -180,11 +186,28 @@ export function NexusShellProvider({
       if (!isNavigateMessage(event.data)) return;
       const route = resolveDestRoute(event.data.dest);
       if (!route) return;
+      const cached = schedules.current;
+      setPreview(
+        event.data.dest === "availability" && cached && Date.now() - cached.savedAt < 60_000 ? cached : null
+      );
       routerRef.current.push(`${route}?shell=nexus&theme=${theme}`);
     };
     window.addEventListener("message", handleNavigateMessage);
     return () => window.removeEventListener("message", handleNavigateMessage);
   }, [active, localThemeMessageOrigin, theme]);
+
+  useEffect(() => {
+    if (!active) schedules.current = null;
+    setPreview(null);
+  }, [active, pathname]);
+
+  useEffect(() => {
+    if (!active || !preview || window.parent === window) return;
+    window.parent.postMessage(
+      { type: "nexus:schedule-preview" },
+      localThemeMessageOrigin ?? NEXUS_THEME_PARENT_ORIGIN
+    );
+  }, [active, preview, localThemeMessageOrigin]);
 
   // O pai acompanha a aba pela rota do quadro; roda tambem na carga, logo depois do theme-ready.
   useEffect(() => {
@@ -213,7 +236,10 @@ export function NexusShellProvider({
                 }
               : null
           }>
-          {children}
+          <SchedulePreviewContext.Provider value={active ? schedules : null}>
+            {active && preview && <div data-nexus-schedules-preview="true">{preview.content}</div>}
+            <div style={{ display: active && preview ? "none" : "contents" }}>{children}</div>
+          </SchedulePreviewContext.Provider>
         </NexusContactBookingContext.Provider>
       </NexusThemeContext.Provider>
     </NexusShellContext.Provider>

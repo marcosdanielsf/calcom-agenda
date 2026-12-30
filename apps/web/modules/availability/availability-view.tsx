@@ -13,12 +13,12 @@ import { Button } from "@calcom/ui/components/button";
 import { EmptyScreen } from "@calcom/ui/components/empty-screen";
 import { showToast } from "@calcom/ui/components/toast";
 import { NewScheduleButton } from "@calcom/web/modules/schedules/components/NewScheduleButton";
-import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
+import { useNexusShell, useSchedulePreview } from "@calcom/web/modules/shell/NexusShell";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { revalidateAvailabilityList } from "app/(use-page-wrapper)/(main-nav)/availability/actions";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 type AvailabilityListProps = {
   availabilities: RouterOutputs["viewer"]["availability"]["list"];
@@ -31,6 +31,30 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
   const utils = trpc.useUtils();
   const router = useRouter();
   const { data: user, refetch: refetchMe } = useMeQuery();
+  const preview = useSchedulePreview();
+  useEffect(() => {
+    if (!preview) return;
+    preview.current = availabilities.schedules.length
+      ? {
+          savedAt: Date.now(),
+          content: (
+            <section className="text-default p-4" aria-busy="true">
+              <p className="text-subtle mb-3 text-sm" role="status">
+                {t("loading")}
+              </p>
+              <ul className="divide-subtle border-subtle divide-y rounded-md border">
+                {availabilities.schedules.map(({ id, name, timeZone }) => (
+                  <li key={id} className="p-4">
+                    <div className="break-words font-medium">{name}</div>
+                    <div className="text-subtle text-sm">{timeZone}</div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ),
+        }
+      : null;
+  }, [preview, availabilities, t]);
 
   const deleteMutation = trpc.viewer.availability.schedule.delete.useMutation({
     onMutate: async ({ scheduleId }) => {
