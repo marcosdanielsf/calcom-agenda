@@ -9,7 +9,7 @@ import { Event } from "./Event";
 
 type Props = {
   day: dayjs.Dayjs;
-  timezone: string;
+  timezone?: string;
   timeFormat?: TimeFormat;
 };
 
@@ -29,8 +29,9 @@ export function EventList({ day, timezone, timeFormat }: Props) {
   const dayEvents = useMemo(() => {
     return events.filter((event) => {
       return (
-        dayjs(event.start).tz(timezone).format("YYYY-MM-DD") === day.format("YYYY-MM-DD") &&
-        !event.options?.allDay
+        (timezone
+          ? dayjs(event.start).tz(timezone).format("YYYY-MM-DD") === day.format("YYYY-MM-DD")
+          : dayjs(event.start).isSame(day, "day")) && !event.options?.allDay
       );
     });
   }, [events, day, timezone]);
@@ -43,8 +44,8 @@ export function EventList({ day, timezone, timeFormat }: Props) {
   const eventCalculations = useMemo(() => {
     return new Map(
       dayEvents.map((event) => {
-        const eventStart = dayjs(event.start).tz(timezone);
-        const eventEnd = dayjs(event.end).tz(timezone);
+        const eventStart = timezone ? dayjs(event.start).tz(timezone) : dayjs(event.start);
+        const eventEnd = timezone ? dayjs(event.end).tz(timezone) : dayjs(event.end);
         const eventDuration = eventEnd.diff(eventStart, "minutes");
         const eventStartHour = eventStart.hour();
         const eventStartDiff = (eventStartHour - (startHour || 0)) * 60 + eventStart.minute();

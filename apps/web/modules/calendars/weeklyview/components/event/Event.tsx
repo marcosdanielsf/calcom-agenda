@@ -8,7 +8,7 @@ import { cva } from "class-variance-authority";
 
 type EventProps = {
   event: CalendarEvent;
-  timezone: string;
+  timezone?: string;
   timeFormat?: TimeFormat;
   currentlySelectedEventId?: number;
   eventDuration: number;
@@ -78,10 +78,10 @@ export function Event({
 
   const Component = onEventClick ? "button" : "div";
 
-  const dayOfWeek = dayjs(event.start).tz(timezone).day();
+  const dayOfWeek = (timezone ? dayjs(event.start).tz(timezone) : dayjs(event.start)).day();
   const tooltipSide = dayOfWeek >= 1 && dayOfWeek <= 4 ? "right" : "left";
-  const eventStart = dayjs(event.start).tz(timezone).format(timeFormat);
-  const eventEnd = dayjs(event.end).tz(timezone).format(timeFormat);
+  const eventStart = (timezone ? dayjs(event.start).tz(timezone) : dayjs(event.start)).format(timeFormat);
+  const eventEnd = (timezone ? dayjs(event.end).tz(timezone) : dayjs(event.end)).format(timeFormat);
 
   const tooltipContent = (
     <div className="flex min-w-[200px] max-w-[300px] flex-col gap-1 py-1">

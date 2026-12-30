@@ -13,18 +13,27 @@ type Props = {
   containerNavRef: React.RefObject<HTMLDivElement>;
   /** Índice do dia destacado como hoje (-1 sem destaque) */
   todayIndex?: number;
+  accountTimeZone?: string;
 };
 
-export function DateValues({ showBorder, borderColor, days, containerNavRef, todayIndex = -1 }: Props) {
+export function DateValues({
+  showBorder,
+  borderColor,
+  days,
+  containerNavRef,
+  todayIndex = -1,
+  accountTimeZone,
+}: Props) {
   const { i18n } = useLocale();
   const timezone = useCalendarStore((state) => state.timezone);
   const showTimezone = useCalendarStore((state) => state.showTimezone ?? false);
-  const todayKey = dayjs().tz(timezone).format("YYYY-MM-DD");
+  const todayKey = accountTimeZone ? dayjs().tz(accountTimeZone).format("YYYY-MM-DD") : null;
 
   const formatDate = (date: dayjs.Dayjs): string => {
-    return new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: timezone }).format(
-      date.toDate()
-    );
+    return new Intl.DateTimeFormat(i18n.language, {
+      weekday: "short",
+      ...(accountTimeZone ? { timeZone: accountTimeZone } : {}),
+    }).format(date.toDate());
   };
 
   const getTimezoneDisplay = () => {
@@ -62,7 +71,7 @@ export function DateValues({ showBorder, borderColor, days, containerNavRef, tod
       )}>
       <div className="text-subtle flex leading-6 sm:hidden" data-dayslength={days.length}>
         {days.map((day, i) => {
-          const isToday = day.format("YYYY-MM-DD") === todayKey;
+          const isToday = todayKey ? day.format("YYYY-MM-DD") === todayKey : dayjs().isSame(day, "day");
           return (
             <button
               key={day.toString()}
@@ -95,7 +104,7 @@ export function DateValues({ showBorder, borderColor, days, containerNavRef, tod
           )}
         </div>
         {days.map((day, i) => {
-          const isToday = day.format("YYYY-MM-DD") === todayKey;
+          const isToday = todayKey ? day.format("YYYY-MM-DD") === todayKey : dayjs().isSame(day, "day");
           return (
             <div
               key={day.toString()}
