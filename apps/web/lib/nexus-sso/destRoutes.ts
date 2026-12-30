@@ -4,7 +4,8 @@ export const DEST_ROUTES = {
   "event-types": "/event-types",
   bookings: "/bookings/upcoming",
   availability: "/availability",
-  apps: "/apps",
+  // Integrações do Nexus abre direto nos calendários conectados: a loja de apps mostra nome de fornecedor.
+  apps: "/settings/my-account/calendars",
   settings: "/settings/my-account/general",
 } as const;
 
@@ -15,7 +16,7 @@ export function resolveDestRoute(dest: unknown): string | null {
   return DEST_ROUTES[dest as NexusSsoDest];
 }
 
-// Conexões controla o próprio destino. A navegação interna de apps não troca a aba do Nexus.
+// Abas que o Nexus mostra. "apps" fica de fora: a aba Integrações caiu dentro de Configurações.
 const SEGMENT_TO_DEST: Record<string, NexusSsoDest> = {
   "event-types": "event-types",
   bookings: "bookings",
