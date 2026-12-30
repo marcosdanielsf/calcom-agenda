@@ -60,11 +60,19 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
   const [isTZScheduleOpen, setIsTZScheduleOpen] = useState<boolean>(false);
 
   const mutation = trpc.viewer.me.updateProfile.useMutation({
-    onSuccess: async (res) => {
+    onSuccess: async (res, variables) => {
       await utils.viewer.me.invalidate();
       revalidateSettingsGeneral();
       revalidateTravelSchedules();
-      reset(getValues());
+      if (
+        "timeZone" in variables ||
+        "locale" in variables ||
+        "timeFormat" in variables ||
+        "weekStart" in variables ||
+        "travelSchedules" in variables
+      ) {
+        reset(getValues());
+      }
       showToast(t("settings_updated_successfully"), "success");
       await update(res);
 
@@ -73,7 +81,13 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
         document.cookie = `calNewLocale=${res.locale}; path=/`;
       }
     },
-    onError: () => {
+    onError: (_, variables) => {
+      if ("allowDynamicBooking" in variables) setIsAllowDynamicBookingChecked(!!user.allowDynamicBooking);
+      if ("allowSEOIndexing" in variables) setIsAllowSEOIndexingChecked(!!user.allowSEOIndexing);
+      if ("receiveMonthlyDigestEmail" in variables)
+        setIsReceiveMonthlyDigestEmailChecked(!!user.receiveMonthlyDigestEmail);
+      if ("requiresBookerEmailVerification" in variables)
+        setIsRequireBookerEmailVerificationChecked(!!user.requiresBookerEmailVerification);
       showToast(t("error_updating_settings"), "error");
     },
     onSettled: async () => {
@@ -281,7 +295,11 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
                     <>{t("time_format")}</>
                   </Label>
                   <Select
-                    value={timeFormatOptions.find((option) => option.value === (typeof value === "object" ? value?.value : value)) || value}
+                    value={
+                      timeFormatOptions.find(
+                        (option) => option.value === (typeof value === "object" ? value?.value : value)
+                      ) || value
+                    }
                     options={timeFormatOptions}
                     onChange={(event) => {
                       if (event) formMethods.setValue("timeFormat", { ...event }, { shouldDirty: true });
@@ -303,7 +321,11 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
                     <>{t("start_of_week")}</>
                   </Label>
                   <Select
-                    value={weekStartOptions.find((option) => option.value === (typeof value === "object" ? value?.value : value)) || value}
+                    value={
+                      weekStartOptions.find(
+                        (option) => option.value === (typeof value === "object" ? value?.value : value)
+                      ) || value
+                    }
                     options={weekStartOptions}
                     onChange={(event) => {
                       if (event) formMethods.setValue("weekStart", { ...event }, { shouldDirty: true });

@@ -574,7 +574,7 @@ describe("Agenda dentro da casca Nexus", () => {
       navigate({ type: "nexus:navigate", dest: "bookings" });
       expect(router.push).toHaveBeenCalledWith("/bookings/upcoming?shell=nexus&theme=dark");
       navigate({ type: "nexus:navigate", dest: "settings" });
-      expect(router.push).toHaveBeenLastCalledWith("/settings/my-account/profile?shell=nexus&theme=dark");
+      expect(router.push).toHaveBeenLastCalledWith("/settings/my-account/general?shell=nexus&theme=dark");
     });
 
     it("ignora mensagem de origem errada ou que nao veio do pai", () => {

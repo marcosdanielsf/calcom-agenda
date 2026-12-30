@@ -352,8 +352,12 @@ export const InfiniteEventTypeList = ({
 
   const utils = trpc.useUtils();
   const mutation = trpc.viewer.loggedInViewerRouter.eventTypeOrder.useMutation({
+    onSuccess: async () => {
+      await utils.viewer.eventTypes.getEventTypesFromGroup.invalidate();
+    },
     onError: async (err) => {
       console.error(err.message);
+      showToast(t("error_updating_settings"), "error");
       // REVIEW: Should we invalidate the entire router or just the `getByViewer` query?
       await utils.viewer.eventTypes.getEventTypesFromGroup.cancel();
       await utils.viewer.eventTypes.getEventTypesFromGroup.invalidate();
@@ -388,7 +392,9 @@ export const InfiniteEventTypeList = ({
               pages: oldData.pages.map((page) => ({
                 ...page,
                 eventTypes: page.eventTypes.map((eventType) =>
-                  eventType.id === data.id ? { ...eventType, hidden: !eventType.hidden } : eventType
+                  eventType.id === data.id
+                    ? { ...eventType, hidden: data.hidden ?? eventType.hidden }
+                    : eventType
                 ),
               })),
             };
@@ -397,6 +403,9 @@ export const InfiniteEventTypeList = ({
       }
 
       return { previousValue };
+    },
+    onSuccess: async () => {
+      await utils.viewer.eventTypes.getEventTypesFromGroup.invalidate();
     },
     onError: async (err, _, context) => {
       if (context?.previousValue) {
@@ -410,11 +419,13 @@ export const InfiniteEventTypeList = ({
         );
       }
       console.error(err.message);
+      showToast(t("error_updating_settings"), "error");
     },
   });
+  const visibilityLocked = readOnly || lockedByOrg || setHiddenMutation.isPending;
 
   async function moveEventType(index: number, increment: 1 | -1): Promise<void> {
-    if (!canReorder || !pages) return;
+    if (!canReorder || mutation.isPending || !pages) return;
     const newOrder = pages.map((page) => ({ ...page, eventTypes: [...page.eventTypes] }));
     const pageNo = Math.floor(index / LIMIT);
 
@@ -659,9 +670,10 @@ export const InfiniteEventTypeList = ({
                                 <div className="self-center rounded-md p-2">
                                   <Switch
                                     name="Hidden"
-                                    disabled={lockedByOrg}
+                                    disabled={visibilityLocked}
                                     checked={!type.hidden}
                                     onCheckedChange={() => {
+                                      if (visibilityLocked) return;
                                       setHiddenMutation.mutate({
                                         id: type.id,
                                         hidden: !type.hidden,
@@ -899,8 +911,10 @@ export const InfiniteEventTypeList = ({
                               <Switch
                                 id="hiddenSwitch"
                                 name="Hidden"
+                                disabled={visibilityLocked}
                                 checked={!type.hidden}
                                 onCheckedChange={() => {
+                                  if (visibilityLocked) return;
                                   setHiddenMutation.mutate({
                                     id: type.id,
                                     hidden: !type.hidden,
