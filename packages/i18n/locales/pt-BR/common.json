@@ -4646,6 +4646,7 @@
   "agenda_block_confirm": "Excluir este bloqueio e liberar o horário?",
   "agenda_rename": "Editar título",
   "agenda_new_title": "Novo título",
+  "agenda_public_description": "Descrição pública para os convidados",
   "agenda_remove": "Excluir da minha agenda",
   "agenda_cancel_remove": "Cancelar e excluir",
   "agenda_apply_to": "Aplicar a quais compromissos sob sua responsabilidade?",

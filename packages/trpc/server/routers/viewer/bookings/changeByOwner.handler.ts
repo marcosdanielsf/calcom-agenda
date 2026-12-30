@@ -1,3 +1,4 @@
+import { ownerDescription } from "@calcom/features/bookings/lib/ownerDescription";
 import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowError";
 import { prisma } from "@calcom/prisma";
 import { withBookingSeriesLock } from "@calcom/prisma/withBookingSeriesLock";
@@ -19,7 +20,7 @@ const fields = {
   paid: true,
   metadata: true,
   payment: { select: { id: true }, take: 1 },
-  eventType: { select: { disableCancelling: true, seatsPerTimeSlot: true } },
+  eventType: { select: { disableCancelling: true, seatsPerTimeSlot: true, description: true } },
 } as const;
 
 function refuse(): never {
@@ -39,6 +40,7 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
   if (input.scope !== "one" && !series) refuse();
   if (input.action === "remove" && input.cancel !== !cancelled) refuse();
   if (input.action === "edit" && cancelled) refuse();
+  if (input.action === "edit" && input.title === undefined && input.description === undefined) refuse();
   if (!cancelled && anchor.status !== "ACCEPTED") refuse();
   if (input.action === "remove") {
     // Do not cancel a live booking if this server has not yet installed the archive column.
@@ -60,20 +62,47 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
         ...(input.scope === "one" ? { uid: anchor.uid } : {}),
         ...(input.scope === "following"
           ? { startTime: { gte: anchor.startTime } }
-          : !cancelled ? { startTime: { gt: now } } : {}),
+          : !cancelled
+            ? { startTime: { gt: now } }
+            : {}),
       },
       orderBy: [{ startTime: "asc" }, { id: "asc" }],
       take: 31,
       select: fields,
     });
-    if (targets.length > 30 || !targets.some((row) => row.id === anchor.id && row.updatedAt?.getTime() === anchor.updatedAt?.getTime())) refuse();
+    const lockedAnchor = targets.find((row) => row.id === anchor.id);
+    if (
+      targets.length > 30 ||
+      !lockedAnchor ||
+      (lockedAnchor.updatedAt?.toISOString() ?? null) !== input.version
+    )
+      refuse();
     for (const row of targets) {
       if (row.rescheduled || row.userId !== owner.id || row.status !== anchor.status) refuse();
       if (cancelled) continue;
-      if (!row.eventType || row.eventType.seatsPerTimeSlot || row.paid || row.payment.length || row.startTime <= now) refuse();
+      if (
+        !row.eventType ||
+        row.eventType.seatsPerTimeSlot ||
+        row.paid ||
+        row.payment.length ||
+        row.startTime <= now
+      )
+        refuse();
       if (input.action === "remove" && row.eventType.disableCancelling) refuse();
-      if (row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata) &&
-        ("nexusClinicalReturnCorrelation" in row.metadata || "nexusAppointmentTenant" in row.metadata)) refuse();
+      if (
+        input.action === "edit" &&
+        input.description !== undefined &&
+        row.metadata !== null &&
+        (typeof row.metadata !== "object" || Array.isArray(row.metadata))
+      )
+        refuse();
+      if (
+        row.metadata &&
+        typeof row.metadata === "object" &&
+        !Array.isArray(row.metadata) &&
+        ("nexusClinicalReturnCorrelation" in row.metadata || "nexusAppointmentTenant" in row.metadata)
+      )
+        refuse();
     }
 
     let completed = 0;
@@ -85,7 +114,11 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
             const { default: cancel } = await import("@calcom/features/bookings/lib/handleCancelBooking");
             const result = await cancel({
               userId: owner.id,
-              ownerGuard: { updatedAt: row.updatedAt, eventTypeId: row.eventTypeId, recurringEventId: series },
+              ownerGuard: {
+                updatedAt: row.updatedAt,
+                eventTypeId: row.eventTypeId,
+                recurringEventId: series,
+              },
               bookingData: { uid: row.uid, cancelledBy: owner.email, cancellationReason: input.reason },
             });
             if (!result.success) refuse();
@@ -98,16 +131,52 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
               AND "rescheduled" IS NOT TRUE AND "recurringEventId" IS NOT DISTINCT FROM ${series}`;
           if (affected !== 1) refuse();
         } else {
+          const previous =
+            row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
+              ? row.metadata
+              : {};
           const saved = await prisma.booking.updateMany({
-            where: { id: row.id, userId: owner.id, status: "ACCEPTED", updatedAt: row.updatedAt, startTime: { gt: new Date() }, paid: false, payment: { none: {} } },
-            data: { title: input.title },
+            where: {
+              id: row.id,
+              userId: owner.id,
+              recurringEventId: series,
+              eventTypeId: anchor.eventTypeId,
+              status: "ACCEPTED",
+              updatedAt: row.updatedAt,
+              startTime: { gt: new Date() },
+              paid: false,
+              payment: { none: {} },
+            },
+            data: {
+              ...(input.title !== undefined ? { title: input.title } : {}),
+              ...(input.description !== undefined
+                ? { metadata: { ...previous, nexusPublicDescription: input.description ?? "" } }
+                : {}),
+            },
           });
           if (saved.count !== 1) refuse();
-          const { buildCalendarEvent, getBooking, getOrganizerData, prepareAttendeesList, updateCalendarEvent } =
-            await import("./addGuests.handler");
+          const {
+            buildCalendarEvent,
+            getBooking,
+            getOrganizerData,
+            prepareAttendeesList,
+            updateCalendarEvent,
+          } = await import("./addGuests.handler");
           const booking = await getBooking(row.id);
-          if (booking.userId !== owner.id || booking.title !== input.title || booking.status !== "ACCEPTED") refuse();
-          const event = await buildCalendarEvent(booking, await getOrganizerData(owner.id), await prepareAttendeesList(booking.attendees));
+          if (
+            booking.userId !== owner.id ||
+            booking.status !== "ACCEPTED" ||
+            (input.title !== undefined && booking.title !== input.title) ||
+            (input.description !== undefined &&
+              ownerDescription(booking.metadata) !== (input.description ?? ""))
+          )
+            refuse();
+          const event = await buildCalendarEvent(
+            booking,
+            await getOrganizerData(owner.id),
+            await prepareAttendeesList(booking.attendees)
+          );
+          event.description = ownerDescription(booking.metadata) ?? row.eventType?.description ?? "";
           await updateCalendarEvent(booking, event, true);
         }
         completed++;

@@ -1,3 +1,4 @@
+import { ownerDescription } from "@calcom/features/bookings/lib/ownerDescription";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import type { bookingMetadataSchema } from "@calcom/prisma/zod-utils";
 import { trpc } from "@calcom/trpc/react";
@@ -180,7 +181,6 @@ export function BookingActionsDropdown({
     return "upcoming";
   };
 
-
   const userEmail = booking.loggedInUser.userEmail;
   const userSeat = booking.seatsReferences.find((seat) => !!userEmail && seat.attendee?.email === userEmail);
   const isAttendee = !!userSeat;
@@ -221,17 +221,27 @@ export function BookingActionsDropdown({
   // Calculate showPendingPayment based on payment logic
   const hasPayment = booking.payment.length > 0;
   const showPendingPayment = hasPayment;
-  const canRename = isHost && isConfirmed && isUpcoming && !isOngoing && !booking.paid && !hasPayment &&
-    !booking.eventType.seatsPerTimeSlot && !booking.rescheduled;
+  const canRename =
+    isHost &&
+    isConfirmed &&
+    isUpcoming &&
+    !isOngoing &&
+    !booking.paid &&
+    !hasPayment &&
+    !booking.eventType.seatsPerTimeSlot &&
+    !booking.rescheduled;
   const canRemove = (isHost && isCancelled && !booking.rescheduled) || (canRename && !isDisabledCancelling);
   const [operation, setOperation] = useState<"edit" | "remove" | null>(null);
   const [scope, setScope] = useState<"one" | "following" | "all">("one");
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const originalDescription = ownerDescription(booking.metadata) ?? "";
   const [reason, setReason] = useState("");
   const openChange = (action: "edit" | "remove") => {
     setOperation(action);
     setScope("one");
     setTitle(booking.title);
+    setDescription(originalDescription);
     setReason("");
   };
   const change = trpc.viewer.bookings.changeByOwner.useMutation({
@@ -308,12 +318,12 @@ export function BookingActionsDropdown({
       action.id === "reschedule_request"
         ? () => setIsOpenRescheduleDialog(true)
         : action.id === "change_location"
-            ? () => setIsOpenLocationDialog(true)
-            : action.id === "add_members"
-              ? () => setIsOpenAddGuestsDialog(true)
-              : action.id === "reassign"
-                ? () => setIsOpenReassignDialog(true)
-                : undefined,
+          ? () => setIsOpenLocationDialog(true)
+          : action.id === "add_members"
+            ? () => setIsOpenAddGuestsDialog(true)
+            : action.id === "reassign"
+              ? () => setIsOpenReassignDialog(true)
+              : undefined,
   })) as ActionType[];
 
   const baseAfterEventActions = getAfterEventActions(actionContext);
@@ -374,8 +384,8 @@ export function BookingActionsDropdown({
         noShow: boolean;
       }>
     >(attendees.map((attendee) => ({ email: attendee.email, noShow: attendee.noShow })));
-    const changedAttendees = noShowAttendees.filter((entry, index) =>
-      entry.email === attendees[index]?.email && entry.noShow !== attendees[index]?.noShow
+    const changedAttendees = noShowAttendees.filter(
+      (entry, index) => entry.email === attendees[index]?.email && entry.noShow !== attendees[index]?.noShow
     );
 
     const noShowMutation = trpc.viewer.loggedInViewerRouter.markNoShow.useMutation({
@@ -442,50 +452,119 @@ export function BookingActionsDropdown({
     <>
       {operation && (
         <Dialog open onOpenChange={(open) => !open && !change.isPending && setOperation(null)}>
-          <DialogContent title={t(operation === "edit" ? "agenda_rename" : "agenda_remove")}>
-            <form className="space-y-4" onSubmit={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (change.isPending) return;
-              const selection = { uid: booking.uid, scope, version: booking.updatedAt ? new Date(booking.updatedAt).toISOString() : null };
-              change.mutate(operation === "edit"
-                ? { ...selection, action: "edit", title }
-                : { ...selection, action: "remove", cancel: !isCancelled, reason: reason.trim() || undefined });
-            }}>
+          <DialogContent title={t(operation === "edit" ? "edit_booking" : "agenda_remove")}>
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (change.isPending) return;
+                const selection = {
+                  uid: booking.uid,
+                  scope,
+                  version: booking.updatedAt ? new Date(booking.updatedAt).toISOString() : null,
+                };
+                change.mutate(
+                  operation === "edit"
+                    ? {
+                        ...selection,
+                        action: "edit",
+                        ...(title !== booking.title ? { title: title.trim() } : {}),
+                        ...(description !== originalDescription
+                          ? { description: description.trim() || null }
+                          : {}),
+                      }
+                    : {
+                        ...selection,
+                        action: "remove",
+                        cancel: !isCancelled,
+                        reason: reason.trim() || undefined,
+                      }
+                );
+              }}>
               <p className="break-words font-medium">{booking.title}</p>
               {isRecurring && (
                 <fieldset className="space-y-2" disabled={change.isPending}>
                   <legend>{t("agenda_apply_to")}</legend>
                   {(["one", "following", "all"] as const).map((value) => (
                     <label key={value} className="flex items-center gap-2">
-                      <input type="radio" name="scope" value={value} checked={scope === value} onChange={() => setScope(value)} />
-                      {t(value === "one" ? "agenda_one" : value === "following" ? "agenda_following" : isCancelled ? "agenda_all_cancelled" : "agenda_all_upcoming")}
+                      <input
+                        type="radio"
+                        name="scope"
+                        value={value}
+                        checked={scope === value}
+                        onChange={() => setScope(value)}
+                      />
+                      {t(
+                        value === "one"
+                          ? "agenda_one"
+                          : value === "following"
+                            ? "agenda_following"
+                            : isCancelled
+                              ? "agenda_all_cancelled"
+                              : "agenda_all_upcoming"
+                      )}
                     </label>
                   ))}
                 </fieldset>
               )}
               {operation === "edit" ? (
-                <label className="block">
-                  {t("agenda_new_title")}
-                  <input className="mt-1 w-full rounded-md border border-default bg-default p-2" value={title}
-                    disabled={change.isPending} required maxLength={200} onChange={(event) => setTitle(event.target.value)} />
-                </label>
+                <>
+                  <label className="block">
+                    {t("agenda_new_title")}
+                    <input
+                      className="mt-1 w-full rounded-md border border-default bg-default p-2"
+                      value={title}
+                      disabled={change.isPending}
+                      required
+                      maxLength={200}
+                      onChange={(event) => setTitle(event.target.value)}
+                    />
+                  </label>
+                  <label className="block">
+                    {t("agenda_public_description")}
+                    <textarea
+                      className="mt-1 w-full rounded-md border border-default bg-default p-2"
+                      value={description}
+                      disabled={change.isPending}
+                      maxLength={4000}
+                      onChange={(event) => setDescription(event.target.value)}
+                    />
+                  </label>
+                </>
               ) : (
                 <>
                   <p>{t(isCancelled ? "agenda_archive_info" : "agenda_cancel_remove_info")}</p>
                   {!isCancelled && (
                     <label className="block">
                       {t("cancellation_reason")}
-                      <input className="mt-1 w-full rounded-md border border-default bg-default p-2" value={reason}
-                        disabled={change.isPending} maxLength={500} onChange={(event) => setReason(event.target.value)} />
+                      <input
+                        className="mt-1 w-full rounded-md border border-default bg-default p-2"
+                        value={reason}
+                        disabled={change.isPending}
+                        maxLength={500}
+                        onChange={(event) => setReason(event.target.value)}
+                      />
                     </label>
                   )}
                 </>
               )}
               <DialogFooter>
-                <Button type="button" color="secondary" disabled={change.isPending} onClick={() => setOperation(null)}>{t("cancel")}</Button>
-                <Button type="submit" color={operation === "remove" ? "destructive" : "primary"} loading={change.isPending}
-                  disabled={operation === "edit" && (!title.trim() || title.trim() === booking.title)}>
+                <Button
+                  type="button"
+                  color="secondary"
+                  disabled={change.isPending}
+                  onClick={() => setOperation(null)}>
+                  {t("cancel")}
+                </Button>
+                <Button
+                  type="submit"
+                  color={operation === "remove" ? "destructive" : "primary"}
+                  loading={change.isPending}
+                  disabled={
+                    operation === "edit" &&
+                    (!title.trim() || (title === booking.title && description === originalDescription))
+                  }>
                   {t(operation === "edit" ? "save" : isCancelled ? "agenda_remove" : "agenda_cancel_remove")}
                 </Button>
               </DialogFooter>
@@ -760,14 +839,27 @@ export function BookingActionsDropdown({
             </Tooltip>
             {canRename && (
               <DropdownMenuItem className="rounded-lg">
-                <DropdownItem type="button" StartIcon="pencil" onClick={(event) => { event.stopPropagation(); openChange("edit"); }}>
-                  {t("agenda_rename")}
+                <DropdownItem
+                  type="button"
+                  StartIcon="pencil"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openChange("edit");
+                  }}>
+                  {t("edit_booking")}
                 </DropdownItem>
               </DropdownMenuItem>
             )}
             {canRemove && (
               <DropdownMenuItem className="rounded-lg">
-                <DropdownItem type="button" color="destructive" StartIcon="trash" onClick={(event) => { event.stopPropagation(); openChange("remove"); }}>
+                <DropdownItem
+                  type="button"
+                  color="destructive"
+                  StartIcon="trash"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openChange("remove");
+                  }}>
                   {t("agenda_remove")}
                 </DropdownItem>
               </DropdownMenuItem>

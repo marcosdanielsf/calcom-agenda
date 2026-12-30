@@ -4814,6 +4814,7 @@
   "agenda_block_confirm": "Remove this block and release the time?",
   "agenda_rename": "Edit title",
   "agenda_new_title": "New title",
+  "agenda_public_description": "Public description for guests",
   "agenda_remove": "Remove from my calendar",
   "agenda_cancel_remove": "Cancel and remove",
   "agenda_apply_to": "Which of your bookings should change?",
