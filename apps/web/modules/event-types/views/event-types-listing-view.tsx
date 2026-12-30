@@ -303,7 +303,7 @@ const NexusListColumns = ({
     [t("agenda_column_group"), columns.group],
     [t("duration"), columns.duration],
     [t("agenda_column_distribution"), columns.distribution],
-    [t("status"), columns.status],
+    [t("agenda_profile_visibility"), columns.status],
   ];
 
   return (
