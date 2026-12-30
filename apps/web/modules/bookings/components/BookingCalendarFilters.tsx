@@ -156,7 +156,7 @@ export function BookingCalendarFilters({
               {value === "all"
                 ? t("all")
                 : value === "appointments"
-                  ? t("agenda_appointments")
+                  ? t("agenda_meetings")
                   : t("agenda_blocks")}
             </label>
           ))}

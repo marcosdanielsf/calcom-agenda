@@ -242,6 +242,13 @@ export function NexusShellProvider({
 
 export const useNexusShell = () => useContext(NexusShellContext);
 export const useNexusTheme = () => useContext(NexusThemeContext);
+export function useNexusBookingsView(view: "calendar" | "list") {
+  const origin = useContext(NexusContactBookingContext);
+  useEffect(() => {
+    if (origin) window.parent.postMessage({ type: "nexus:bookings-view", view }, origin);
+  }, [origin, view]);
+}
+
 export function useNexusContactBooking(onPick?: (contact: BookingContact) => void) {
   const origin = useContext(NexusContactBookingContext);
   const pending = useRef<MessagePort | null>(null);

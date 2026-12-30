@@ -42,8 +42,8 @@ import { type Block, TimeBlockEditor, usePersonalTimeBlocks } from "./PersonalTi
 import { ViewToggleButton } from "./ViewToggleButton";
 import { WeekPicker } from "./WeekPicker";
 
-// For calendar view, fetch all statuses except cancelled
 const STATUSES: BookingListingStatus[] = ["upcoming", "unconfirmed", "recurring", "past"];
+const MONTH_STATUSES: BookingListingStatus[] = [...STATUSES, "cancelled"];
 
 interface BookingCalendarContainerProps {
   status: BookingListingStatus;
@@ -95,7 +95,7 @@ function BookingCalendarInner({
   const { range, setRange, anchor, setAnchor, window: rangeWindow, userWeekStart } = calendarRange;
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
   const [contact, setContact] = useState<BookingContact | undefined>();
-  const { kind, setKind, includesPersonal } = useBookingFilters();
+  const { kind, setKind, includesPersonal } = useBookingFilters(nexus ? "appointments" : "all");
   const [editing, setEditing] = useState<{ owner: number; value: Date | Block } | null>(null);
   const blockQuery = usePersonalTimeBlocks(
     nexus ? user?.id : undefined,
@@ -266,18 +266,12 @@ function BookingCalendarInner({
           {t("agenda_block_load")} · {t("retry")}
         </button>
       )}
-      <div className={nexus && filtersOpen ? "flex min-h-0 flex-1 flex-col md:flex-row" : "contents"}>
-        {nexus && filtersOpen && (
-          <div className="md:sticky md:top-0 md:order-last md:self-start">
-            <BookingCalendarFilters
-              kind={kind}
-              setKind={setKind}
-              currentUser={user}
-              canReadOthersBookings={permissions.canReadOthersBookings}
-              onClose={() => setFiltersOpen(false)}
-            />
-          </div>
-        )}
+      <div
+        className={
+          nexus && filtersOpen
+            ? "grid min-h-0 min-w-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,1fr)_20rem]"
+            : "contents"
+        }>
         <div className={nexus && filtersOpen ? "flex min-w-0 flex-1 flex-col" : "contents"}>
           {hasError ? (
             ErrorView
@@ -323,6 +317,17 @@ function BookingCalendarInner({
             />
           )}
         </div>
+        {nexus && filtersOpen && (
+          <div className="order-first min-w-0 self-start md:order-last">
+            <BookingCalendarFilters
+              kind={kind}
+              setKind={setKind}
+              currentUser={user}
+              canReadOthersBookings={permissions.canReadOthersBookings}
+              onClose={() => setFiltersOpen(false)}
+            />
+          </div>
+        )}
       </div>
       <NewBookingSheet
         start={newBookingStart}
@@ -355,7 +360,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
   const nexus = useNexusShell();
   const { canReadOthersBookings } = props.permissions;
   const account = useMeQuery().data;
-  const { userIds, eventTypeIds, teamIds, kind } = useBookingFilters();
+  const { userIds, eventTypeIds, teamIds, kind } = useBookingFilters(nexus ? "appointments" : "all");
   const blocksOnly = nexus && kind === "blocks";
   const calendarRange = useCalendarRange();
   const timezone = account?.timeZone || "UTC";
@@ -373,7 +378,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
     {
       limit: 100, // Use max limit for calendar view
       filters: {
-        statuses: STATUSES,
+        statuses: nexus && calendarRange.range === "month" ? MONTH_STATUSES : STATUSES,
         nexusResponsibleOnly: nexus || undefined,
         userIds: nexus || canReadOthersBookings ? userIds : undefined,
         eventTypeIds,

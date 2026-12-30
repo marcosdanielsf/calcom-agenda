@@ -3,10 +3,10 @@
 import { ColumnFilterType, type SystemFilterSegment } from "@calcom/features/data-table";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import classNames from "@calcom/ui/classNames";
-import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
+import { useNexusBookingsView, useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import dynamic from "next/dynamic";
-import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { usePathname } from "next/navigation";
+import { useMemo } from "react";
 import { DataTableProvider } from "~/data-table/DataTableProvider";
 import { useSegments } from "~/data-table/hooks/useSegments";
 import { BookingListContainer } from "../components/BookingListContainer";
@@ -83,7 +83,10 @@ export default function Bookings(serverProps: BookingsProps) {
 }
 
 function BookingsContent({ status, permissions, bookingsV3Enabled, bookingAuditEnabled }: BookingsProps) {
-  const [view] = useBookingsView({ bookingsV3Enabled, syncPreference: true });
+  const nexus = useNexusShell();
+  // In the embedded calendar an explicit list URL wins, never a previous browser preference.
+  const [view] = useBookingsView({ bookingsV3Enabled, syncPreference: !nexus });
+  useNexusBookingsView(view);
 
   return (
     <div className={classNames(view === "calendar" && "-mb-8")}>

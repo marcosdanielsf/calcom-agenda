@@ -8,12 +8,13 @@ import { useDataTable } from "~/data-table/hooks/useDataTable";
 import { useFilterValue } from "~/data-table/hooks/useFilterValue";
 import type { CalendarKind } from "../components/PersonalTimeBlocks";
 
-export function useBookingFilters() {
+export function useBookingFilters(defaultKind: CalendarKind = "all") {
   const { updateFilter, removeFilter } = useDataTable();
   const selected = useFilterValue("agendaKind", ZMultiSelectFilterValue)?.data[0];
-  const kind: CalendarKind = selected === "appointments" || selected === "blocks" ? selected : "all";
+  const kind: CalendarKind =
+    selected === "appointments" || selected === "blocks" || selected === "all" ? selected : defaultKind;
   function setKind(value: CalendarKind) {
-    if (value === "all") removeFilter("agendaKind");
+    if (value === defaultKind) removeFilter("agendaKind");
     else updateFilter("agendaKind", { type: ColumnFilterType.MULTI_SELECT, data: [value] });
   }
   const eventTypeIds = useFilterValue("eventTypeId", ZMultiSelectFilterValue)?.data as number[] | undefined;

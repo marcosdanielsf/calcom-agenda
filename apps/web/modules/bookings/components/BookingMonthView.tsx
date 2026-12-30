@@ -109,7 +109,12 @@ export function BookingMonthView({
                 })),
                 ...dayBookings.map((booking) => ({
                   key: booking.uid,
-                  title: booking.title,
+                  title:
+                    booking.status === "CANCELLED"
+                      ? `${t("cancelled")} · ${booking.title}`
+                      : booking.status === "PENDING"
+                        ? `${t("unconfirmed")} · ${booking.title}`
+                        : booking.title,
                   time: booking.startTime,
                   busy: false,
                   color: booking.eventType?.eventTypeColor?.[colorKey],

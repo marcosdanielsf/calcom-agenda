@@ -107,7 +107,7 @@ export function NexusCalendarToolbar({
     week: t("agenda_view_weekly"),
     month: t("agenda_view_monthly"),
   };
-  const kinds = { all: t("all"), appointments: t("agenda_appointments"), blocks: t("agenda_blocks") };
+  const kinds = { all: t("all"), appointments: t("agenda_meetings"), blocks: t("agenda_blocks") };
   const newButton = (
     <button
       type="button"

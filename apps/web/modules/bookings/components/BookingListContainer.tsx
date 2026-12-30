@@ -359,16 +359,6 @@ function BookingListInner({
           )}
         </div>
       </div>
-      {nexus && panelOpen && (
-        <BookingCalendarFilters
-          kind={kind}
-          setKind={setKind}
-          currentUser={user}
-          canReadOthersBookings={permissions.canReadOthersBookings}
-          onClose={() => setPanelOpen(false)}
-          onClear={clearSearch}
-        />
-      )}
       {displayedFilterCount > 0 && showFilters && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <DataTableFilters.ActiveFilters table={table} />
@@ -392,23 +382,40 @@ function BookingListInner({
       {status === "upcoming" && !isEmpty && kind !== "blocks" && (
         <WipeMyCalActionButton className="mt-4" bookingStatus={status} bookingsEmpty={isEmpty} />
       )}
-      <div className="mt-4">
-        {nexus && kind !== "appointments" && (
-          <PersonalBlocksList
-            owner={user?.id}
-            timezone={user?.timeZone || "UTC"}
-            descending={sortStart === "desc"}
-          />
-        )}
-        {(!nexus || kind !== "blocks") && (
-          <BookingList
-            status={status}
-            table={table}
-            isPending={isPending}
-            totalRowCount={totalRowCount}
-            ErrorView={ErrorView}
-            hasError={hasError}
-          />
+      <div
+        className={
+          nexus && panelOpen ? "mt-4 grid min-w-0 grid-cols-1 md:grid-cols-[minmax(0,1fr)_20rem]" : "mt-4"
+        }>
+        <div className={nexus && panelOpen ? "min-w-0 overflow-x-auto" : "contents"}>
+          {nexus && kind !== "appointments" && (
+            <PersonalBlocksList
+              owner={user?.id}
+              timezone={user?.timeZone || "UTC"}
+              descending={sortStart === "desc"}
+            />
+          )}
+          {(!nexus || kind !== "blocks") && (
+            <BookingList
+              status={status}
+              table={table}
+              isPending={isPending}
+              totalRowCount={totalRowCount}
+              ErrorView={ErrorView}
+              hasError={hasError}
+            />
+          )}
+        </div>
+        {nexus && panelOpen && (
+          <div className="order-first min-w-0 self-start md:order-last">
+            <BookingCalendarFilters
+              kind={kind}
+              setKind={setKind}
+              currentUser={user}
+              canReadOthersBookings={permissions.canReadOthersBookings}
+              onClose={() => setPanelOpen(false)}
+              onClear={clearSearch}
+            />
+          </div>
         )}
       </div>
 
