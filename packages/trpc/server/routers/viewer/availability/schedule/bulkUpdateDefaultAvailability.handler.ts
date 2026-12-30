@@ -41,7 +41,8 @@ export const bulkUpdateToDefaultAvailabilityHandler = async ({
         id: { in: ids },
         userId,
         teamId: null,
-        ...(previousScheduleId !== undefined && { scheduleId: previousScheduleId, parentId: null }),
+        parentId: null,
+        ...(previousScheduleId !== undefined && { scheduleId: previousScheduleId }),
       },
       data: { scheduleId: useAccountDefault ? null : scheduleId },
     });

@@ -106,6 +106,7 @@ export const AvailabilitySettingsWebWrapper = ({
   const me = useMeQuery();
   const fromEventType = searchParams?.get("fromEventType");
   const scheduleId = schedule.id;
+  const [version, setVersion] = useState(schedule.version);
   const { timeFormat } = me.data || { timeFormat: null };
   const [isBulkUpdateModalOpen, setIsBulkUpdateModalOpen] = useState(false);
   const bulkUpdateDefaultAvailabilityMutation =
@@ -146,6 +147,7 @@ export const AvailabilitySettingsWebWrapper = ({
 
   const updateMutation = trpc.viewer.availability.schedule.update.useMutation({
     onSuccess: async ({ prevDefaultId, currentDefaultId, ...data }) => {
+      setVersion(data.version);
       if (prevDefaultId && currentDefaultId) {
         // check weather the default schedule has been changed by comparing  previous default schedule id and current default schedule id.
         if (prevDefaultId !== currentDefaultId) {
@@ -169,8 +171,13 @@ export const AvailabilitySettingsWebWrapper = ({
         "success"
       );
     },
-    onError: () =>
-      showToast("Não foi possível salvar a programação. Revise os horários e tente novamente.", "error"),
+    onError: (error) =>
+      showToast(
+        error.data?.httpStatus === 409
+          ? "Esta programação mudou em outra sessão. Atualize a página antes de editar."
+          : "Não foi possível salvar a programação. Revise os horários e tente novamente.",
+        "error"
+      ),
   });
 
   const deleteMutation = trpc.viewer.availability.schedule.delete.useMutation({
@@ -219,14 +226,20 @@ export const AvailabilitySettingsWebWrapper = ({
           showToast(t("schedule_name_cannot_be_empty"), "error");
           return;
         }
-        scheduleId &&
-          updateMutation.mutate({
-            scheduleId,
-            dateOverrides: dateOverrides.flatMap((override) => override.ranges),
-            ...values,
-            ...(isDefault &&
-              !schedule.isDefault && { isDefault: true, expectedDefaultId: me.data?.defaultScheduleId }),
-          });
+        if (scheduleId) {
+          try {
+            await updateMutation.mutateAsync({
+              scheduleId,
+              expectedVersion: version,
+              dateOverrides: dateOverrides.flatMap((override) => override.ranges),
+              ...values,
+              ...(isDefault &&
+                !schedule.isDefault && { isDefault: true, expectedDefaultId: me.data?.defaultScheduleId }),
+            });
+          } catch {
+            // The mutation's onError displays the failure for form and auto-save callers.
+          }
+        }
       }}
       bulkUpdateModalProps={{
         isOpen: isBulkUpdateModalOpen,
