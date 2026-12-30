@@ -42,6 +42,8 @@ export type PlatformParams = {
   allowCustomLength?: boolean;
   /** Titulo da reserva escolhido pelo Nexus; substitui o modelo do tipo so nesta reserva. */
   customTitle?: string;
+  /** Sinal interno do servidor para criar reserva gratuita pendente de confirmacao. */
+  forceUnconfirmed?: boolean;
 };
 
 export type CreateBookingMeta = {

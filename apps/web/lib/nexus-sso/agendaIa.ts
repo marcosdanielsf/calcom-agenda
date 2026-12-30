@@ -39,6 +39,7 @@ export const nexusAgendaIaInputSchema = z.discriminatedUnion("op", [
       title: z.string().trim().min(1).max(200).optional(),
       end: isoDate.optional(),
       guests: z.array(z.string().trim().email().max(254)).max(MAX_GUESTS).optional(),
+      status: z.literal("unconfirmed").optional(),
     })
     .strict(),
   z
@@ -169,6 +170,7 @@ export interface AgendaIaDeps {
     title?: string;
     end?: string;
     guests?: string[];
+    status?: "unconfirmed";
     /** Horario ou duracao fora do padrao do tipo: so o expediente deixa de valer, a ocupacao foi conferida antes. */
     relaxed?: boolean;
   }): Promise<{ uid: string | null }>;
@@ -472,6 +474,7 @@ async function create(
     title?: string;
     end?: string;
     guests?: string[];
+    status?: "unconfirmed";
     relaxed?: boolean;
   }
 ) {
@@ -494,6 +497,7 @@ async function create(
       ...(data.title ? { title: data.title } : {}),
       ...(data.end ? { end: data.end } : {}),
       ...(data.guests?.length ? { guests: data.guests } : {}),
+      ...(data.status ? { status: data.status } : {}),
       ...(data.relaxed ? { relaxed: true } : {}),
     });
     if (!booking.uid) throw new NexusAgendaIaError("failed", 502);

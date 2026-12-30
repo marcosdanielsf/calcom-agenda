@@ -508,6 +508,7 @@ async function handler(
     isOwnerBooking = false,
     allowCustomLength = false,
     customTitle,
+    forceUnconfirmed = false,
     traceContext: passedTraceContext,
   } = input;
   let bookingEmailsAndSmsTaskerAction: BookingActionType = BookingActionMap.requested;
@@ -681,6 +682,9 @@ async function handler(
   const { userReschedulingIsOwner } = confirmationFlags;
   // Atualizado: 2026-12-06 05:59 BRT. Pix do Nexus segura inclusive criação/remarcação pelo dono.
   const requiresNexusPayment = eventType.metadata?.requiresBookingPayment === true;
+  if (forceUnconfirmed && (requiresNexusPayment || paymentAppData.price > 0)) {
+    throw new HttpError({ statusCode: 400, message: "unconfirmed_paid_booking_unsupported" });
+  }
   const requestMetadata =
     reqBody.metadata && typeof reqBody.metadata === "object" && !Array.isArray(reqBody.metadata)
       ? { ...reqBody.metadata }
@@ -695,6 +699,8 @@ async function handler(
   delete requestMetadata.nexusPaymentConfirmationState;
   delete requestMetadata.nexusPaymentConfirmationStartedAt;
   delete requestMetadata.nexusPaymentUnplacedReason;
+  delete requestMetadata.nexusRequestedByOperator;
+  if (forceUnconfirmed) requestMetadata.nexusRequestedByOperator = "true";
   // Marca de horario personalizado: so vale quando vem do servidor do Nexus, nunca do corpo de uma reserva publica.
   if (!allowCustomLength) delete requestMetadata.nexusCustomEnd;
   reqBody.metadata = requestMetadata;
@@ -709,7 +715,9 @@ async function handler(
     : requestMetadata;
   const isConfirmedByDefault = requiresNexusPayment
     ? false
-    : confirmationFlags.isConfirmedByDefault || (isOwnerBooking && !(paymentAppData.price > 0));
+    : forceUnconfirmed
+      ? false
+      : confirmationFlags.isConfirmedByDefault || (isOwnerBooking && !(paymentAppData.price > 0));
 
   // For unconfirmed bookings or round robin bookings with the same attendee and timeslot, return the original booking
   if (

@@ -75,10 +75,40 @@ export class NexusTeamWebhookUnconfiguredError extends Error {}
 export const WEBHOOK_TRIGGERS = [
   WebhookTriggerEvents.BOOKING_CREATED,
   WebhookTriggerEvents.BOOKING_REQUESTED,
+  WebhookTriggerEvents.BOOKING_REJECTED,
   WebhookTriggerEvents.BOOKING_RESCHEDULED,
   WebhookTriggerEvents.BOOKING_CANCELLED,
   WebhookTriggerEvents.BOOKING_PAYMENT_INITIATED,
 ];
+
+/** Upgrade only a live subscription owned by this account, never a manually disabled or unrelated one. */
+export async function preparePendingWebhook(scope: Scope, ownerId: number, eventTypeId: number) {
+  const where = {
+    ...webhookFor(scope),
+    active: true,
+    teamId: null,
+    OR: [
+      { userId: ownerId, eventTypeId: null },
+      { eventTypeId, eventType: { userId: ownerId, teamId: null } },
+    ],
+    eventTriggers: {
+      hasEvery: [
+        WebhookTriggerEvents.BOOKING_REQUESTED,
+        WebhookTriggerEvents.BOOKING_CREATED,
+        WebhookTriggerEvents.BOOKING_CANCELLED,
+      ],
+    },
+  };
+  const rejected = WebhookTriggerEvents.BOOKING_REJECTED;
+  await prisma.webhook.updateMany({
+    where: { ...where, NOT: { eventTriggers: { has: rejected } } },
+    data: { eventTriggers: { push: rejected } },
+  });
+  return Boolean(await prisma.webhook.findFirst({
+    where: { ...where, AND: { eventTriggers: { has: rejected } } },
+    select: { id: true },
+  }));
+}
 
 export function teamSlugFor({ tenantId, workspaceKey }: Scope): string {
   return `equipe-${createHash("sha256").update(`${tenantId}:${workspaceKey}`).digest("hex").slice(0, 16)}`;

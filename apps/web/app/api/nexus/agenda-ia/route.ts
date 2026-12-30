@@ -114,7 +114,18 @@ async function handler(req: NextRequest) {
         createCommonAppointmentDeps()
       );
     } else if (parsed.success) {
-      result = await runNexusAgendaIaOp(owner.id, parsed.data, createAgendaIaDeps());
+      const deps = createAgendaIaDeps();
+      if (parsed.data.op === "book" && parsed.data.status === "unconfirmed") {
+        const { tenantId, workspaceKey, sub } = claims;
+        if (!tenantId || !workspaceKey || !sub.endsWith(`:${workspaceKey}`)) return reply({ error: "invalid_token" }, 401);
+        const { eventTypeId } = parsed.data;
+        if ((await deps.eventTypeOwner(eventTypeId)) !== owner.id) return reply({ error: "not_found" }, 404);
+        const { preparePendingWebhook } = await import("@lib/nexus-sso/teamEventTypes");
+        if (!(await preparePendingWebhook({ tenantId, workspaceKey }, owner.id, eventTypeId))) {
+          return reply({ error: "agenda_unavailable" }, 503);
+        }
+      }
+      result = await runNexusAgendaIaOp(owner.id, parsed.data, deps);
     } else {
       return reply({ error: "bad_request" }, 400);
     }

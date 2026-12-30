@@ -63,6 +63,12 @@ describe("createAgendaIaDeps", () => {
     expect(sentBooking().bookingData.responses.guests).toEqual([]);
   });
 
+  it("nao confirmado chega como sinal interno, nao como metadata do visitante", async () => {
+    await createAgendaIaDeps().createBooking({ ...base, status: "unconfirmed" });
+    expect(sentBooking().bookingMeta.forceUnconfirmed).toBe(true);
+    expect(sentBooking().bookingData.metadata).toEqual({ nexusOrigin: "agenda_ia" });
+  });
+
   it("so ter `end` nao liga as marcas: elas dependem de `relaxed`", async () => {
     await createAgendaIaDeps().createBooking({ ...base, end: "2026-11-04T14:30:00.000Z" });
     expect(sentBooking().bookingMeta).toEqual({ userId: 7, hostname: "" });

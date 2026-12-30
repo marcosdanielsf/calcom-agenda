@@ -165,6 +165,14 @@ describe("agenda da IA", () => {
     runNexusAgendaIaOp(OWNER, nexusAgendaIaInputSchema.parse({ ...BASE, ...extra }), d);
   const sentTo = (d: AgendaIaDeps) => (d.createBooking as ReturnType<typeof vi.fn>).mock.calls[0][0];
 
+  it("encaminha somente o status nao confirmado permitido", async () => {
+    const d = deps();
+    await call(d, { status: "unconfirmed" });
+    expect(sentTo(d).status).toBe("unconfirmed");
+    expect(nexusAgendaIaInputSchema.safeParse({ ...BASE, status: "confirmed" }).success).toBe(false);
+    expect(nexusAgendaIaInputSchema.safeParse({ ...BASE, metadata: { nexusRequestedByOperator: "true" } }).success).toBe(false);
+  });
+
   it("reservar sem campos extras: chamada identica a de hoje e nenhuma conferencia nova", async () => {
     const d = deps();
     await call(d);

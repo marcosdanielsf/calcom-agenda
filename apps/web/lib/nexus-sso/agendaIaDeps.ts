@@ -180,6 +180,7 @@ export function createAgendaIaDeps(): AgendaIaDeps {
           // Tipo com limites ou agenda de restricao nem chega aqui (eventTypePolicy). Feriado conta como expediente.
           ...(input.relaxed ? { allowCustomLength: true, skipAvailabilityCheck: true } : {}),
           ...(input.title ? { customTitle: input.title } : {}),
+          ...(input.status === "unconfirmed" ? { forceUnconfirmed: true } : {}),
         },
       });
       return { uid: booking.uid ?? null };
