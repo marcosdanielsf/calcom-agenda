@@ -46,14 +46,18 @@ export class ScheduleService {
   constructor(private prisma: PrismaClient) {}
 
   async update({ input, user }: IUpdateScheduleOptions) {
-    const availability = input.schedule
-      ? getAvailabilityFromSchedule(input.schedule)
-      : (input.dateOverrides || []).map((dateOverride) => ({
-          startTime: dateOverride.start,
-          endTime: dateOverride.end,
-          date: dateOverride.start,
-          days: [],
-        }));
+    // Weekly rules and date overrides are independent. An empty array clears just
+    // that part of the schedule, while an omitted field preserves existing rows.
+    const availability = [
+      ...getAvailabilityFromSchedule(input.schedule ?? []),
+      ...(input.dateOverrides ?? []).map(({ start, end }) => ({
+        date: start,
+        startTime: start,
+        endTime: end,
+        days: [],
+      })),
+    ];
+    const replaceHours = input.schedule !== undefined || input.dateOverrides !== undefined;
 
     // Not able to update the schedule with userId where clause, so fetch schedule separately and then validate
     // Bug: https://github.com/prisma/prisma/issues/7290
@@ -98,11 +102,7 @@ export class ScheduleService {
       updatedUser = setupDefault;
     }
 
-    if (!input.name) {
-      // TODO: Improve
-      // We don't want to pass the full schedule for just a set as default update
-      // but in the current logic, this wipes the existing availability.
-      // Return early to prevent this from happening.
+    if (!input.name && !input.timeZone && !replaceHours) {
       return {
         schedule: userSchedule,
         isDefault: updatedUser
@@ -118,23 +118,16 @@ export class ScheduleService {
       data: {
         timeZone: input.timeZone,
         name: input.name,
-        availability: {
-          deleteMany: {
-            scheduleId: {
-              equals: input.scheduleId,
-            },
-          },
-          createMany: {
-            data: [
-              ...availability,
-              ...(input.dateOverrides || []).map((override) => ({
-                date: override.start,
-                startTime: override.start,
-                endTime: override.end,
-              })),
-            ],
-          },
-        },
+        availability: replaceHours
+          ? {
+              deleteMany: {
+                scheduleId: input.scheduleId,
+                ...(input.schedule === undefined && { date: { not: null } }),
+                ...(input.dateOverrides === undefined && { date: null }),
+              },
+              createMany: { data: availability },
+            }
+          : undefined,
       },
       select: {
         id: true,
