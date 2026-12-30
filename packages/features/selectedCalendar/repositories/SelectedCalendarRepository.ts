@@ -205,6 +205,21 @@ export class SelectedCalendarRepository implements ISelectedCalendarRepository {
     });
   }
 
+  static async removeSelection(where: {
+    userId: number;
+    integration: string;
+    externalId: string;
+    eventTypeId: number | null;
+    credentialId: number | null;
+    delegationCredentialId: string | null;
+  }) {
+    const selection = await prisma.selectedCalendar.findFirst({ where, select: { id: true } });
+    if (!selection) return false;
+    // O calendário pode ter sido reconectado entre a leitura e a remoção.
+    const result = await prisma.selectedCalendar.deleteMany({ where: { ...where, id: selection.id } });
+    return result.count === 1;
+  }
+
   static async delete({ where }: { where: Prisma.SelectedCalendarUncheckedCreateInput }) {
     const calendarsToDelete = await SelectedCalendarRepository.findMany({ where });
 
