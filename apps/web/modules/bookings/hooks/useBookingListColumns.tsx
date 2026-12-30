@@ -5,7 +5,8 @@ import type useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 import BookingListItem from "@calcom/web/components/booking/BookingListItem";
 import { createColumnHelper } from "@tanstack/react-table";
 import { useMemo } from "react";
-
+import { useDataTable } from "~/data-table/hooks/useDataTable";
+import { useNexusShell } from "~/shell/NexusShell";
 import type { BookingListingStatus, RowData } from "../types";
 
 export function useBookingListColumns({
@@ -22,6 +23,8 @@ export function useBookingListColumns({
   handleBookingClick: (bookingUid: string) => void;
 }) {
   const { t } = useLocale();
+  const { columnVisibility } = useDataTable();
+  const nexus = useNexusShell();
 
   return useMemo(() => {
     const columnHelper = createColumnHelper<RowData>();
@@ -142,10 +145,11 @@ export function useBookingListColumns({
               recurringInfo={recurringInfo}
               {...(bookingsV3Enabled && { onClick: () => handleBookingClick(booking.uid) })}
               {...booking}
+              nexusColumns={nexus ? columnVisibility : undefined}
             />
           );
         },
       }),
     ];
-  }, [user, status, t, bookingsV3Enabled, handleBookingClick]);
+  }, [user, status, t, bookingsV3Enabled, handleBookingClick, nexus, columnVisibility]);
 }

@@ -4,6 +4,7 @@ import { trpc } from "@calcom/trpc/react";
 import { ConfirmationDialogContent, Dialog } from "@calcom/ui/components/dialog";
 import { showToast } from "@calcom/ui/components/toast";
 import { useDataTable } from "~/data-table/hooks";
+import { segmentTableIdentifier } from "../../hooks/useSegments";
 
 export function DeleteSegmentDialog({
   segment,
@@ -14,9 +15,18 @@ export function DeleteSegmentDialog({
 }) {
   const { t } = useLocale();
   const utils = trpc.useUtils();
-  const { segmentId, setSegmentId } = useDataTable();
+  const { segmentId, setSegmentId, tableIdentifier } = useDataTable();
 
-  const deleteSegment = { mutate: (_args: Record<string, unknown>) => {}, isPending: false };
+  const deleteSegment = trpc.viewer.filterSegments.delete.useMutation({
+    onSuccess: async () => {
+      if (segmentId?.type === "user" && segmentId.id === segment.id) setSegmentId(null);
+      await utils.viewer.filterSegments.list.invalidate({
+        tableIdentifier: segmentTableIdentifier(tableIdentifier),
+      });
+      onClose();
+    },
+    onError: () => showToast(t("error"), "error"),
+  });
   const isPending = deleteSegment.isPending;
 
   const handleDelete = () => {

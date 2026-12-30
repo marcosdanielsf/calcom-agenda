@@ -16,7 +16,7 @@ import { CTA_CONTAINER_CLASS_NAME } from "@calcom/features/data-table/lib/utils"
 import { useElementByClassName } from "@calcom/lib/hooks/useElementByClassName";
 import type { ColumnSizingState, OnChangeFn, SortingState, VisibilityState } from "@tanstack/react-table";
 import { useQueryState } from "nuqs";
-import { createContext, useContext, useMemo, useRef } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 
 export type ActiveFiltersValidator = (filters: ActiveFilters) => ActiveFilters;
 
@@ -93,7 +93,12 @@ export function DataTableStateProvider({
   const filterToOpen = useRef<string | undefined>(undefined);
   const [pageIndex, setPageIndex] = useQueryState("page", pageIndexParser);
   const [pageSize, setPageSize] = useQueryState("size", pageSizeParser);
-  const [searchTerm, setSearchTerm] = useQueryState("q", searchTermParser);
+  const [querySearchTerm, setQuerySearchTerm] = useQueryState("q", searchTermParser);
+  const [bookingSearchTerm, setBookingSearchTerm] = useState("");
+  const setBookingSearch = useCallback((value: string | null) => setBookingSearchTerm(value ?? ""), []);
+  const isBookings = tableIdentifier === "bookings" || tableIdentifier.startsWith("/bookings");
+  const searchTerm = isBookings ? bookingSearchTerm : querySearchTerm;
+  const setSearchTerm = isBookings ? setBookingSearch : setQuerySearchTerm;
   const [activeFilters, setActiveFilters] = useQueryState("activeFilters", activeFiltersParser);
   const [sorting, setSorting] = useQueryState("sorting", sortingParser);
   const [columnVisibility, setColumnVisibility] = useQueryState<VisibilityState>(

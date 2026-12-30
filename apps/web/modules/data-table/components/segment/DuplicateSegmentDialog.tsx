@@ -1,4 +1,3 @@
-import { checkAdminOrOwner } from "@calcom/features/auth/lib/checkAdminOrOwner";
 import type { CombinedFilterSegment } from "@calcom/features/data-table/lib/types";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { trpc } from "@calcom/trpc/react";
@@ -6,9 +5,9 @@ import { Button } from "@calcom/ui/components/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@calcom/ui/components/dialog";
 import { Form, TextField } from "@calcom/ui/components/form";
 import { showToast } from "@calcom/ui/components/toast";
-import { useSession } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { useDataTable } from "~/data-table/hooks";
+import { segmentTableIdentifier } from "../../hooks/useSegments";
 
 type FormValues = {
   name: string;
@@ -27,42 +26,36 @@ export function DuplicateSegmentDialog({
       name: "",
     },
   });
-  const { setSegmentId } = useDataTable();
+  const { tableIdentifier, setSegmentId } = useDataTable();
   const utils = trpc.useUtils();
-  const session = useSession();
-  const isAdminOrOwner = checkAdminOrOwner(session.data?.user?.org?.role);
 
-  const createSegment = { mutate: (_args: Record<string, unknown>) => {}, isPending: false };
+  const createSegment = trpc.viewer.filterSegments.create.useMutation({
+    onSuccess: async (savedSegment) => {
+      await utils.viewer.filterSegments.list.invalidate({
+        tableIdentifier: segmentTableIdentifier(tableIdentifier),
+      });
+      setSegmentId({ type: "user", id: savedSegment.id }, { ...savedSegment, type: "user" });
+      onClose();
+    },
+    onError: () => showToast(t("error"), "error"),
+  });
   const isPending = createSegment.isPending;
 
   const handleSubmit = (data: FormValues) => {
-    if (!segment) {
+    if (!segment || !data.name.trim()) {
       return;
     }
-    if (segment.type === "user") {
-      const { type: _type, id: _id, name: _name, team: _team, teamId, ...rest } = segment;
-      if (segment.scope === "TEAM" && isAdminOrOwner) {
-        createSegment.mutate({
-          ...rest,
-          teamId: teamId ?? 0,
-          scope: "TEAM",
-          name: data.name,
-        });
-      } else {
-        createSegment.mutate({
-          ...rest,
-          scope: "USER",
-          name: data.name,
-        });
-      }
-    } else if (segment.type === "system") {
-      const { type: _type, ...rest } = segment;
-      createSegment.mutate({
-        ...rest,
-        scope: "USER",
-        name: data.name,
-      });
-    }
+    createSegment.mutate({
+      tableIdentifier: segmentTableIdentifier(tableIdentifier),
+      scope: "USER",
+      name: data.name.trim(),
+      activeFilters: segment.activeFilters,
+      sorting: segment.sorting || [],
+      columnVisibility: segment.columnVisibility || {},
+      columnSizing: segment.columnSizing || {},
+      perPage: segment.perPage,
+      searchTerm: segment.searchTerm ?? null,
+    });
   };
 
   return (

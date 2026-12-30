@@ -9,7 +9,7 @@ import { Badge } from "@calcom/ui/components/badge";
 import { Button } from "@calcom/ui/components/button";
 import { ToggleGroup } from "@calcom/ui/components/form";
 import { WipeMyCalActionButton } from "@calcom/web/components/apps/wipemycalother/wipeMyCalActionButton";
-import { getCoreRowModel, getSortedRowModel, useReactTable } from "@tanstack/react-table";
+import { getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { useRouter } from "next/navigation";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useBookingFilters } from "~/bookings/hooks/useBookingFilters";
@@ -174,7 +174,7 @@ function BookingListInner({
       },
     },
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
+    manualSorting: true,
     getFacetedUniqueValues,
   });
 
@@ -245,6 +245,7 @@ function BookingListInner({
           <div className="hidden grow md:block" />
 
           <DataTableSegment.Select />
+          <DataTableSegment.SaveButton />
           <Button
             color="primary"
             StartIcon="plus"
@@ -280,7 +281,6 @@ function BookingListInner({
             }}>
             {t("clear")}
           </Button>
-          <DataTableSegment.SaveButton />
         </div>
       )}
       {status === "upcoming" && !isEmpty && (
@@ -314,12 +314,13 @@ function BookingListInner({
 export function BookingListContainer(props: BookingListContainerProps) {
   const account = useMeQuery().data;
   const timezone = account?.timeZone || "UTC";
-  const { limit, offset, setPageIndex, isValidatorPending } = useDataTable();
-  const [search, setSearch] = useState("");
-  const [appliedSearch, setAppliedSearch] = useState("");
-  const [sortStart, setSortStart] = useState<"asc" | "desc">(
-    props.status === "past" || props.status === "cancelled" ? "desc" : "asc"
-  );
+  const { limit, offset, setPageIndex, isValidatorPending, searchTerm, setSearchTerm, sorting, setSorting } =
+    useDataTable();
+  const [search, setSearch] = useState(searchTerm);
+  useEffect(() => setSearch(searchTerm), [searchTerm]);
+  const savedStartSort = sorting.find((item) => item.id === "startTime");
+  let sortStart: "asc" | "desc" = props.status === "past" || props.status === "cancelled" ? "desc" : "asc";
+  if (savedStartSort) sortStart = savedStartSort.desc ? "desc" : "asc";
   const { eventTypeIds, teamIds, userIds, dateRange, attendeeName, attendeeEmail, bookingUid } =
     useBookingFilters();
 
@@ -334,7 +335,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
         teamIds,
         userIds,
         attendeeName,
-        bookingSearch: appliedSearch || undefined,
+        bookingSearch: searchTerm || undefined,
         attendeeEmail,
         bookingUid,
         afterStartDate: dateRange?.startDate
@@ -354,7 +355,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
       teamIds,
       userIds,
       attendeeName,
-      appliedSearch,
+      searchTerm,
       sortStart,
       attendeeEmail,
       bookingUid,
@@ -394,12 +395,12 @@ export function BookingListContainer(props: BookingListContainerProps) {
         search={search}
         setSearch={setSearch}
         applySearch={(value) => {
-          setAppliedSearch(value);
+          setSearchTerm(value || null);
           setPageIndex(0);
         }}
         sortStart={sortStart}
         setSortStart={(value) => {
-          setSortStart(value);
+          setSorting([{ id: "startTime", desc: value === "desc" }]);
           setPageIndex(0);
         }}
       />

@@ -4627,6 +4627,7 @@
   "agenda_status_active": "Visível",
   "agenda_profile_visibility": "No perfil",
   "agenda_pause": "Pausar novas reservas",
+  "agenda_columns": "Gerenciar colunas",
   "agenda_resume": "Reativar reservas",
   "agenda_paused": "Reservas pausadas",
   "agenda_resumed": "Reservas reativadas",
