@@ -76,6 +76,11 @@ interface BookingListInnerProps extends BookingListContainerProps {
   errorMessage?: string;
   totalRowCount?: number;
   bookings: BookingsGetOutput["bookings"];
+  search: string;
+  setSearch: (value: string) => void;
+  applySearch: (value: string) => void;
+  sortStart: "asc" | "desc";
+  setSortStart: (value: "asc" | "desc") => void;
 }
 
 function BookingListInner({
@@ -89,6 +94,11 @@ function BookingListInner({
   hasError,
   errorMessage,
   totalRowCount,
+  search,
+  setSearch,
+  applySearch,
+  sortStart,
+  setSortStart,
 }: BookingListInnerProps) {
   const { t } = useLocale();
   const user = useMeQuery().data;
@@ -100,9 +110,13 @@ function BookingListInner({
   // Handle auto-selection for list view
   useListAutoSelector(bookings);
 
-  const ErrorView = errorMessage ? (
-    <Alert severity="error" title={t("something_went_wrong")} message={errorMessage} />
-  ) : undefined;
+  const ErrorView = (
+    <Alert
+      severity="error"
+      title={t("something_went_wrong")}
+      message={errorMessage ?? t("error_loading_data")}
+    />
+  );
 
   const handleBookingClick = useCallback(
     (bookingUid: string) => {
@@ -122,6 +136,7 @@ function BookingListInner({
   const finalData = useBookingListData({
     data,
     status,
+    descending: sortStart === "desc",
     userTimeZone: user?.timeZone,
   });
 
@@ -130,6 +145,11 @@ function BookingListInner({
   });
 
   const displayedFilterCount = useDisplayedFilterCount();
+  const { clearAll } = useDataTable();
+  const clearSearch = () => {
+    setSearch("");
+    applySearch("");
+  };
   const { currentTab, tabOptions } = useBookingStatusTab();
 
   useEffect(() => {
@@ -190,6 +210,38 @@ function BookingListInner({
             setShowFilters={setShowFilters}
           />
 
+          <form
+            role="search"
+            className="border-default flex h-9 min-w-40 items-center gap-1 rounded-md border px-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              applySearch(search.trim());
+            }}>
+            <input
+              type="search"
+              maxLength={100}
+              aria-label={t("title")}
+              placeholder={t("title")}
+              className="min-w-0 flex-1 bg-transparent text-sm"
+              value={search}
+              onChange={(event) => {
+                if (event.target.value === "") clearSearch();
+                else setSearch(event.target.value);
+              }}
+            />
+            <button type="submit" className="text-sm text-blue-600">
+              {t("search")}
+            </button>
+          </form>
+          <select
+            aria-label={t("date")}
+            className="border-default h-9 shrink-0 rounded-md border px-2 text-sm"
+            value={sortStart}
+            onChange={(event) => setSortStart(event.target.value === "desc" ? "desc" : "asc")}>
+            <option value="asc">{t("date")} ↑</option>
+            <option value="desc">{t("date")} ↓</option>
+          </select>
+
           <div className="hidden grow md:block" />
 
           <DataTableSegment.Select />
@@ -218,7 +270,16 @@ function BookingListInner({
           {/* Desktop: auto-pushed to right via flex-grow spacer */}
           <div className="hidden flex-grow md:block" />
 
-          <DataTableFilters.ClearFiltersButton />
+          <Button
+            color="minimal"
+            data-testid="clear-filters-button"
+            StartIcon="x"
+            onClick={() => {
+              clearSearch();
+              clearAll();
+            }}>
+            {t("clear")}
+          </Button>
           <DataTableSegment.SaveButton />
         </div>
       )}
@@ -251,7 +312,14 @@ function BookingListInner({
 }
 
 export function BookingListContainer(props: BookingListContainerProps) {
+  const account = useMeQuery().data;
+  const timezone = account?.timeZone || "UTC";
   const { limit, offset, setPageIndex, isValidatorPending } = useDataTable();
+  const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [sortStart, setSortStart] = useState<"asc" | "desc">(
+    props.status === "past" || props.status === "cancelled" ? "desc" : "asc"
+  );
   const { eventTypeIds, teamIds, userIds, dateRange, attendeeName, attendeeEmail, bookingUid } =
     useBookingFilters();
 
@@ -266,13 +334,17 @@ export function BookingListContainer(props: BookingListContainerProps) {
         teamIds,
         userIds,
         attendeeName,
+        bookingSearch: appliedSearch || undefined,
         attendeeEmail,
         bookingUid,
         afterStartDate: dateRange?.startDate
-          ? dayjs(dateRange?.startDate).startOf("day").toISOString()
+          ? dayjs(dateRange.startDate).tz(timezone, true).startOf("day").toISOString()
           : undefined,
-        beforeEndDate: dateRange?.endDate ? dayjs(dateRange?.endDate).endOf("day").toISOString() : undefined,
+        beforeEndDate: dateRange?.endDate
+          ? dayjs(dateRange.endDate).tz(timezone, true).endOf("day").toISOString()
+          : undefined,
       },
+      sort: { sortStart },
     }),
     [
       limit,
@@ -282,16 +354,19 @@ export function BookingListContainer(props: BookingListContainerProps) {
       teamIds,
       userIds,
       attendeeName,
+      appliedSearch,
+      sortStart,
       attendeeEmail,
       bookingUid,
       dateRange,
+      timezone,
     ]
   );
 
   const query = trpc.viewer.bookings.get.useQuery(queryInput, {
     staleTime: 5 * 60 * 1000, // 5 minutes - data is considered fresh
     gcTime: 30 * 60 * 1000, // 30 minutes - cache retention time
-    enabled: !isValidatorPending, // Wait for validator to be ready before fetching
+    enabled: !isValidatorPending && !!account, // Account timezone defines the date filter.
   });
 
   const bookings = useMemo(() => query.data?.bookings ?? [], [query.data?.bookings]);
@@ -316,6 +391,17 @@ export function BookingListContainer(props: BookingListContainerProps) {
         errorMessage={query.error?.message}
         totalRowCount={query.data?.totalCount}
         bookings={bookings}
+        search={search}
+        setSearch={setSearch}
+        applySearch={(value) => {
+          setAppliedSearch(value);
+          setPageIndex(0);
+        }}
+        sortStart={sortStart}
+        setSortStart={(value) => {
+          setSortStart(value);
+          setPageIndex(0);
+        }}
       />
     </BookingDetailsSheetStoreProvider>
   );

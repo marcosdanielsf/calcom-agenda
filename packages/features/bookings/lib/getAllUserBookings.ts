@@ -30,6 +30,7 @@ type GetOptions = {
     eventTypeIds?: number[] | undefined;
     attendeeEmail?: string | TextFilterValue;
     attendeeName?: string | TextFilterValue;
+    bookingSearch?: string;
     bookingUid?: string | undefined;
   };
   sort?: SortOptions;

@@ -19,9 +19,12 @@ export function DateValues({ showBorder, borderColor, days, containerNavRef, tod
   const { i18n } = useLocale();
   const timezone = useCalendarStore((state) => state.timezone);
   const showTimezone = useCalendarStore((state) => state.showTimezone ?? false);
+  const todayKey = dayjs().tz(timezone).format("YYYY-MM-DD");
 
   const formatDate = (date: dayjs.Dayjs): string => {
-    return new Intl.DateTimeFormat(i18n.language, { weekday: "short" }).format(date.toDate());
+    return new Intl.DateTimeFormat(i18n.language, { weekday: "short", timeZone: timezone }).format(
+      date.toDate()
+    );
   };
 
   const getTimezoneDisplay = () => {
@@ -59,7 +62,7 @@ export function DateValues({ showBorder, borderColor, days, containerNavRef, tod
       )}>
       <div className="text-subtle flex leading-6 sm:hidden" data-dayslength={days.length}>
         {days.map((day, i) => {
-          const isToday = dayjs().isSame(day, "day");
+          const isToday = day.format("YYYY-MM-DD") === todayKey;
           return (
             <button
               key={day.toString()}
@@ -92,7 +95,7 @@ export function DateValues({ showBorder, borderColor, days, containerNavRef, tod
           )}
         </div>
         {days.map((day, i) => {
-          const isToday = dayjs().isSame(day, "day");
+          const isToday = day.format("YYYY-MM-DD") === todayKey;
           return (
             <div
               key={day.toString()}

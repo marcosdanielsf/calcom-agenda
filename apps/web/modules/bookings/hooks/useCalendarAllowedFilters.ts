@@ -3,6 +3,7 @@ import { useMemo, useEffect, useRef } from "react";
 import { ColumnFilterType } from "@calcom/features/data-table";
 import { useDataTable } from "~/data-table/hooks/useDataTable";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
+import { useBookingFilters } from "./useBookingFilters";
 
 /**
  * Custom hook to manage allowed filters for calendar view
@@ -11,7 +12,8 @@ import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
  */
 export function useCalendarAllowedFilters({ canReadOthersBookings }: { canReadOthersBookings: boolean }) {
   const { data: user } = useMeQuery();
-  const { updateFilter, clearAll } = useDataTable();
+  const { userIds } = useBookingFilters();
+  const { updateFilter, removeFilter } = useDataTable();
   const allowedFilterIds = useMemo(
     () => (canReadOthersBookings ? ["userId", "eventTypeId", "teamId"] : ["eventTypeId", "teamId"]),
     [canReadOthersBookings]
@@ -23,17 +25,14 @@ export function useCalendarAllowedFilters({ canReadOthersBookings }: { canReadOt
 
     hasInitialized.current = true;
 
-    // Clear all filters first (in case coming from list view with different filters)
-    clearAll();
-
-    // Then set the appropriate filter for users with permission
-    if (canReadOthersBookings) {
+    if (!canReadOthersBookings && userIds?.length) removeFilter("userId");
+    if (canReadOthersBookings && !userIds?.length) {
       updateFilter("userId", {
         type: ColumnFilterType.MULTI_SELECT,
         data: [user.id],
       });
     }
-  }, [user, canReadOthersBookings, updateFilter, clearAll]);
+  }, [user, userIds, canReadOthersBookings, updateFilter, removeFilter]);
 
   return allowedFilterIds;
 }

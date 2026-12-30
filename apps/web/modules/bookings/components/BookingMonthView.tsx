@@ -1,7 +1,6 @@
 "use client";
 
 import dayjs from "@calcom/dayjs";
-import { useTimePreferences } from "@calcom/features/bookings/lib/timePreferences";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { useGetTheme } from "@calcom/lib/hooks/useTheme";
 import classNames from "@calcom/ui/classNames";
@@ -20,6 +19,7 @@ type BookingMonthViewProps = {
   bookings: BookingOutput[];
   anchor: dayjs.Dayjs;
   weekStart: number;
+  timezone: string;
   onDayClick: (day: dayjs.Dayjs) => void;
 };
 
@@ -29,6 +29,7 @@ export function BookingMonthView({
   bookings,
   anchor,
   weekStart,
+  timezone,
   onDayClick,
   kind = "all",
   blocks = [],
@@ -38,7 +39,6 @@ export function BookingMonthView({
   const nexus = useNexusShell();
   const { resolvedTheme, forcedTheme } = useGetTheme();
   const colorKey = !forcedTheme && resolvedTheme === "dark" ? "darkEventTypeColor" : "lightEventTypeColor";
-  const { timezone } = useTimePreferences();
 
   const grid = useMemo(() => buildMonthGrid(anchor, weekStart), [anchor, weekStart]);
   const byDay = useMemo(() => groupBookingsByDay(bookings, timezone), [bookings, timezone]);

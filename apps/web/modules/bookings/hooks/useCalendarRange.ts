@@ -27,6 +27,7 @@ export function useCalendarRange() {
     anchorParam,
     isMobile,
     weekStart: userWeekStart,
+    timezone: user?.timeZone || "UTC",
   });
 
   return { range, setRange, anchor, setAnchor, window: rangeWindow, userWeekStart };

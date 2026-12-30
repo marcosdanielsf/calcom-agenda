@@ -13,6 +13,7 @@ type TGetInputSchemaFilters = {
   eventTypeIds?: number[];
   attendeeEmail?: string | z.infer<typeof ZTextFilterValue>;
   attendeeName?: string | z.infer<typeof ZTextFilterValue>;
+  bookingSearch?: string;
   bookingUid?: string;
   afterStartDate?: string;
   beforeEndDate?: string;
@@ -52,6 +53,7 @@ export const ZGetInputSchema: z.ZodType<TGetInputSchema, z.ZodTypeDef, TGetInput
     eventTypeIds: z.number().array().optional(),
     attendeeEmail: z.union([z.string(), ZTextFilterValue]).optional(),
     attendeeName: z.union([z.string(), ZTextFilterValue]).optional(),
+    bookingSearch: z.string().trim().max(100).optional(),
     bookingUid: z.string().optional(),
     afterStartDate: z.string().optional(),
     beforeEndDate: z.string().optional(),

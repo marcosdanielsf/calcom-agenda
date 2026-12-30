@@ -1,10 +1,10 @@
 "use client";
 
 import dayjs from "@calcom/dayjs";
-import { useTimePreferences } from "@calcom/features/bookings/lib";
 import type { CalendarEvent } from "@calcom/features/calendars/weeklyview/types/events";
 import { useIsomorphicLayoutEffect } from "@calcom/lib/hooks/useIsomorphicLayoutEffect";
 import { useGetTheme } from "@calcom/lib/hooks/useTheme";
+import type { TimeFormat } from "@calcom/lib/timeFormat";
 import { Calendar } from "@calcom/web/modules/calendars/weeklyview/components/Calendar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useGoogleBusyEvents } from "../hooks/useGoogleBusyEvents";
@@ -28,6 +28,8 @@ type BookingCalendarViewProps = {
   bookings: BookingOutput[];
   rangeStart: dayjs.Dayjs;
   dayCount: number;
+  timezone: string;
+  timeFormat: TimeFormat;
   /** Clique numa célula vazia da grade (como no Google Agenda) abre o novo agendamento naquele horário */
   onEmptyCellClick?: (start: Date) => void;
 };
@@ -40,11 +42,12 @@ export function BookingCalendarView({
   bookings,
   rangeStart,
   dayCount,
+  timezone,
+  timeFormat,
   onEmptyCellClick,
 }: BookingCalendarViewProps) {
   const setSelectedBookingUid = useBookingDetailsSheetStore((state) => state.setSelectedBookingUid);
   const selectedBookingUid = useBookingDetailsSheetStore((state) => state.selectedBookingUid);
-  const { timezone } = useTimePreferences();
   const { resolvedTheme, forcedTheme } = useGetTheme();
 
   // A grade ocupa a tela até embaixo: altura medida a partir de onde ela começa, não um desconto fixo.
@@ -158,6 +161,7 @@ export function BookingCalendarView({
         style={{ height: gridHeight === null ? "calc(100dvh - 12rem)" : `${gridHeight}px` }}>
         <Calendar
           timezone={timezone}
+          timeFormat={timeFormat}
           sortEvents
           startHour={0}
           endHour={23}

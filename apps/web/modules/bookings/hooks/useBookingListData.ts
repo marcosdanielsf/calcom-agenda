@@ -19,10 +19,12 @@ import type {
 export function useBookingListData({
   data,
   status,
+  descending = false,
   userTimeZone,
 }: {
   data?: BookingsGetOutput;
   status: BookingListingStatus;
+  descending?: boolean;
   userTimeZone?: string;
 }) {
   const { t } = useLocale();
@@ -118,10 +120,12 @@ export function useBookingListData({
       merged.push({ type: "separator" as const, label: t("today") }, ...bookingsToday);
     }
     if (flatData.length > 0) {
-      merged.push({ type: "separator" as const, label: t("next") }, ...flatData);
+      const next = [{ type: "separator" as const, label: t("next") }, ...flatData];
+      if (descending) merged.unshift(...next);
+      else merged.push(...next);
     }
     return merged;
-  }, [bookingsToday, flatData, status, t]);
+  }, [bookingsToday, flatData, status, t, descending]);
 
   return finalData;
 }

@@ -401,6 +401,12 @@ export async function getBookings({
       fullQuery = fullQuery.where("Booking.uid", "=", filters.bookingUid.trim());
     }
 
+    if (filters?.bookingSearch?.trim()) {
+      const term = filters.bookingSearch.trim().replace(/[\\%_]/g, "\\$&");
+      const pattern = `%${term}%`;
+      fullQuery = fullQuery.where("Booking.title", "ilike", pattern);
+    }
+
     // 7. Booking Start/End Time Range Filters
     if (filters?.afterStartDate) {
       fullQuery = fullQuery.where("Booking.startTime", ">=", dayjs.utc(filters.afterStartDate).toDate());
@@ -435,6 +441,7 @@ export async function getBookings({
       eb.where("union_subquery.createdAt", "<=", dayjs.utc(filters.beforeCreatedDate).toDate())
     )
     .orderBy(orderBy.key, orderBy.order)
+    .orderBy("union_subquery.id", "asc")
     .limit(take)
     .offset(skip)
     .compile();
@@ -649,6 +656,7 @@ export async function getBookings({
           ).as("report"),
         ])
         .orderBy(orderBy.key, orderBy.order)
+        .orderBy("Booking.id", "asc")
         .execute()
     : [];
 

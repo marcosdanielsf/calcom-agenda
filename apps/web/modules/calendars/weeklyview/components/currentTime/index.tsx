@@ -1,6 +1,7 @@
 import dayjs from "@calcom/dayjs";
 import { useTimePreferences } from "@calcom/features/bookings/lib";
 import { useCalendarStore } from "@calcom/features/calendars/weeklyview/state/store";
+import type { TimeFormat } from "@calcom/lib/timeFormat";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 function calculateMinutesFromStart(startHour: number, currentHour: number, currentMinute: number) {
@@ -11,14 +12,17 @@ function calculateMinutesFromStart(startHour: number, currentHour: number, curre
 
 export function CurrentTime({
   timezone,
+  timeFormat: accountTimeFormat,
   scrollToCurrentTime = true,
   updateOnFocus = false,
 }: {
   timezone: string;
+  timeFormat?: TimeFormat;
   scrollToCurrentTime?: boolean;
   updateOnFocus?: boolean;
 }) {
-  const { timeFormat } = useTimePreferences();
+  const { timeFormat: bookerTimeFormat } = useTimePreferences();
+  const timeFormat = accountTimeFormat ?? bookerTimeFormat;
   const currentTimeRef = useRef<HTMLDivElement>(null);
   const [scrolledIntoView, setScrolledIntoView] = useState(false);
   const [currentTimePos, setCurrentTimePos] = useState<number | null>(null);

@@ -92,10 +92,16 @@ export function NexusCalendarToolbar({
   createBooking,
   createBlock,
 }: Props) {
-  const { t } = useLocale();
+  const { t, i18n } = useLocale();
   const createContactBooking = useNexusContactBooking();
   const [, setView] = useBookingsView({ bookingsV3Enabled });
   const { anchor, setAnchor, range, setRange } = calendarRange;
+  const compactPeriod =
+    range === "week" && periodLabel.length > 22
+      ? [calendarRange.window.start, calendarRange.window.end]
+          .map((date) => new Intl.DateTimeFormat(i18n.language, { dateStyle: "short" }).format(date.toDate()))
+          .join(" / ")
+      : periodLabel;
   const labels = {
     day: t("agenda_view_daily"),
     week: t("agenda_view_weekly"),
@@ -123,7 +129,7 @@ export function NexusCalendarToolbar({
         <button type="button" className={arrow} aria-label={previousLabel} onClick={onPrevious}>
           <ChevronLeftIcon className="size-4" />
         </button>
-        <WeekPicker anchor={anchor} label={periodLabel} onDateChange={setAnchor} />
+        <WeekPicker anchor={anchor} label={compactPeriod} onDateChange={setAnchor} />
         <button type="button" className={arrow} aria-label={nextLabel} onClick={onNext}>
           <ChevronRightIcon className="size-4" />
         </button>
@@ -135,14 +141,13 @@ export function NexusCalendarToolbar({
             data-testid="booking-range-toggle"
             aria-label={labels[range]}
             className={control + " w-[120px]"}>
-            <span className="truncate sm:hidden">
+            <span className="truncate">
               {
                 { day: t("agenda_range_day"), week: t("agenda_range_week"), month: t("agenda_range_month") }[
                   range
                 ]
               }
             </span>
-            <span className="hidden truncate sm:block">{labels[range]}</span>
             <ChevronDownIcon className="size-4 shrink-0" />
           </button>
         }

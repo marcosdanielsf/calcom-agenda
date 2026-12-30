@@ -1,22 +1,24 @@
-import { useId } from "react";
-
 import type dayjs from "@calcom/dayjs";
 import { useTimePreferences } from "@calcom/features/bookings/lib";
-import classNames from "@calcom/ui/classNames";
-
 import type { BorderColor } from "@calcom/features/calendars/weeklyview/types/common";
+import type { TimeFormat } from "@calcom/lib/timeFormat";
+import classNames from "@calcom/ui/classNames";
+import { useId } from "react";
 
 export const HorizontalLines = ({
   hours,
+  timeFormat: accountTimeFormat,
   containerOffsetRef,
   borderColor,
 }: {
   hours: dayjs.Dayjs[];
+  timeFormat?: TimeFormat;
   numberOfGridStopsPerCell: number;
   containerOffsetRef: React.RefObject<HTMLDivElement>;
   borderColor: BorderColor;
 }) => {
-  const { timeFormat } = useTimePreferences();
+  const { timeFormat: bookerTimeFormat } = useTimePreferences();
+  const timeFormat = accountTimeFormat ?? bookerTimeFormat;
   // We need to force the minute to zero, because otherwise in ex GMT+5.5, it would show :30 minute times (but at the positino of :00)
   const finalHour = hours[hours.length - 1].add(1, "hour").minute(0).format(timeFormat);
   const id = useId();

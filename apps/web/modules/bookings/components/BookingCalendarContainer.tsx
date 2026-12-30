@@ -1,7 +1,7 @@
 "use client";
 
-import { useTimePreferences } from "@calcom/features/bookings/lib/timePreferences";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
+import { getTimeFormatStringFromUserTimeFormat } from "@calcom/lib/timeFormat";
 import { trpc } from "@calcom/trpc/react";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 import { Alert } from "@calcom/ui/components/alert";
@@ -26,6 +26,7 @@ import {
   type CalendarRange,
   formatRangeLabel,
   getFetchEndDate,
+  getZonedRangeWindow,
   shiftAnchor,
 } from "../lib/calendarRange";
 import { defaultBookingStart } from "../lib/newBooking";
@@ -56,6 +57,7 @@ type CalendarRangeState = ReturnType<typeof useCalendarRange>;
 
 interface BookingCalendarInnerProps extends BookingCalendarContainerProps {
   calendarRange: CalendarRangeState;
+  visibleWindow: CalendarRangeState["window"];
   data?: {
     bookings: BookingsGetOutput["bookings"];
     recurringInfo: BookingsGetOutput["recurringInfo"];
@@ -68,6 +70,7 @@ interface BookingCalendarInnerProps extends BookingCalendarContainerProps {
   hasNextPage: boolean;
   isFetched: boolean;
   isFetchingNextPage: boolean;
+  timezone: string;
 }
 
 function BookingCalendarInner({
@@ -75,6 +78,7 @@ function BookingCalendarInner({
   permissions,
   bookingsV3Enabled,
   calendarRange,
+  visibleWindow,
   data,
   allowedFilterIds,
   hasError,
@@ -82,20 +86,20 @@ function BookingCalendarInner({
   hasNextPage,
   isFetched,
   isFetchingNextPage,
+  timezone,
 }: BookingCalendarInnerProps) {
   const { t, i18n } = useLocale();
   const user = useMeQuery().data;
   const nexus = useNexusShell();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { range, setRange, anchor, setAnchor, window: rangeWindow, userWeekStart } = calendarRange;
-  const { timezone } = useTimePreferences();
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
   const [kind, setKind] = useState<CalendarKind>("all");
   const [editing, setEditing] = useState<{ owner: number; value: Date | Block } | null>(null);
   const blockQuery = usePersonalTimeBlocks(
     nexus ? user?.id : undefined,
-    rangeWindow.start.toISOString(),
-    rangeWindow.end.add(1, "millisecond").toISOString()
+    visibleWindow.start.toISOString(),
+    visibleWindow.end.add(1, "millisecond").toISOString()
   );
   const { userIds, eventTypeIds, teamIds } = useBookingFilters();
   const personal =
@@ -138,9 +142,13 @@ function BookingCalendarInner({
   };
   const periodLabel = formatRangeLabel(range, rangeWindow, anchor, i18n.language);
 
-  const ErrorView = errorMessage ? (
-    <Alert severity="error" title={t("something_went_wrong")} message={errorMessage} />
-  ) : undefined;
+  const ErrorView = (
+    <Alert
+      severity="error"
+      title={t("something_went_wrong")}
+      message={errorMessage ?? t("error_loading_data")}
+    />
+  );
 
   const columns = useMemo(() => {
     return buildFilterColumns({ t, permissions, status }).filter((column) =>
@@ -271,11 +279,16 @@ function BookingCalendarInner({
           </div>
         )}
         <div className={nexus && filtersOpen ? "flex min-w-0 flex-1 flex-col" : "contents"}>
-          {hasError && ErrorView ? (
+          {hasError ? (
             ErrorView
+          ) : !isFetched || hasNextPage || isFetchingNextPage ? (
+            <p role="status" className="p-4 text-sm text-subtle">
+              {t("loading")}
+            </p>
           ) : range === "month" ? (
             <BookingMonthView
               bookings={bookings}
+              timezone={timezone}
               kind={kind}
               blocks={blocks}
               showPersonal={!nexus || personal}
@@ -289,11 +302,13 @@ function BookingCalendarInner({
           ) : (
             <BookingCalendarView
               bookings={bookings}
+              timezone={timezone}
+              timeFormat={getTimeFormatStringFromUserTimeFormat(user?.timeFormat)}
               kind={kind}
               blocks={blocks}
               showPersonal={!nexus || personal}
               onBlockClick={openBlock}
-              rangeStart={rangeWindow.start}
+              rangeStart={visibleWindow.start}
               dayCount={range === "day" ? 1 : 7}
               onEmptyCellClick={
                 kind === "blocks"
@@ -328,9 +343,15 @@ function BookingCalendarInner({
 
 export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
   const { canReadOthersBookings } = props.permissions;
+  const account = useMeQuery().data;
   const { userIds, eventTypeIds, teamIds } = useBookingFilters();
   const calendarRange = useCalendarRange();
-  const { start: windowStart, end: windowEnd } = calendarRange.window;
+  const timezone = account?.timeZone || "UTC";
+  const visibleWindow = useMemo(
+    () => getZonedRangeWindow(calendarRange.window, timezone),
+    [calendarRange.window.start, calendarRange.window.end, timezone]
+  );
+  const { start: windowStart, end: windowEnd } = visibleWindow;
 
   const allowedFilterIds = useCalendarAllowedFilters({
     canReadOthersBookings,
@@ -341,7 +362,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
       limit: 100, // Use max limit for calendar view
       filters: {
         statuses: STATUSES,
-        userIds,
+        userIds: canReadOthersBookings ? userIds : undefined,
         eventTypeIds,
         teamIds: allowedFilterIds.includes("teamId") ? teamIds : undefined,
         // Only the visible window (day, week or month grid) is fetched
@@ -353,6 +374,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
       getNextPageParam: (lastPage) => lastPage.nextCursor,
       staleTime: 5 * 60 * 1000, // 5 minutes - data is considered fresh
       gcTime: 30 * 60 * 1000, // 30 minutes - cache retention time
+      enabled: !!account,
     }
   );
 
@@ -360,10 +382,10 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
 
   // Automatically fetch all pages until no more data
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage) {
+    if (hasNextPage && !isFetchingNextPage && !query.isError) {
       fetchNextPage();
     }
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, query.isError]);
 
   // Flatten all pages into a single data object
   const data = useMemo(() => {
@@ -388,6 +410,8 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
       <BookingCalendarInner
         {...props}
         calendarRange={calendarRange}
+        visibleWindow={visibleWindow}
+        timezone={timezone}
         data={data}
         allowedFilterIds={allowedFilterIds}
         isPending={query.isPending}
