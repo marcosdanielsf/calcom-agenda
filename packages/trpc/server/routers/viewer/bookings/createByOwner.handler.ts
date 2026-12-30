@@ -4,10 +4,15 @@
 // O cliente recebe os mesmos e-mails e o evento vai para o calendário conectado como qualquer reserva.
 import type { CreateRegularBookingData } from "@calcom/features/bookings/lib/dto/types";
 import {
+  gridServiceCollectivesFor,
+  validateNexusServiceCollective,
+} from "@calcom/features/bookings/lib/nexusServiceCollective";
+import {
   clinicalMappedIndividualOwner,
   hasProfessionalBookingConflict,
   withProfessionalBookingLock,
 } from "@calcom/features/bookings/lib/professionalBookingLock";
+import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowError";
 import { ErrorCode } from "@calcom/lib/errorCodes";
 import { HttpError } from "@calcom/lib/http-error";
@@ -16,6 +21,7 @@ import { usesNexusBooking } from "@calcom/lib/nexus-booking/server";
 import { buildGridBookingSeries } from "@calcom/lib/parse-dates";
 import { prisma } from "@calcom/prisma";
 import { CreationSource, SchedulingType } from "@calcom/prisma/enums";
+import { withBookingSeriesLock } from "@calcom/prisma/withBookingSeriesLock";
 import { TRPCError } from "@trpc/server";
 import { v5 as uuidv5 } from "uuid";
 import type { TrpcSessionUser } from "../../../types";
@@ -70,18 +76,26 @@ export async function createByOwnerHandler({
   if (!eventType || (!eventType.teamId && eventType.userId !== ctx.user.id)) {
     throw new TRPCError({ code: "NOT_FOUND", message: "event_type_not_found" });
   }
-  const [teamCalendar] = eventType.teamId ? await gridRoundRobinsFor(ctx.user.id, eventType.id) : [];
-  if (
-    eventType.teamId &&
-    (eventType.schedulingType !== SchedulingType.ROUND_ROBIN ||
-      !teamCalendar ||
-      teamCalendar.teamId !== eventType.teamId)
-  ) {
+  const markedCollective = isNexusServiceCollective(eventType.metadata);
+  const [collective] = markedCollective ? await gridServiceCollectivesFor(ctx.user.id, eventType.id) : [];
+  const [teamCalendar] =
+    eventType.teamId && !markedCollective ? await gridRoundRobinsFor(ctx.user.id, eventType.id) : [];
+  const allowed = markedCollective
+    ? collective?.teamId === eventType.teamId
+    : !eventType.teamId ||
+      (eventType.schedulingType === SchedulingType.ROUND_ROBIN && teamCalendar?.teamId === eventType.teamId);
+  if (!allowed) {
     throw new TRPCError({ code: "NOT_FOUND", message: "event_type_not_found" });
   }
   const host = teamCalendar?.hosts.find(({ id }) => id === input.hostId);
-  if ((eventType.teamId && !host) || (!eventType.teamId && input.hostId !== undefined)) {
+  if (
+    (eventType.teamId && !collective && !host) ||
+    ((!eventType.teamId || collective) && input.hostId !== undefined)
+  ) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "agenda_new_booking_host_unavailable" });
+  }
+  if (collective && input.recurrence) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "agenda_new_booking_recurrence_unavailable" });
   }
   const expectedOrganizer = host && eventType.teamId ? { id: host.id, teamId: eventType.teamId } : undefined;
   const clinicalOwnerId = clinicalMappedIndividualOwner(eventType);
@@ -131,77 +145,84 @@ export async function createByOwnerHandler({
         seriesState,
       };
     };
-    const existing = await readSeries();
-    if (existing.count || reconcileOnly) return existing;
-    const recurrence = parseRecurringEvent(eventType.recurringEvent);
-    const seriesTimeZone = host?.timeZone ?? eventType.owner?.timeZone;
-    if (
-      (!expectedOrganizer && eventType.schedulingType) ||
-      clinicalOwnerId ||
-      eventType.seatsPerTimeSlot ||
-      !recurrence ||
-      !seriesTimeZone ||
-      count > recurrence.count
-    ) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: "agenda_new_booking_recurrence_unavailable",
-      });
-    }
-    const dates = buildGridBookingSeries({
-      start: input.start,
-      end: input.end,
-      recurrence,
-      count,
-      timeZone: seriesTimeZone,
-    });
-    if (!dates) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "agenda_new_booking_recurrence_invalid_time" });
-    }
-    const { getRecurringBookingService } = await import(
-      "@calcom/features/bookings/di/RecurringBookingService.container"
-    );
-    try {
-      await getRecurringBookingService().createBooking({
-        bookingData: dates.map((date) => ({
-          ...bookingData,
-          ...date,
-          recurringEventId,
-          recurringCount: dates.length,
-        })),
-        bookingMeta: {
-          userId: ctx.user.id,
-          hostname,
-          isOwnerBooking: !expectedOrganizer,
-          expectedOrganizer,
-          noEmail: true,
-        },
-        creationSource: CreationSource.WEBAPP,
-      });
-    } catch (cause) {
-      const recovered = await readSeries();
-      if (recovered.count) return recovered;
-      if (cause instanceof HttpError) {
-        if (
-          cause.message === "agenda_new_booking_recurrence_conflict" ||
-          cause.message === "agenda_new_booking_host_unavailable"
-        ) {
-          throw new TRPCError({ code: "CONFLICT", message: cause.message, cause });
-        }
-        if (cause.message === "agenda_new_booking_recurrence_unavailable") {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: cause.message, cause });
-        }
-        if (cause.message === ErrorCode.BookingTimeOutOfBounds) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: cause.message, cause });
-        }
+    // The same request can arrive from two tabs with different selected hosts.
+    // Hold a per-series lock until the final read, without queueing two writers.
+    return withBookingSeriesLock(recurringEventId, async (acquired) => {
+      if (!acquired) {
+        throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_recurrence_unverified" });
       }
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "agenda_new_booking_recurrence_unverified",
-        cause,
+      const existing = await readSeries();
+      if (existing.count || reconcileOnly) return existing;
+      const recurrence = parseRecurringEvent(eventType.recurringEvent);
+      const seriesTimeZone = host?.timeZone ?? eventType.owner?.timeZone;
+      if (
+        (!expectedOrganizer && eventType.schedulingType) ||
+        clinicalOwnerId ||
+        eventType.seatsPerTimeSlot ||
+        !recurrence ||
+        !seriesTimeZone ||
+        count > recurrence.count
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "agenda_new_booking_recurrence_unavailable",
+        });
+      }
+      const dates = buildGridBookingSeries({
+        start: input.start,
+        end: input.end,
+        recurrence,
+        count,
+        timeZone: seriesTimeZone,
       });
-    }
-    return readSeries();
+      if (!dates) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "agenda_new_booking_recurrence_invalid_time" });
+      }
+      const { getRecurringBookingService } = await import(
+        "@calcom/features/bookings/di/RecurringBookingService.container"
+      );
+      try {
+        await getRecurringBookingService().createBooking({
+          bookingData: dates.map((date) => ({
+            ...bookingData,
+            ...date,
+            recurringEventId,
+            recurringCount: dates.length,
+          })),
+          bookingMeta: {
+            userId: ctx.user.id,
+            hostname,
+            isOwnerBooking: !expectedOrganizer,
+            expectedOrganizer,
+            noEmail: true,
+          },
+          creationSource: CreationSource.WEBAPP,
+        });
+      } catch (cause) {
+        const recovered = await readSeries();
+        if (recovered.count) return recovered;
+        if (cause instanceof HttpError) {
+          if (
+            cause.message === "agenda_new_booking_recurrence_conflict" ||
+            cause.message === "agenda_new_booking_host_unavailable"
+          ) {
+            throw new TRPCError({ code: "CONFLICT", message: cause.message, cause });
+          }
+          if (cause.message === "agenda_new_booking_recurrence_unavailable") {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: cause.message, cause });
+          }
+          if (cause.message === ErrorCode.BookingTimeOutOfBounds) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: cause.message, cause });
+          }
+        }
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "agenda_new_booking_recurrence_unverified",
+          cause,
+        });
+      }
+      return readSeries();
+    });
   }
 
   // Import tardio: carregar o serviço de reserva no topo puxaria a cadeia inteira de apps ao montar o router.
@@ -209,19 +230,47 @@ export async function createByOwnerHandler({
     "@calcom/features/bookings/di/RegularBookingService.container"
   );
   const create = async () => {
+    if (collective) {
+      await validateNexusServiceCollective(ctx.user.id, collective).catch((cause: unknown) => {
+        const code =
+          cause instanceof HttpError && cause.statusCode === 409 ? "CONFLICT" : "INTERNAL_SERVER_ERROR";
+        const message =
+          code === "CONFLICT"
+            ? "agenda_new_booking_collective_stale"
+            : "agenda_new_booking_collective_unavailable";
+        throw new TRPCError({ code, message, cause });
+      });
+    }
     const booking = await getRegularBookingService()
       .createBooking({
         bookingData,
         bookingMeta: {
           userId: ctx.user.id,
           hostname,
-          skipAvailabilityCheck: !host,
-          skipEventLimitsCheck: !host,
-          isOwnerBooking: !host,
+          skipAvailabilityCheck: !host && !collective,
+          skipEventLimitsCheck: !host && !collective,
+          isOwnerBooking: !host && !collective,
+          internalServiceCollective: collective,
           expectedOrganizer,
         },
       })
       .catch((cause: unknown) => {
+        if (
+          collective &&
+          cause instanceof Error &&
+          [ErrorCode.NoAvailableUsersFound, ErrorCode.FixedHostsUnavailableForBooking].some(
+            (message) => message === cause.message
+          )
+        ) {
+          throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_collective_busy", cause });
+        }
+        if (
+          collective &&
+          cause instanceof HttpError &&
+          cause.message === "agenda_new_booking_collective_stale"
+        ) {
+          throw new TRPCError({ code: "CONFLICT", message: cause.message, cause });
+        }
         if (cause instanceof HttpError && cause.message === "agenda_new_booking_host_unavailable") {
           throw new TRPCError({ code: "CONFLICT", message: cause.message, cause });
         }

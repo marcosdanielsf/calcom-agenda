@@ -25,6 +25,7 @@ const payload = {
     eventTypeId: null,
     requestKey,
     serviceCollective: true,
+    servicePageId: requestKey,
     title: "Consulta em dupla",
     lengthMinutes: 45,
     description: null,
@@ -54,7 +55,7 @@ describe("service collective calendar", () => {
         id: 91,
         schedulingType: SchedulingType.COLLECTIVE,
         hosts: [],
-        metadata: { nexusCollectiveServiceId: requestKey },
+        metadata: { nexusCollectiveServiceId: requestKey, nexusCollectivePageId: requestKey },
       },
       { id: 92, schedulingType: SchedulingType.ROUND_ROBIN, hosts: [] },
     ]);
@@ -83,7 +84,7 @@ describe("service collective calendar", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           schedulingType: SchedulingType.COLLECTIVE,
-          metadata: { nexusCollectiveServiceId: requestKey },
+          metadata: { nexusCollectiveServiceId: requestKey, nexusCollectivePageId: requestKey },
           hosts: {
             create: [
               expect.objectContaining({ userId: 20, isFixed: true }),

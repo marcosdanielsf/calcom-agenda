@@ -70,15 +70,19 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
   const services = useMemo<ServiceOption[]>(
     () =>
       (eventTypesQuery.data ?? [])
-        .filter((eventType) => !eventType.team || eventType.gridHosts.length > 0)
+        .filter((eventType) => !eventType.team || eventType.gridCollective || eventType.gridHosts.length > 0)
         .map((eventType) => ({
           value: eventType.id,
-          label: eventType.team ? `${eventType.title} · ${eventType.team.name}` : eventType.title,
+          label: eventType.gridCollective
+            ? `${eventType.title} · ${t("collective")}`
+            : eventType.team
+              ? `${eventType.title} · ${eventType.team.name}`
+              : eventType.title,
           length: eventType.length,
           recurringEvent: eventType.recurringEvent,
           hosts: eventType.gridHosts.map(({ id, label, timeZone }) => ({ value: id, label, timeZone })),
         })),
-    [eventTypesQuery.data]
+    [eventTypesQuery.data, t]
   );
 
   const initial = splitSlot(start, timezone);
@@ -147,7 +151,9 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
     onError: (mutationError, submitted) => {
       if (
         submitted.recurrence &&
-        (!mutationError.data || mutationError.data.code === "INTERNAL_SERVER_ERROR")
+        (!mutationError.data ||
+          mutationError.data.code === "INTERNAL_SERVER_ERROR" ||
+          mutationError.message === "agenda_new_booking_recurrence_unverified")
       ) {
         setSeriesRecovery(submitted);
         setError(t("agenda_new_booking_recurrence_unverified"));

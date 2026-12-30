@@ -2,6 +2,7 @@ import process from "node:process";
 import type { Dayjs } from "@calcom/dayjs";
 import dayjs from "@calcom/dayjs";
 import { getAggregatedAvailability } from "@calcom/features/availability/lib/getAggregatedAvailability/getAggregatedAvailability";
+import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import type {
   CurrentSeats,
   EventType,
@@ -258,7 +259,9 @@ export class AvailableSlotsService {
     }
 
     const eventTypeRepo = this.dependencies.eventTypeRepo;
-    return await eventTypeRepo.findForSlots({ id: eventTypeId });
+    const eventType = await eventTypeRepo.findForSlots({ id: eventTypeId });
+    if (isNexusServiceCollective(eventType?.metadata)) throw new TRPCError({ code: "NOT_FOUND" });
+    return eventType;
   }
 
   private getEventType = withReporting(this._getEventType.bind(this), "getEventType");

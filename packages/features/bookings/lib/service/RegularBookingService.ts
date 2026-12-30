@@ -506,6 +506,7 @@ async function handler(
     skipEventLimitsCheck = false,
     skipCalendarSyncTaskCreation = false,
     isOwnerBooking = false,
+    internalServiceCollective,
     expectedOrganizer,
     allowCustomLength = false,
     customTitle,
@@ -530,6 +531,9 @@ async function handler(
   const eventType = await getEventType({
     eventTypeId: rawBookingData.eventTypeId,
     eventTypeSlug: rawBookingData.eventTypeSlug,
+    internalServiceCollective: !skipAvailabilityCheck && !skipEventLimitsCheck && !isOwnerBooking &&
+      !allowCustomLength && !rawBookingData.rescheduleUid && !rawBookingData.recurringEventId
+      ? internalServiceCollective : undefined,
   });
 
   // Early validation: Check reschedule restrictions if rescheduling
@@ -697,6 +701,9 @@ async function handler(
   }
   // Atualizado: 2026-12-06 05:59 BRT. Pix do Nexus segura inclusive criação/remarcação pelo dono.
   const requiresNexusPayment = eventType.metadata?.requiresBookingPayment === true;
+  if (internalServiceCollective && (requiresNexusPayment || paymentAppData.price > 0)) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_collective_stale" });
+  }
   if (
     isInternalSeries &&
     (skipAvailabilityCheck ||
@@ -889,6 +896,12 @@ async function handler(
     rescheduleUid: reqBody.rescheduleUid || null,
     rrHostSubsetIds: rrHostSubsetIds ?? undefined,
   });
+  if (internalServiceCollective && (
+    fixedUsers.length !== internalServiceCollective.hostIds.length ||
+    !fixedUsers.every(({ id }) => internalServiceCollective.hostIds.includes(id))
+  )) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_collective_stale" });
+  }
 
   // We filter out users but ensure allHostUsers remain same.
   let users = [...qualifiedRRUsers, ...additionalFallbackRRUsers, ...fixedUsers];

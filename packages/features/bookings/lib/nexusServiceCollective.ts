@@ -1,0 +1,168 @@
+import { createHmac } from "node:crypto";
+import { HttpError } from "@calcom/lib/http-error";
+import { prisma } from "@calcom/prisma";
+import { MembershipRole, SchedulingType } from "@calcom/prisma/enums";
+import { z } from "zod";
+
+const marker = z.object({
+  nexusCollectiveServiceId: z.string().uuid(),
+  nexusCollectivePageId: z.string().uuid(),
+});
+const validationResponse = z.object({
+  lengthMinutes: z.number().int().positive(),
+  hosts: z.array(z.string()).min(2).max(50),
+});
+const webhookScope = z.object({ tenant: z.string().uuid(), workspace: z.string().min(1).max(100) });
+const validationDomain = "agenda-service-collective-validation:v1:";
+
+export type InternalServiceCollective = {
+  eventTypeId: number;
+  teamId: number;
+  serviceId: string;
+  pageId: string;
+  hostIds: number[];
+  lengthMinutes: number;
+};
+
+export async function gridServiceCollectivesFor(actorId: number, eventTypeId?: number) {
+  const calendars = await prisma.eventType.findMany({
+    where: {
+      ...(eventTypeId === undefined ? {} : { id: eventTypeId }),
+      schedulingType: SchedulingType.COLLECTIVE,
+      hidden: true,
+      seatsPerTimeSlot: null,
+      assignAllTeamMembers: false,
+      team: {
+        members: {
+          some: {
+            userId: actorId,
+            accepted: true,
+            role: { in: [MembershipRole.OWNER, MembershipRole.ADMIN] },
+          },
+        },
+      },
+      hosts: { some: {}, none: { OR: [{ isFixed: false }, { groupId: { not: null } }] } },
+    },
+    select: {
+      id: true,
+      teamId: true,
+      length: true,
+      metadata: true,
+      hosts: {
+        select: {
+          userId: true,
+          member: { select: { accepted: true, userId: true, teamId: true } },
+        },
+      },
+    },
+  });
+  return calendars.flatMap(({ id, teamId, length, metadata, hosts }) => {
+    const parsed = marker.safeParse(metadata);
+    if (
+      !parsed.success ||
+      !teamId ||
+      hosts.length < 2 ||
+      !hosts.every(
+        ({ userId, member }) => member?.accepted && member.userId === userId && member.teamId === teamId
+      )
+    ) {
+      return [];
+    }
+    return [
+      {
+        eventTypeId: id,
+        teamId,
+        serviceId: parsed.data.nexusCollectiveServiceId,
+        pageId: parsed.data.nexusCollectivePageId,
+        hostIds: hosts.map(({ userId }) => userId),
+        lengthMinutes: length,
+      },
+    ];
+  });
+}
+
+function unavailable(): never {
+  throw new HttpError({ statusCode: 503, message: "agenda_new_booking_collective_unavailable" });
+}
+
+function stale(): never {
+  throw new HttpError({ statusCode: 409, message: "agenda_new_booking_collective_stale" });
+}
+
+function configuredWebhook(): URL {
+  try {
+    const url = new URL(process.env.NEXUS_AGENDA_MOTOR_WEBHOOK_URL ?? "");
+    const local = process.env.NODE_ENV !== "production" && url.hostname === "127.0.0.1";
+    if ((!local && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) {
+      return unavailable();
+    }
+    return url;
+  } catch {
+    return unavailable();
+  }
+}
+
+export async function validateNexusServiceCollective(actorId: number, calendar: InternalServiceCollective) {
+  const configured = configuredWebhook();
+  const webhook = await prisma.webhook.findFirst({
+    where: {
+      eventTypeId: calendar.eventTypeId,
+      active: true,
+      subscriberUrl: { startsWith: `${configured.origin}${configured.pathname}?` },
+    },
+    select: { subscriberUrl: true, secret: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!webhook?.secret) return unavailable();
+  const stored = new URL(webhook.subscriberUrl);
+  if (stored.origin !== configured.origin || stored.pathname !== configured.pathname) return unavailable();
+  const scope = webhookScope.safeParse({
+    tenant: stored.searchParams.get("tenant"),
+    workspace: stored.searchParams.get("workspace"),
+  });
+  if (!scope.success) return unavailable();
+
+  const { tenant, workspace } = scope.data;
+  const suffix = `:${workspace}`;
+  const authorizedIds = Array.from(new Set([actorId, ...calendar.hostIds]));
+  const accounts = await prisma.account.findMany({
+    where: { provider: "nexus", userId: { in: authorizedIds }, providerAccountId: { endsWith: suffix } },
+    select: { userId: true, providerAccountId: true },
+  });
+  const accountByUserId = new Map(accounts.map((account) => [account.userId, account.providerAccountId]));
+  if (accounts.length !== authorizedIds.length || accountByUserId.size !== authorizedIds.length)
+    return stale();
+  const userId = accountByUserId.get(actorId)?.slice(0, -suffix.length);
+  if (!userId || !z.string().uuid().safeParse(userId).success) return stale();
+
+  const body = JSON.stringify({
+    userId,
+    pageId: calendar.pageId,
+    serviceId: calendar.serviceId,
+    expiresAt: Math.floor(Date.now() / 1000) + 15,
+  });
+  const signature = createHmac("sha256", webhook.secret).update(validationDomain).update(body).digest("hex");
+  const target = new URL("/api/nexus/agenda/motor/coletivo/validar", configured.origin);
+  target.searchParams.set("tenant", tenant);
+  target.searchParams.set("workspace", workspace);
+  const response = await fetch(target, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-cal-signature-256": signature },
+    body,
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(8_000),
+  }).catch(() => unavailable());
+  if ([400, 403, 404, 409].includes(response.status)) return stale();
+  if (!response.ok) return unavailable();
+
+  const payload = validationResponse.safeParse(await response.json().catch(() => null));
+  if (!payload.success) return unavailable();
+  const hosts = new Set(payload.data.hosts);
+  if (
+    payload.data.lengthMinutes !== calendar.lengthMinutes ||
+    hosts.size !== calendar.hostIds.length ||
+    !calendar.hostIds.every((id) => hosts.has(accountByUserId.get(id) ?? ""))
+  )
+    return stale();
+}

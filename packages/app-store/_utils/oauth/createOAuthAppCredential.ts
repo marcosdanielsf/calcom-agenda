@@ -1,8 +1,6 @@
-import type { NextApiRequest } from "next";
-
 import { HttpError } from "@calcom/lib/http-error";
 import prisma from "@calcom/prisma";
-
+import type { NextApiRequest } from "next";
 import { decodeOAuthState } from "../oauth/decodeOAuthState";
 import { throwIfNotHaveAdminAccessToTeam } from "../throwIfNotHaveAdminAccessToTeam";
 
@@ -38,6 +36,30 @@ const createOAuthAppCredential = async (
         teamId: state.teamId,
         appId: appData.appId,
       },
+    });
+  }
+
+  // Conferencing uses one personal credential. Keep its ID and booking references
+  // on reconnect. A failed authorization must never remove the previous login.
+  if (
+    (appData.appId === "zoom" && appData.type === "zoom_video") ||
+    (appData.appId === "msteams" && appData.type === "office365_video")
+  ) {
+    const where = {
+      userId,
+      appId: appData.appId,
+      type: appData.type,
+      teamId: null,
+      delegationCredentialId: null,
+    };
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"agenda-login:" + appData.appId + ":" + userId}, 0))::text`;
+      const existing = await tx.credential.findFirst({ where, select: { id: true }, orderBy: { id: "asc" } });
+      if (!existing) return tx.credential.create({ data: { ...where, key: key || {} } });
+      return tx.credential.update({
+        where: { id: existing.id, ...where },
+        data: { key: key || {}, invalid: false },
+      });
     });
   }
 

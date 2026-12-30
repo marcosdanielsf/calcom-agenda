@@ -239,6 +239,7 @@ const buildEventTypeMetaDataSchema = <T extends z.ZodTypeAny>(nexusAppearance: T
     // Gravado por apps/web/lib/nexus-sso/eventTypes.ts (z.string().uuid()); sem a chave aqui, salvar qualquer aba a apaga.
     nexusServiceId: z.string().uuid().optional(),
     nexusCollectiveServiceId: z.string().uuid().optional(),
+    nexusCollectivePageId: z.string().uuid().optional(),
     nexusProcessing: z
       .string()
       .regex(/^[1-9]\d{0,3}:[1-9]\d{0,3}$/)

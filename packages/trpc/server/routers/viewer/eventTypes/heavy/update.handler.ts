@@ -2,6 +2,7 @@ import type { appDataSchemas } from "@calcom/app-store/apps.schemas.generated";
 import { DailyLocationType } from "@calcom/app-store/constants";
 import { eventTypeAppMetadataOptionalSchema } from "@calcom/app-store/zod-utils";
 import { CalVideoSettingsRepository } from "@calcom/features/calVideoSettings/repositories/CalVideoSettingsRepository";
+import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { HashedLinkRepository } from "@calcom/features/hashedLink/lib/repository/HashedLinkRepository";
 import { HashedLinkService } from "@calcom/features/hashedLink/lib/service/HashedLinkService";
 import { MembershipRepository } from "@calcom/features/membership/repositories/MembershipRepository";
@@ -58,6 +59,9 @@ type UpdateOptions = {
 export type UpdateEventTypeReturn = Awaited<ReturnType<typeof updateHandler>>;
 
 export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
+  if (isNexusServiceCollective(input.metadata)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "agenda_service_calendar_managed" });
+  }
   const {
     schedule,
     instantMeetingSchedule,
@@ -99,6 +103,7 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
     where: { id },
     select: {
       title: true,
+      metadata: true,
       locations: true,
       description: true,
       seatsPerTimeSlot: true,
@@ -175,6 +180,10 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
       },
     },
   });
+
+  if (isNexusServiceCollective(eventType.metadata)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "agenda_service_calendar_managed" });
+  }
 
   if (input.teamId && eventType.team?.id && input.teamId !== eventType.team.id) {
     throw new TRPCError({ code: "UNAUTHORIZED" });

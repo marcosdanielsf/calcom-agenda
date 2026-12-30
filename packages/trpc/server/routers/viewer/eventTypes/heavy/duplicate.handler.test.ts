@@ -1,10 +1,7 @@
 import prismaMock from "@calcom/testing/lib/__mocks__/prismaMock";
-
 import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-
 import { TRPCError } from "@trpc/server";
-
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { duplicateHandler } from "./duplicate.handler";
 
 vi.mock("@calcom/prisma", () => ({
@@ -27,7 +24,22 @@ describe("duplicateHandler", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    prismaMock.eventType.findUnique.mockResolvedValue(eventType);
+    vi.mocked(prismaMock.eventType.findUnique, { partial: true }).mockResolvedValue(eventType);
+  });
+
+  it("refuses to clone a collective calendar managed by a service", async () => {
+    const { EventTypeRepository } = await import(
+      "@calcom/features/eventtypes/repositories/eventTypeRepository"
+    );
+    vi.mocked(prismaMock.eventType.findUnique, { partial: true }).mockResolvedValueOnce({
+      ...eventType,
+      metadata: { nexusCollectiveServiceId: "b89a4267-044c-4cc1-99da-6f73d336ffc8" },
+    });
+    await expect(duplicateHandler({ ctx, input })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "agenda_service_calendar_managed",
+    });
+    expect(EventTypeRepository).not.toHaveBeenCalled();
   });
 
   it("should throw INTERNAL_SERVER_ERROR in case of unique constraint violation", async () => {

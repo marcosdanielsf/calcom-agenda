@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { v4 as uuid } from "uuid";
 
 import dayjs from "@calcom/dayjs";
+import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { resolveNexusBinding, usesNexusBooking } from "@calcom/lib/nexus-booking/server";
 import { PrismaSelectedSlotRepository } from "@calcom/features/selectedSlots/repositories/PrismaSelectedSlotRepository";
 import { WEBAPP_URL } from "@calcom/lib/constants";
@@ -35,10 +36,10 @@ export const reserveSlotHandler = async ({ ctx, input }: ReserveSlotOptions) => 
   const releaseAt = dayjs.utc().add(parseInt(MINUTES_TO_BOOK), "minutes").format();
   const eventType = await prisma.eventType.findUnique({
     where: { id: eventTypeId },
-    select: { users: { select: { id: true } }, seatsPerTimeSlot: true },
+    select: { users: { select: { id: true } }, seatsPerTimeSlot: true, metadata: true },
   });
 
-  if (!eventType) {
+  if (!eventType || isNexusServiceCollective(eventType.metadata)) {
     throw new TRPCError({
       message: "Event type not found",
       code: "NOT_FOUND",

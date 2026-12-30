@@ -1,3 +1,4 @@
+import { gridServiceCollectivesFor } from "@calcom/features/bookings/lib/nexusServiceCollective";
 import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import db from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
@@ -62,7 +63,7 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
     LEFT JOIN "public"."users" AS "u" ON ("u"."id") = ("public"."EventType"."userId")
     WHERE "t2"."userId" = ${userId} AND "t2"."accepted" = true`;
 
-  const [result, gridCalendars] = await Promise.all([
+  const [result, gridCalendars, gridCollectives] = await Promise.all([
     db.$queryRaw<
       {
         id: number;
@@ -76,8 +77,10 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
       }[]
     >(query),
     gridRoundRobinsFor(userId),
+    gridServiceCollectivesFor(userId),
   ]);
   const gridHostsByCalendar = new Map(gridCalendars.map(({ id, hosts }) => [id, hosts]));
+  const gridCollectiveIds = new Set(gridCollectives.map(({ eventTypeId }) => eventTypeId));
 
   return result.map((row) => ({
     id: row.id,
@@ -85,7 +88,8 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
     title: row.title,
     slug: row.slug,
     length: row.length,
-    recurringEvent: parseRecurringEvent(row.recurringEvent),
+    recurringEvent: gridCollectiveIds.has(row.id) ? null : parseRecurringEvent(row.recurringEvent),
+    gridCollective: gridCollectiveIds.has(row.id),
     username: row.teamId ? null : row.username,
     gridHosts: (gridHostsByCalendar.get(row.id) ?? [])
       .map(({ id, name, username, timeZone }) => ({ id, label: name || username || "", timeZone }))

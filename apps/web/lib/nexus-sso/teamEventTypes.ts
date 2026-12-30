@@ -4,6 +4,7 @@
 // Uma equipe por subconta. O slug e um hash, nada do Nexus fica legivel na pagina publica.
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import process from "node:process";
+import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import slugify from "@calcom/lib/slugify";
 import prisma from "@calcom/prisma";
 import { MembershipRole, SchedulingType, WebhookTriggerEvents } from "@calcom/prisma/enums";
@@ -25,6 +26,7 @@ const calendar = z
     eventTypeId: z.number().int().positive().nullable(),
     requestKey: z.string().uuid(),
     serviceCollective: z.literal(true).optional(),
+    servicePageId: z.string().uuid().optional(),
     title: z.string().trim().min(1).max(200),
     lengthMinutes: z.number().int().min(1).max(1440),
     description: z.string().max(2000).nullable(),
@@ -46,8 +48,9 @@ const calendar = z
   .strict()
   .refine(
     (input) =>
-      !input.serviceCollective ||
-      (input.eventTypeId === null && input.kind === "collective" && input.hidden && input.hosts.length > 1)
+      input.serviceCollective
+        ? !!input.servicePageId && input.eventTypeId === null && input.kind === "collective" && input.hidden && input.hosts.length > 1
+        : !input.servicePageId
   );
 
 const scope = { tenantId: z.string().uuid(), workspaceKey: z.string().min(1).max(100) };
@@ -229,7 +232,7 @@ async function listCalendars(s: Scope): Promise<NexusTeamCalendar[]> {
     kind: row.schedulingType === SchedulingType.COLLECTIVE ? "collective" : "round_robin",
     distribution: row.isRRWeightsEnabled ? "equal" : "availability",
     hidden: row.hidden,
-    serviceCollectiveDraft: hasServiceCollectiveMarker(row.metadata),
+    serviceCollectiveDraft: isNexusServiceCollective(row.metadata),
     hosts: row.hosts.map((h) => ({
       sub: h.user.accounts[0]?.providerAccountId ?? null,
       email: h.user.email,
@@ -238,15 +241,6 @@ async function listCalendars(s: Scope): Promise<NexusTeamCalendar[]> {
       weight: h.weight ?? 100,
     })),
   }));
-}
-
-function hasServiceCollectiveMarker(metadata: unknown): boolean {
-  return (
-    !!metadata &&
-    typeof metadata === "object" &&
-    "nexusCollectiveServiceId" in metadata &&
-    typeof metadata.nexusCollectiveServiceId === "string"
-  );
 }
 
 async function resolveHosts(teamId: number, input: CalendarInput) {
@@ -318,7 +312,7 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
         where: { id: input.eventTypeId, teamId: existingTeam.id },
         select: { id: true, metadata: true },
       }));
-    if (!owned || hasServiceCollectiveMarker(owned.metadata)) return null;
+    if (!owned || isNexusServiceCollective(owned.metadata)) return null;
   }
   const team = await ensureTeam(s, teamName, ownerUserId, input.serviceCollective);
   const data = {
@@ -337,6 +331,10 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
   }
   // A repeticao de um pedido cuja resposta se perdeu cai no calendario que ele ja criou.
   const marker = input.serviceCollective ? "nexusCollectiveServiceId" : "nexusRequestKey";
+  const metadata = {
+    [marker]: input.requestKey,
+    ...(input.serviceCollective ? { nexusCollectivePageId: input.servicePageId } : {}),
+  };
   const findRepeated = () =>
     prisma.eventType.findFirst({
       where: { teamId: team.id, metadata: { path: [marker], equals: input.requestKey } },
@@ -344,7 +342,7 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
     });
   const repeated = await findRepeated();
   if (repeated) {
-    await updateCalendar(repeated.id, hosts, data);
+    await updateCalendar(repeated.id, hosts, input.serviceCollective ? { ...data, metadata } : data);
     await pruneMembers(team.id);
     return repeated;
   }
@@ -360,7 +358,7 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
           ...data,
           slug,
           locations: [],
-          metadata: { [marker]: input.requestKey },
+          metadata,
           team: { connect: { id: team.id } },
           hosts: { create: hosts },
           webhooks: {

@@ -42,21 +42,27 @@ BEGIN
     AND NOT (nexus_processing_gap(meeting, person) @> tsrange(b."startTime", b."endTime", '[)'))) THEN
     RAISE EXCEPTION 'nexus_time_conflict' USING ERRCODE='23P01';
   END IF;
-  -- Only the operator's pending-to-confirmed flow needs this extra guard.
-  -- Do not constrain ordinary shared seats against each other.
+  -- Internal collective bookings occupy every fixed host even before attendee inserts.
+  -- Ordinary shared seats keep their normal capacity rules.
   IF meeting.status='accepted' AND EXISTS (
     SELECT FROM "Booking" b LEFT JOIN "EventType" t ON t.id=b."eventTypeId"
     WHERE b.id<>meeting.id AND b.status='accepted'
-      AND (meeting.metadata->>'nexusRequestedByOperator'='true' OR b.metadata->>'nexusRequestedByOperator'='true')
-      AND (b."userId"=person OR EXISTS (
+      AND (meeting.metadata->>'nexusRequestedByOperator'='true' OR b.metadata->>'nexusRequestedByOperator'='true'
+        OR t.metadata->>'nexusCollectiveServiceId' IS NOT NULL
+        OR EXISTS (SELECT FROM "EventType" c WHERE c.id=meeting."eventTypeId"
+          AND c.metadata->>'nexusCollectiveServiceId' IS NOT NULL))
+      AND (b."userId"=person OR (t.metadata->>'nexusCollectiveServiceId' IS NOT NULL
+        AND EXISTS (SELECT FROM "Host" h WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=person))
+        OR EXISTS (
         SELECT FROM "Host" h JOIN users u ON u.id=h."userId" JOIN "Attendee" a ON a.email=u.email
         WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=person AND a."bookingId"=b.id))
       AND b."startTime" < ends + make_interval(mins => COALESCE(t."beforeEventBuffer",0))
       AND b."endTime" > starts - make_interval(mins => COALESCE(t."afterEventBuffer",0))
-      AND NOT (nexus_processing_gap(b, person) @> tsrange(starts, ends, '[)'))
-      AND NOT (nexus_processing_gap(meeting, person) @> tsrange(
-        b."startTime" - make_interval(mins => COALESCE(t."beforeEventBuffer",0)),
-        b."endTime" + make_interval(mins => COALESCE(t."afterEventBuffer",0)), '[)'))
+      AND (tsmultirange(tsrange(starts, ends, '[)')) - tsmultirange(nexus_processing_gap(meeting, person)))
+        && (tsmultirange(tsrange(
+          b."startTime" - make_interval(mins => COALESCE(t."beforeEventBuffer",0)),
+          b."endTime" + make_interval(mins => COALESCE(t."afterEventBuffer",0)), '[)'))
+          - tsmultirange(nexus_processing_gap(b, person)))
   ) THEN
     RAISE EXCEPTION 'nexus_time_conflict' USING ERRCODE='23P01';
   END IF;
@@ -77,15 +83,19 @@ BEGIN
     END LOOP;
     PERFORM nexus_check_block_owner(NEW."userId", NEW::"Booking");
     FOR host_id IN SELECT h."userId" FROM "Host" h JOIN users u ON u.id=h."userId"
-      JOIN "Attendee" a ON a.email=u.email AND a."bookingId"=NEW.id
-      WHERE h."eventTypeId"=NEW."eventTypeId" ORDER BY h."userId"
+      JOIN "EventType" t ON t.id=h."eventTypeId"
+      WHERE h."eventTypeId"=NEW."eventTypeId" AND (t.metadata->>'nexusCollectiveServiceId' IS NOT NULL
+        OR EXISTS (SELECT FROM "Attendee" a WHERE a.email=u.email AND a."bookingId"=NEW.id))
+      ORDER BY h."userId"
     LOOP
       PERFORM nexus_check_block_owner(host_id, NEW::"Booking");
     END LOOP;
   ELSE
     PERFORM pg_advisory_xact_lock(19590530, NEW."userId");
     IF EXISTS (SELECT FROM "Booking" b LEFT JOIN "EventType" t ON t.id=b."eventTypeId"
-      WHERE (b."userId" = NEW."userId" OR EXISTS (
+      WHERE (b."userId" = NEW."userId" OR (t.metadata->>'nexusCollectiveServiceId' IS NOT NULL
+        AND EXISTS (SELECT FROM "Host" h WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=NEW."userId"))
+        OR EXISTS (
         SELECT FROM "Host" h JOIN users u ON u.id=h."userId" JOIN "Attendee" a ON a.email=u.email
         WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=NEW."userId" AND a."bookingId"=b.id))
       AND b.status IN ('accepted','pending','awaiting_host')

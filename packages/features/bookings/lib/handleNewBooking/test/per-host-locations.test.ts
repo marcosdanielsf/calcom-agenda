@@ -26,6 +26,8 @@ describe("Per-Host Locations - handleNewBooking", () => {
   setupAndTeardown();
 
   test("collective availability requires both hosts and a service draft closes public access", async () => {
+    const serviceId = "b89a4267-044c-4cc1-99da-6f73d336ffc8";
+    const pageId = "608db71a-05f3-4062-9767-7490499beabb";
     const team = { id: 1, name: "Test team", slug: "test-team" };
     const host = (id: number) =>
       getOrganizer({
@@ -85,11 +87,40 @@ describe("Per-Host Locations - handleNewBooking", () => {
     await expect(EventRepository.getPublicEvent(lookup)).resolves.toMatchObject({ id: 1 });
     await prisma.eventType.update({
       where: { id: 1 },
-      data: { metadata: { nexusCollectiveServiceId: "b89a4267-044c-4cc1-99da-6f73d336ffc8" } },
+      data: { metadata: { nexusCollectiveServiceId: serviceId, nexusCollectivePageId: pageId } },
     });
     await expect(EventRepository.getPublicEvent(lookup)).resolves.toBeNull();
     await expect(getNewBookingHandler()({ bookingData })).rejects.toThrow("event_type_not_found");
     expect(await prisma.booking.count({ where: { eventTypeId: 1 } })).toBe(1);
+    const internalServiceCollective = {
+      eventTypeId: 1,
+      teamId: team.id,
+      serviceId,
+      pageId,
+      hostIds: [first.id, second.id],
+      lengthMinutes: 30,
+    };
+    await expect(
+      getNewBookingHandler()({
+        bookingData,
+        internalServiceCollective,
+        userId: first.id,
+      })
+    ).rejects.toThrow(ErrorCode.FixedHostsUnavailableForBooking);
+    await expect(
+      getNewBookingHandler()({
+        bookingData: {
+          ...bookingData,
+          start: `${dateString}T04:30:00.000Z`,
+          end: `${dateString}T05:00:00.000Z`,
+          noEmail: true,
+        },
+        internalServiceCollective,
+        userId: first.id,
+        skipCalendarSyncTaskCreation: true,
+      })
+    ).resolves.toMatchObject({ eventTypeId: 1, userId: first.id });
+    expect(await prisma.booking.count({ where: { eventTypeId: 1 } })).toBe(2);
   });
 
   describe("Round-Robin with enablePerHostLocations enabled", () => {

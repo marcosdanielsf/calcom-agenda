@@ -8,10 +8,21 @@ import { ZCreateByOwnerInputSchema } from "./createByOwner.schema";
 const mockFindUnique = vi.fn();
 const mockGridRoundRobins = vi.fn();
 const mockFindSeries = vi.fn();
+const mockSeriesLock = vi.fn();
 const mockCreateBooking = vi.fn();
+const mockGridServiceCollectives = vi.fn();
+const mockValidateCollective = vi.fn();
+vi.mock("@calcom/features/bookings/lib/nexusServiceCollective", () => ({
+  gridServiceCollectivesFor: (...args: unknown[]) => mockGridServiceCollectives(...args),
+  validateNexusServiceCollective: (...args: unknown[]) => mockValidateCollective(...args),
+}));
 const mockProfessionalLock = vi.fn(async (_ownerId: number, action: () => Promise<unknown>) => action());
 const mockProfessionalConflict = vi.fn();
 
+vi.mock("@calcom/prisma/withBookingSeriesLock", () => ({
+  withBookingSeriesLock: async (_id: string, run: (acquired: boolean) => Promise<unknown>) =>
+    run((await mockSeriesLock())[0].acquired),
+}));
 vi.mock("@calcom/prisma", () => ({
   prisma: {
     eventType: { findUnique: (...args: unknown[]) => mockFindUnique(...args) },
@@ -74,10 +85,15 @@ const recurringInput = {
 
 describe("createByOwnerHandler", () => {
   beforeEach(() => {
+    mockGridServiceCollectives.mockReset();
+    mockGridServiceCollectives.mockResolvedValue([]);
+    mockValidateCollective.mockReset();
+    mockValidateCollective.mockResolvedValue(undefined);
     mockFindUnique.mockReset();
     mockGridRoundRobins.mockReset();
     mockGridRoundRobins.mockResolvedValue([]);
     mockFindSeries.mockReset();
+    mockSeriesLock.mockReset().mockResolvedValue([{ acquired: true }]);
     mockFindSeries.mockResolvedValue([]);
     mockCreateBooking.mockReset();
     mockCreateBooking.mockResolvedValue({ uid: "abc", id: 99 });
@@ -157,6 +173,34 @@ describe("createByOwnerHandler", () => {
     expect(mockCreateBooking).not.toHaveBeenCalled();
   });
 
+  it("só agenda coletivo interno autorizado e mantém os limites e a disponibilidade", async () => {
+    const serviceId = "b89a4267-044c-4cc1-99da-6f73d336ffc8";
+    const collective = { eventTypeId: 7, teamId: 8, serviceId, hostIds: [20, 21] };
+    mockFindUnique.mockResolvedValue({
+      id: 7,
+      userId: null,
+      teamId: 8,
+      metadata: { nexusCollectiveServiceId: serviceId },
+    });
+    await expect(createByOwnerHandler({ ctx, input })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    mockGridServiceCollectives.mockResolvedValue([collective]);
+    mockValidateCollective.mockRejectedValueOnce(new HttpError({ statusCode: 409, message: "changed" }));
+    await expect(createByOwnerHandler({ ctx, input })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mockCreateBooking).not.toHaveBeenCalled();
+    await expect(createByOwnerHandler({ ctx, input })).resolves.toMatchObject({ id: 99 });
+    expect(mockValidateCollective).toHaveBeenCalledWith(42, collective);
+    expect(mockCreateBooking).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookingMeta: expect.objectContaining({
+          skipAvailabilityCheck: false,
+          skipEventLimitsCheck: false,
+          isOwnerBooking: false,
+          internalServiceCollective: collective,
+        }),
+      })
+    );
+  });
+
   it("recusa calendário coletivo mesmo com resposta de rodízio desatualizada", async () => {
     mockFindUnique.mockResolvedValue({
       ...recurringType,
@@ -205,6 +249,17 @@ describe("createByOwnerHandler", () => {
       createByOwnerHandler({ ctx, input: { ...recurringInput, hostId: 21 } })
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
+    });
+    expect(mockFindSeries).not.toHaveBeenCalled();
+    expect(mockCreateBooking).not.toHaveBeenCalled();
+  });
+
+  it("não inicia nem relê a série ainda em gravação em outra sessão", async () => {
+    mockFindUnique.mockResolvedValue(recurringType);
+    mockSeriesLock.mockResolvedValueOnce([{ acquired: false }]);
+    await expect(createByOwnerHandler({ ctx, input: recurringInput })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "agenda_new_booking_recurrence_unverified",
     });
     expect(mockFindSeries).not.toHaveBeenCalled();
     expect(mockCreateBooking).not.toHaveBeenCalled();
