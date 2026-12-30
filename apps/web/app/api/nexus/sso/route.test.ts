@@ -260,7 +260,7 @@ describe("POST /api/nexus/sso, sucesso", () => {
       bookings: "/bookings/upcoming",
       availability: "/availability",
       apps: "/settings/my-account/calendars",
-      settings: "/settings/my-account/profile",
+      settings: "/settings/my-account/general",
     };
     for (const [dest, route] of Object.entries(map)) {
       const res = await call(await okReq({ dest, theme: "neon" }));
