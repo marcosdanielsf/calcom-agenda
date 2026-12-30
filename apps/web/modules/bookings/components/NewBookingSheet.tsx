@@ -33,6 +33,7 @@ import {
 } from "../lib/newBooking";
 
 type NewBookingSheetProps = {
+  contact?: { name: string; email: string };
   /** Instante inicial sugerido. Null fecha a folha. */
   start: Date | null;
   onClose: () => void;
@@ -47,7 +48,7 @@ type ServiceOption = {
   hosts: HostOption[];
 };
 
-export function NewBookingSheet({ start, onClose }: NewBookingSheetProps) {
+export function NewBookingSheet({ start, contact, onClose }: NewBookingSheetProps) {
   return (
     <Sheet
       open={start !== null}
@@ -55,12 +56,14 @@ export function NewBookingSheet({ start, onClose }: NewBookingSheetProps) {
         if (!open) onClose();
       }}>
       {/* A chave remonta o formulário a cada abertura: estado limpo, horário novo */}
-      {start !== null && <NewBookingForm key={start.toISOString()} start={start} onClose={onClose} />}
+      {start !== null && (
+        <NewBookingForm key={start.toISOString()} start={start} contact={contact} onClose={onClose} />
+      )}
     </Sheet>
   );
 }
 
-function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }) {
+function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { start: Date }) {
   const { t, i18n } = useLocale();
   const { timezone } = useTimePreferences();
   const user = useMeQuery().data;
@@ -90,8 +93,8 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
   const [hostId, setHostId] = useState<number | null>(null);
   const [date, setDate] = useState(initial.date);
   const [time, setTime] = useState(initial.time);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [name, setName] = useState(contact?.name ?? "");
+  const [email, setEmail] = useState(contact?.email ?? "");
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [notifyAttendee, setNotifyAttendee] = useState(true);
@@ -311,6 +314,7 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
             autoComplete="off"
             value={email}
             data-testid="new-booking-email"
+            readOnly={Boolean(contact)}
             onChange={(event) => setEmail(event.target.value)}
           />
           <TextField

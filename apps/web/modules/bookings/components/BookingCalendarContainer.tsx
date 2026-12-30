@@ -19,7 +19,7 @@ import { useCalendarAutoSelector } from "~/bookings/hooks/useCalendarAutoSelecto
 import { useCalendarRange } from "~/bookings/hooks/useCalendarRange";
 import { useFacetedUniqueValues } from "~/bookings/hooks/useFacetedUniqueValues";
 import { DataTableFilters } from "~/data-table/components/filters";
-import { useNexusShell } from "~/shell/NexusShell";
+import { type BookingContact, useNexusShell } from "~/shell/NexusShell";
 import { buildFilterColumns, getFilterColumnVisibility } from "../columns/filterColumns";
 import {
   CALENDAR_RANGES,
@@ -94,6 +94,7 @@ function BookingCalendarInner({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { range, setRange, anchor, setAnchor, window: rangeWindow, userWeekStart } = calendarRange;
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
+  const [contact, setContact] = useState<BookingContact | undefined>();
   const { kind, setKind, includesPersonal } = useBookingFilters();
   const [editing, setEditing] = useState<{ owner: number; value: Date | Block } | null>(null);
   const blockQuery = usePersonalTimeBlocks(
@@ -194,9 +195,10 @@ function BookingCalendarInner({
           filtersOpen={filtersOpen}
           toggleFilters={() => setFiltersOpen(!filtersOpen)}
           bookingsV3Enabled={bookingsV3Enabled}
-          createBooking={() =>
-            setNewBookingStart(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }))
-          }
+          createBooking={(chosen) => {
+            setContact(chosen);
+            setNewBookingStart(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }));
+          }}
           createBlock={
             blockQuery.data?.canCreate && personal
               ? () => openBlock(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }))
@@ -322,7 +324,14 @@ function BookingCalendarInner({
           )}
         </div>
       </div>
-      <NewBookingSheet start={newBookingStart} onClose={() => setNewBookingStart(null)} />
+      <NewBookingSheet
+        start={newBookingStart}
+        contact={contact}
+        onClose={() => {
+          setNewBookingStart(null);
+          setContact(undefined);
+        }}
+      />
       {editing && user?.id === editing.owner && (
         <TimeBlockEditor
           owner={editing.owner}

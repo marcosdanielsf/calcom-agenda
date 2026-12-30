@@ -15,7 +15,8 @@ const NexusShellContext = createContext(false);
 type NexusTheme = "light" | "dark";
 type ParentTheme = { theme: NexusTheme; requestSignature: string };
 const NexusThemeContext = createContext<NexusTheme | null>(null);
-const NexusContactBookingContext = createContext<(() => void) | null>(null);
+export type BookingContact = { name: string; email: string };
+const NexusContactBookingContext = createContext<string | null>(null);
 type SchedulePreview = { savedAt: number; content: ReactNode };
 const SchedulePreviewContext = createContext<{ current: SchedulePreview | null } | null>(null);
 export const useSchedulePreview = () => useContext(SchedulePreviewContext);
@@ -228,14 +229,7 @@ export function NexusShellProvider({
     <NexusShellContext.Provider value={active}>
       <NexusThemeContext.Provider value={active ? theme : null}>
         {active && <span hidden data-nexus-shell="true" data-nexus-theme={theme} />}
-        <NexusContactBookingContext.Provider
-          value={
-            canRequestContactBooking
-              ? () => {
-                  window.parent.postMessage({ type: "nexus:contact-booking" }, contactBookingOrigin);
-                }
-              : null
-          }>
+        <NexusContactBookingContext.Provider value={canRequestContactBooking ? contactBookingOrigin : null}>
           <SchedulePreviewContext.Provider value={active ? schedules : null}>
             {active && preview && <div data-nexus-schedules-preview="true">{preview.content}</div>}
             <div style={{ display: active && preview ? "none" : "contents" }}>{children}</div>
@@ -248,4 +242,34 @@ export function NexusShellProvider({
 
 export const useNexusShell = () => useContext(NexusShellContext);
 export const useNexusTheme = () => useContext(NexusThemeContext);
-export const useNexusContactBooking = () => useContext(NexusContactBookingContext);
+export function useNexusContactBooking(onPick?: (contact: BookingContact) => void) {
+  const origin = useContext(NexusContactBookingContext);
+  const pending = useRef<MessagePort | null>(null);
+  useEffect(
+    () => () => {
+      pending.current?.close();
+      pending.current = null;
+    },
+    [origin]
+  );
+  if (!origin) return null;
+  return () => {
+    const request = { type: "nexus:contact-booking" };
+    if (!onPick || typeof MessageChannel === "undefined") {
+      window.parent.postMessage(request, origin);
+      return;
+    }
+    pending.current?.close();
+    const { port1, port2 } = new MessageChannel();
+    pending.current = port1;
+    port1.onmessage = ({ data }) => {
+      if (pending.current !== port1) return;
+      port1.close();
+      pending.current = null;
+      if (typeof data?.name === "string" && typeof data.email === "string" && data.email.trim()) {
+        onPick({ name: data.name.trim(), email: data.email.trim() });
+      }
+    };
+    window.parent.postMessage(request, origin, [port2]);
+  };
+}
