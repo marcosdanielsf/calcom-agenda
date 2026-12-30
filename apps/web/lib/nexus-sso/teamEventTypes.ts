@@ -90,15 +90,56 @@ export const WEBHOOK_TRIGGERS = [
   WebhookTriggerEvents.BOOKING_REJECTED,
   WebhookTriggerEvents.BOOKING_RESCHEDULED,
   WebhookTriggerEvents.BOOKING_CANCELLED,
+  WebhookTriggerEvents.BOOKING_NO_SHOW_UPDATED,
   WebhookTriggerEvents.BOOKING_PAYMENT_INITIATED,
 ];
+
+const attendance = WebhookTriggerEvents.BOOKING_NO_SHOW_UPDATED;
+const plainSubscription = {
+  active: true,
+  teamId: null,
+  appId: null,
+  platform: false,
+  platformOAuthClientId: null,
+  payloadTemplate: null,
+};
+
+/** Existing team calendars only use the event-type subscription, never a host's personal one. */
+export async function prepareAttendanceWebhook(scope: Scope, ownerId: number, eventTypeId?: number) {
+  const team = { slug: teamSlugFor(scope), parentId: null };
+  const ownership = { OR: [{ userId: ownerId, teamId: null }, { team }] };
+  const type = eventTypeId
+    ? await prisma.eventType.findFirst({
+        where: { id: eventTypeId, ...ownership },
+        select: { teamId: true },
+      })
+    : null;
+  if (eventTypeId && !type) return false;
+  const where = {
+    ...webhookFor(scope),
+    ...plainSubscription,
+    OR: [
+      ...(type?.teamId ? [] : [{ userId: ownerId, eventTypeId: null }]),
+      { eventTypeId: eventTypeId ?? { not: null }, eventType: ownership },
+    ],
+    eventTriggers: { hasEvery: [WebhookTriggerEvents.BOOKING_CREATED, WebhookTriggerEvents.BOOKING_CANCELLED] },
+  };
+  await prisma.webhook.updateMany({
+    where: { ...where, NOT: { eventTriggers: { has: attendance } } },
+    data: { eventTriggers: { push: attendance } },
+  });
+  if (!eventTypeId) return true;
+  return Boolean(await prisma.webhook.findFirst({
+    where: { ...where, AND: { eventTriggers: { has: attendance } } },
+    select: { id: true },
+  }));
+}
 
 /** Upgrade only a live subscription owned by this account, never a manually disabled or unrelated one. */
 export async function preparePendingWebhook(scope: Scope, ownerId: number, eventTypeId: number) {
   const where = {
     ...webhookFor(scope),
-    active: true,
-    teamId: null,
+    ...plainSubscription,
     OR: [
       { userId: ownerId, eventTypeId: null },
       { eventTypeId, eventType: { userId: ownerId, teamId: null } },
@@ -112,13 +153,15 @@ export async function preparePendingWebhook(scope: Scope, ownerId: number, event
     },
   };
   const rejected = WebhookTriggerEvents.BOOKING_REJECTED;
-  await prisma.webhook.updateMany({
-    where: { ...where, NOT: { eventTriggers: { has: rejected } } },
-    data: { eventTriggers: { push: rejected } },
-  });
+  for (const trigger of [rejected, attendance]) {
+    await prisma.webhook.updateMany({
+      where: { ...where, NOT: { eventTriggers: { has: trigger } } },
+      data: { eventTriggers: { push: trigger } },
+    });
+  }
   return Boolean(
     await prisma.webhook.findFirst({
-      where: { ...where, AND: { eventTriggers: { has: rejected } } },
+      where: { ...where, AND: { eventTriggers: { hasEvery: [rejected, attendance] } } },
       select: { id: true },
     })
   );

@@ -577,6 +577,7 @@ describe("agenda da IA", () => {
     expect(await runNexusAgendaIaOp(OWNER, input, d)).toEqual({ uid: atendido.uid, noShow: true });
     expect(d.markAttendance).toHaveBeenCalledWith({
       ownerId: OWNER,
+      eventTypeId: atendido.eventTypeId,
       uid: atendido.uid,
       email: "ana@example.com",
       noShow: true,

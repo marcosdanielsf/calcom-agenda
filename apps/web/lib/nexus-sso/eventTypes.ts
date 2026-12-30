@@ -138,25 +138,7 @@ export async function ensureNexusEventTypeWebhook(
   eventTypeId: number,
   webhook: { subscriberUrl: string; secret: string }
 ): Promise<void> {
-  const base = webhook.subscriberUrl.split("?")[0];
-  const existing = await prisma.webhook.findMany({
-    where: { eventTypeId, subscriberUrl: { startsWith: base } },
-    select: { id: true },
-    orderBy: { id: "asc" },
-  });
-  const data = { ...webhook, active: true, eventTriggers: WEBHOOK_TRIGGERS };
-  if (existing.length > 0) {
-    await prisma.webhook.update({ where: { id: existing[0].id }, data });
-    // Webhook nao tem unique por tipo e destino: duas chamadas ao mesmo tempo podem ter criado dois.
-    // Sobrando um por destino, a reserva nao avisa o Nexus duas vezes.
-    if (existing.length > 1) {
-      await prisma.webhook.deleteMany({ where: { id: { in: existing.slice(1).map((w) => w.id) } } });
-    }
-    return;
-  }
-  await prisma.webhook.create({
-    data: { ...data, id: randomUUID(), eventType: { connect: { id: eventTypeId } } },
-  });
+  await ensureSubscription({ eventTypeId }, webhook);
 }
 
 /**
@@ -172,21 +154,47 @@ export async function ensureNexusUserWebhook(
   userId: number,
   webhook: { subscriberUrl: string; secret: string }
 ): Promise<void> {
+  await ensureSubscription({ userId, eventTypeId: null }, webhook);
+}
+
+async function ensureSubscription(
+  target: { userId: number; eventTypeId: null } | { eventTypeId: number },
+  webhook: { subscriberUrl: string; secret: string }
+) {
   const base = webhook.subscriberUrl.split("?")[0];
+  const where = {
+    ...target,
+    teamId: null,
+    appId: null,
+    platform: false,
+    platformOAuthClientId: null,
+    payloadTemplate: null,
+    OR: [{ subscriberUrl: base }, { subscriberUrl: { startsWith: `${base}?` } }],
+  };
   const existing = await prisma.webhook.findMany({
-    where: { userId, eventTypeId: null, teamId: null, subscriberUrl: { startsWith: base } },
-    select: { id: true },
+    where,
+    select: { id: true, active: true, eventTriggers: true },
     orderBy: { id: "asc" },
   });
-  const data = { ...webhook, active: true, eventTriggers: WEBHOOK_TRIGGERS };
-  if (existing.length > 0) {
-    await prisma.webhook.update({ where: { id: existing[0].id }, data });
-    if (existing.length > 1) {
-      await prisma.webhook.deleteMany({ where: { id: { in: existing.slice(1).map((w) => w.id) } } });
-    }
+  if (!existing.length) {
+    await prisma.webhook.create({
+      data: { ...target, ...webhook, active: true, eventTriggers: WEBHOOK_TRIGGERS, id: randomUUID() },
+    });
     return;
   }
-  await prisma.webhook.create({ data: { ...data, id: randomUUID(), user: { connect: { id: userId } } } });
+  // An inactive row is a deliberate opt-out, including when disabled between read and update.
+  const [first, ...duplicates] = existing.filter((row) => row.active);
+  if (!first) return;
+  const eventTriggers = Array.from(new Set([...WEBHOOK_TRIGGERS, ...first.eventTriggers]));
+  const updated = await prisma.webhook.updateMany({
+    where: { ...where, id: first.id, active: true },
+    data: { ...webhook, eventTriggers },
+  });
+  if (updated.count && duplicates.length) {
+    await prisma.webhook.deleteMany({
+      where: { ...where, active: true, id: { in: duplicates.map((row) => row.id) } },
+    });
+  }
 }
 
 // A Agenda ordena por `position` decrescente; no Nexus a ordem 0 vem primeiro.

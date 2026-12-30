@@ -9,7 +9,7 @@ import {
   resolveNexusUser,
 } from "@lib/nexus-sso/provision";
 import { ensureNexusUserWebhook } from "@lib/nexus-sso/eventTypes";
-import { teamSlugFor, webhookFor } from "@lib/nexus-sso/teamEventTypes";
+import { prepareAttendanceWebhook, teamSlugFor, webhookFor } from "@lib/nexus-sso/teamEventTypes";
 import { ensureTeamMembershipOnLogin, type TeamMembershipDeps } from "@lib/nexus-sso/teamMembershipOnLogin";
 import { buildSessionCookie } from "@lib/nexus-sso/session";
 import { importNexusPublicKey, verifyNexusToken } from "@lib/nexus-sso/verifyToken";
@@ -105,6 +105,7 @@ async function handler(req: NextRequest) {
   if (claims.scope) {
     try {
       await ensureNexusUserWebhook(user.id, webhookFor(claims.scope));
+      await prepareAttendanceWebhook(claims.scope, user.id);
     } catch {
       log.error("nao garantiu o webhook da conta", {
         userId: user.id,

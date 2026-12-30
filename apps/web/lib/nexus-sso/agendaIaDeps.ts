@@ -475,6 +475,10 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
       }
     },
     async markAttendance(input) {
+      const { prepareAttendanceWebhook } = await import("./teamEventTypes");
+      if (!scope || !input.eventTypeId || !(await prepareAttendanceWebhook(scope, input.ownerId, input.eventTypeId))) {
+        throw new NexusAgendaIaError("calendar_unavailable", 503);
+      }
       const { default: handleMarkNoShow } = await import("@calcom/features/handleMarkNoShow");
       const result = await handleMarkNoShow({
         bookingUid: input.uid,

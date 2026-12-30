@@ -203,6 +203,7 @@ export interface AgendaIaDeps {
   /** Marca a falta do participante pelo mesmo servico da tela; devolve o valor gravado, ou null quando nao gravou. */
   markAttendance(input: {
     ownerId: number;
+    eventTypeId: number | null;
     uid: string;
     email: string;
     noShow: boolean;
@@ -518,6 +519,7 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
         throw new NexusAgendaIaError("failed", 400);
       const saved = await deps.markAttendance({
         ownerId,
+        eventTypeId: current.eventTypeId,
         uid: input.uid,
         email: current.attendee.email,
         noShow: input.noShow,
