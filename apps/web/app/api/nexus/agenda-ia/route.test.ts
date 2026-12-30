@@ -1,9 +1,9 @@
 // @vitest-environment node
 // Atualizado: 2026-12-02 15:16 BRT. Contrato HTTP real do retorno clínico correlacionado.
 
+import type { ClinicalReturnBooking, ClinicalReturnDeps } from "@lib/nexus-sso/clinicalReturn";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClinicalReturnBooking, ClinicalReturnDeps } from "@lib/nexus-sso/clinicalReturn";
 
 const mocks = vi.hoisted(() => ({
   claims: {
@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
     workspaceKey: "location-1",
   } as Record<string, unknown>,
   clinicalDeps: null as ClinicalReturnDeps | null,
+  agendaDeps: vi.fn(),
+  decideBooking: vi.fn(),
+  consumeJti: vi.fn(),
 }));
 
 vi.mock("@calcom/lib/checkRateLimitAndThrowError", () => ({ checkRateLimitAndThrowError: vi.fn() }));
@@ -24,12 +27,12 @@ vi.mock("@calcom/lib/logger", () => ({
 }));
 vi.mock("@calcom/lib/nexus-booking/server", () => ({ usesNexusBooking: () => false }));
 vi.mock("@lib/nexus-sso/agendaIaDeps", () => ({
-  createAgendaIaDeps: vi.fn(),
+  createAgendaIaDeps: mocks.agendaDeps,
   createCommonAppointmentDeps: vi.fn(),
   createClinicalReturnDeps: () => mocks.clinicalDeps,
 }));
 vi.mock("@lib/nexus-sso/provision", () => ({
-  consumeJti: vi.fn(),
+  consumeJti: mocks.consumeJti,
   resolveNexusUser: vi.fn(async () => ({ id: 71 })),
   NexusSsoEmailConflictError: class NexusSsoEmailConflictError extends Error {},
   NexusSsoJtiReusedError: class NexusSsoJtiReusedError extends Error {},
@@ -100,6 +103,9 @@ async function call(body: unknown) {
 }
 
 beforeEach(() => {
+  mocks.consumeJti.mockClear();
+  mocks.agendaDeps.mockReset().mockReturnValue({ decideBooking: mocks.decideBooking });
+  mocks.decideBooking.mockReset().mockResolvedValue({ uid: "booking-uid-12345678", status: "accepted" });
   vi.stubEnv("NEXUS_AGENDA_SSO_PUBLIC_KEY", "public-key");
   mocks.clinicalDeps = deps();
   mocks.claims = {
@@ -111,6 +117,28 @@ beforeEach(() => {
     tenantId: "tenant-1",
     workspaceKey: "location-1",
   };
+});
+
+describe("POST /api/nexus/agenda-ia, decisão do operador", () => {
+  const body = { op: "decide", uid: "booking-uid-12345678", decision: "confirm" };
+
+  it("resolve proprietário e subconta dos claims verificados", async () => {
+    mocks.claims.sub = "nexus-user-1:location-1";
+    const response = await call(body);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ uid: body.uid, status: "accepted" });
+    expect(mocks.agendaDeps).toHaveBeenCalledWith({ tenantId: "tenant-1", workspaceKey: "location-1" });
+    expect(mocks.decideBooking).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerId: 71, uid: body.uid, decision: "confirm" })
+    );
+  });
+
+  it("rejeita subconta inconsistente antes do JTI e não aceita proprietário no corpo", async () => {
+    expect((await call(body)).status).toBe(401);
+    expect((await call({ ...body, ownerId: 7 })).status).toBe(400);
+    expect(mocks.consumeJti).not.toHaveBeenCalled();
+    expect(mocks.decideBooking).not.toHaveBeenCalled();
+  });
 });
 
 afterEach(() => vi.unstubAllEnvs());

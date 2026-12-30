@@ -4679,6 +4679,8 @@
   "agenda_google_busy": "Ocupado no Google",
   "agenda_new_booking": "Novo agendamento",
   "agenda_new_booking_service": "Serviço",
+  "agenda_new_booking_host": "Responsável",
+  "agenda_new_booking_host_unavailable": "Escolha um responsável disponível para este serviço.",
   "agenda_new_booking_start_time": "Início",
   "agenda_new_booking_duration": "Duração (minutos)",
   "agenda_new_booking_client_name": "Nome do cliente",

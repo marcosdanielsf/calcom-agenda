@@ -506,6 +506,7 @@ async function handler(
     skipEventLimitsCheck = false,
     skipCalendarSyncTaskCreation = false,
     isOwnerBooking = false,
+    expectedOrganizer,
     allowCustomLength = false,
     customTitle,
     forceUnconfirmed = false,
@@ -681,6 +682,19 @@ async function handler(
     bookerEmail,
   });
   const { userReschedulingIsOwner } = confirmationFlags;
+  if (
+    expectedOrganizer &&
+    (skipAvailabilityCheck ||
+      eventType.teamId !== expectedOrganizer.teamId ||
+      eventType.schedulingType !== SchedulingType.ROUND_ROBIN ||
+      eventType.assignAllTeamMembers ||
+      eventType.assignRRMembersUsingSegment ||
+      eventType.seatsPerTimeSlot ||
+      eventType.hosts.some((host) => host.isFixed || host.groupId) ||
+      !eventType.hosts.some((host) => host.user.id === expectedOrganizer.id))
+  ) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+  }
   // Atualizado: 2026-12-06 05:59 BRT. Pix do Nexus segura inclusive criação/remarcação pelo dono.
   const requiresNexusPayment = eventType.metadata?.requiresBookingPayment === true;
   if (
@@ -748,6 +762,9 @@ async function handler(
     });
 
     if (existingBooking) {
+      if (expectedOrganizer && existingBooking.userId !== expectedOrganizer.id) {
+        throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+      }
       const hasPayments = existingBooking.payment.length > 0;
       const isPaidBooking = existingBooking.paid || !hasPayments;
 
@@ -1019,7 +1036,13 @@ async function handler(
         } else {
           availableUsers = [...qualifiedRRUsers, ...fixedUsers] as IsFixedAwareUser[];
         }
-      } catch {
+      } catch (error) {
+        if (expectedOrganizer) {
+          if (error instanceof Error && error.message === ErrorCode.NoAvailableUsersFound) {
+            throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+          }
+          throw error;
+        }
         if (additionalFallbackRRUsers.length) {
           tracingLogger.debug(
             "Qualified users not available, check for fallback users",
@@ -1226,6 +1249,9 @@ async function handler(
   const organizerUser = reqBody.teamMemberEmail
     ? (users.find((user) => user.email === reqBody.teamMemberEmail) ?? users[0])
     : users[0];
+  if (expectedOrganizer && organizerUser?.id !== expectedOrganizer.id) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+  }
   if (isInternalSeries && organizerUser?.id !== userId) {
     throw new HttpError({ statusCode: 400, message: "agenda_new_booking_recurrence_unavailable" });
   }

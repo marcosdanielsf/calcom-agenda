@@ -11,13 +11,32 @@ CREATE TABLE "NexusTimeBlock" (
 CREATE INDEX "NexusTimeBlock_userId_endTime_idx" ON "NexusTimeBlock" ("userId", "endTime");
 
 -- Serialize the two writers on a dedicated key, independent of the clinical booking lock.
-CREATE FUNCTION nexus_check_block_owner(person INTEGER, starts TIMESTAMP, ends TIMESTAMP)
+CREATE FUNCTION nexus_check_block_owner(person INTEGER, meeting "Booking")
 RETURNS void LANGUAGE plpgsql AS $$
+DECLARE starts TIMESTAMP;
+DECLARE ends TIMESTAMP;
 BEGIN
   IF person IS NULL THEN RETURN; END IF;
   PERFORM pg_advisory_xact_lock(19590530, person);
+  SELECT meeting."startTime" - make_interval(mins => COALESCE(t."beforeEventBuffer",0)),
+         meeting."endTime" + make_interval(mins => COALESCE(t."afterEventBuffer",0))
+    INTO starts, ends FROM (VALUES (1)) AS seed(n) LEFT JOIN "EventType" t ON t.id=meeting."eventTypeId";
   IF EXISTS (SELECT FROM "NexusTimeBlock" b WHERE b."userId" = person
     AND b."startTime" < ends AND b."endTime" > starts) THEN
+    RAISE EXCEPTION 'nexus_time_conflict' USING ERRCODE='23P01';
+  END IF;
+  -- Only the operator's pending-to-confirmed flow needs this extra guard.
+  -- Do not constrain ordinary shared seats against each other.
+  IF meeting.status='accepted' AND EXISTS (
+    SELECT FROM "Booking" b LEFT JOIN "EventType" t ON t.id=b."eventTypeId"
+    WHERE b.id<>meeting.id AND b.status='accepted'
+      AND (meeting.metadata->>'nexusRequestedByOperator'='true' OR b.metadata->>'nexusRequestedByOperator'='true')
+      AND (b."userId"=person OR EXISTS (
+        SELECT FROM "Host" h JOIN users u ON u.id=h."userId" JOIN "Attendee" a ON a.email=u.email
+        WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=person AND a."bookingId"=b.id))
+      AND b."startTime" < ends + make_interval(mins => COALESCE(t."beforeEventBuffer",0))
+      AND b."endTime" > starts - make_interval(mins => COALESCE(t."afterEventBuffer",0))
+  ) THEN
     RAISE EXCEPTION 'nexus_time_conflict' USING ERRCODE='23P01';
   END IF;
 END $$;
@@ -35,20 +54,22 @@ BEGIN
     LOOP
       PERFORM pg_advisory_xact_lock(19590530, host_id);
     END LOOP;
-    PERFORM nexus_check_block_owner(NEW."userId", NEW."startTime", NEW."endTime");
+    PERFORM nexus_check_block_owner(NEW."userId", NEW::"Booking");
     FOR host_id IN SELECT h."userId" FROM "Host" h JOIN users u ON u.id=h."userId"
       JOIN "Attendee" a ON a.email=u.email AND a."bookingId"=NEW.id
       WHERE h."eventTypeId"=NEW."eventTypeId" ORDER BY h."userId"
     LOOP
-      PERFORM nexus_check_block_owner(host_id, NEW."startTime", NEW."endTime");
+      PERFORM nexus_check_block_owner(host_id, NEW::"Booking");
     END LOOP;
   ELSE
     PERFORM pg_advisory_xact_lock(19590530, NEW."userId");
-    IF EXISTS (SELECT FROM "Booking" b WHERE (b."userId" = NEW."userId" OR EXISTS (
+    IF EXISTS (SELECT FROM "Booking" b LEFT JOIN "EventType" t ON t.id=b."eventTypeId"
+      WHERE (b."userId" = NEW."userId" OR EXISTS (
         SELECT FROM "Host" h JOIN users u ON u.id=h."userId" JOIN "Attendee" a ON a.email=u.email
         WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=NEW."userId" AND a."bookingId"=b.id))
       AND b.status IN ('accepted','pending','awaiting_host')
-      AND b."startTime" < NEW."endTime" AND b."endTime" > NEW."startTime")
+      AND b."startTime" < NEW."endTime" + make_interval(mins => COALESCE(t."beforeEventBuffer",0))
+      AND b."endTime" > NEW."startTime" - make_interval(mins => COALESCE(t."afterEventBuffer",0)))
       OR EXISTS (SELECT FROM "NexusTimeBlock" b WHERE b."userId" = NEW."userId" AND b.id <> NEW.id
       AND b."startTime" < NEW."endTime" AND b."endTime" > NEW."startTime") THEN
       RAISE EXCEPTION 'nexus_time_conflict' USING ERRCODE='23P01';
@@ -72,7 +93,7 @@ BEGIN
   FOR host_id IN SELECT h."userId" FROM "Host" h JOIN users u ON u.id=h."userId"
     WHERE h."eventTypeId"=meeting."eventTypeId" AND u.email=NEW.email ORDER BY h."userId"
   LOOP
-    PERFORM nexus_check_block_owner(host_id, meeting."startTime", meeting."endTime");
+    PERFORM nexus_check_block_owner(host_id, meeting);
   END LOOP;
   RETURN NEW;
 END $$;

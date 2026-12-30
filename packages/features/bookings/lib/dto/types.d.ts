@@ -48,6 +48,8 @@ export type PlatformParams = {
 
 export type CreateBookingMeta = {
   userId?: number;
+  /** Identidade já autorizada no servidor para a criação pela grade. */
+  expectedOrganizer?: { id: number; teamId: number };
   userUuid?: string;
   // These used to come from headers but now we're passing them as params
   hostname?: string;

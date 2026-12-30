@@ -5,6 +5,7 @@ import { z } from "zod";
 export const ZCreateByOwnerInputSchema = z
   .object({
     eventTypeId: z.number().int().positive(),
+    hostId: z.number().int().positive().optional(),
     start: z.string().datetime({ offset: true }),
     end: z.string().datetime({ offset: true }),
     timeZone: timeZoneSchema,

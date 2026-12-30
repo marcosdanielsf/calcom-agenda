@@ -2,6 +2,7 @@
 // Ligacao real das operacoes da IA com o cal.com (slots, reserva, cancelamento, Prisma).
 // Imports tardios: carregar o servico de reserva no topo puxaria a cadeia inteira de apps.
 
+import process from "node:process";
 import dayjs from "@calcom/dayjs";
 import {
   clinicalMappedIndividualOwner,
@@ -12,13 +13,106 @@ import {
 import { extractBaseEmail } from "@calcom/lib/extract-base-email";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
+import type { WebhookTriggerEvents } from "@calcom/prisma/enums";
 import type { AgendaIaBooking, AgendaIaDeps } from "./agendaIa";
-import { NexusAgendaIaError, PLACEHOLDER_DOMAIN } from "./agendaIa";
+import { NexusAgendaIaError, PLACEHOLDER_DOMAIN, requireOwnerFree } from "./agendaIa";
 import type { ClinicalReturnBooking, ClinicalReturnDeps } from "./clinicalReturn";
 import type { CommonAppointmentBooking, CommonAppointmentDeps } from "./commonAppointment";
 
-export function createAgendaIaDeps(): AgendaIaDeps {
-  return {
+type DecisionScope = { tenantId: string; workspaceKey: string };
+
+const decisionSelect = {
+  recurringEventId: true,
+  rescheduled: true,
+  paid: true,
+  payment: { select: { id: true }, take: 1 },
+  eventType: {
+    select: {
+      userId: true,
+      teamId: true,
+      parentId: true,
+      schedulingType: true,
+      seatsPerTimeSlot: true,
+      price: true,
+      metadata: true,
+    },
+  },
+} satisfies Prisma.BookingSelect;
+
+// Enable only after validating the authenticated task runner and signed delivery.
+function decisionDeliveryReady() {
+  return process.env.NEXUS_AGENDA_DECISIONS_ENABLED === "1" && Boolean(process.env.CRON_SECRET?.trim());
+}
+
+function decisionEligible(
+  row: Prisma.BookingGetPayload<{ select: typeof decisionSelect }> & { metadata: Prisma.JsonValue },
+  ownerId: number
+) {
+  const metadata = jsonObject(row.metadata);
+  const type = row.eventType;
+  const typeMetadata = jsonObject(type?.metadata);
+  const paymentApps = Object.values(jsonObject(typeMetadata?.apps) ?? {}).some((value) => {
+    const app = jsonObject(value);
+    return !!app?.enabled && Number(app.price) > 0;
+  });
+  return (
+    metadata?.nexusRequestedByOperator === "true" &&
+    !metadata.nexusClinicalReturnCorrelation &&
+    !metadata.requiresBookingPayment &&
+    !row.recurringEventId &&
+    !row.rescheduled &&
+    !row.paid &&
+    row.payment.length === 0 &&
+    type?.userId === ownerId &&
+    type.teamId === null &&
+    type.parentId === null &&
+    type.schedulingType === null &&
+    type.seatsPerTimeSlot === null &&
+    type.price === 0 &&
+    !typeMetadata?.requiresBookingPayment &&
+    !paymentApps
+  );
+}
+
+function jsonObject(value?: Prisma.JsonValue): Prisma.JsonObject | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+
+async function scopedDecisionWebhook(
+  client: Pick<Prisma.TransactionClient, "webhook">,
+  scope: DecisionScope,
+  ownerId: number,
+  eventTypeId: number,
+  triggers: WebhookTriggerEvents[]
+) {
+  const { webhookFor, NexusTeamWebhookUnconfiguredError } = await import("./teamEventTypes");
+  try {
+    return await client.webhook.findFirst({
+      where: {
+        ...webhookFor(scope),
+        active: true,
+        teamId: null,
+        appId: null,
+        platform: false,
+        platformOAuthClientId: null,
+        payloadTemplate: null,
+        eventTriggers: { hasEvery: triggers },
+        OR: [
+          { userId: ownerId, eventTypeId: null },
+          { eventTypeId, eventType: { userId: ownerId, teamId: null } },
+        ],
+      },
+      orderBy: [{ eventTypeId: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+      select: { id: true, subscriberUrl: true, appId: true, payloadTemplate: true, version: true },
+    });
+  } catch (error) {
+    if (error instanceof NexusTeamWebhookUnconfiguredError) return null;
+    throw error;
+  }
+}
+
+export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
+  const deps: AgendaIaDeps = {
     async eventTypeOwner(eventTypeId) {
       const row = await prisma.eventType.findUnique({ where: { id: eventTypeId }, select: { userId: true } });
       return row?.userId ?? null;
@@ -45,7 +139,8 @@ export function createAgendaIaDeps(): AgendaIaDeps {
         },
       });
       if (!row) return null;
-      const hasLimit = (value: unknown) => !!value && typeof value === "object" && Object.keys(value).length > 0;
+      const hasLimit = (value: unknown) =>
+        !!value && typeof value === "object" && Object.keys(value).length > 0;
       return {
         disableGuests: row.disableGuests,
         ownerEmail: row.owner?.email ?? null,
@@ -75,7 +170,9 @@ export function createAgendaIaDeps(): AgendaIaDeps {
         emails: emails.map(base),
       });
       const verified = new Set(
-        users.filter((u) => u.requiresBookerEmailVerification === true).map((u) => base(u.matchedEmail ?? u.email))
+        users
+          .filter((u) => u.requiresBookerEmailVerification === true)
+          .map((u) => base(u.matchedEmail ?? u.email))
       );
       return emails.filter((email) => blocked.has(base(email)) || verified.has(base(email)));
     },
@@ -127,7 +224,9 @@ export function createAgendaIaDeps(): AgendaIaDeps {
         silentlyHandleCalendarFailures: false,
         mode: "booking",
       });
-      return busy.some((b) => new Date(b.start) < input.end && new Date(b.end) > input.start) ? "busy" : "free";
+      return busy.some((b) => new Date(b.start) < input.end && new Date(b.end) > input.start)
+        ? "busy"
+        : "free";
     },
     withProfessionalLock: withProfessionalBookingLock,
     hasProfessionalConflict: hasProfessionalBookingConflict,
@@ -207,6 +306,118 @@ export function createAgendaIaDeps(): AgendaIaDeps {
       }
       return { success: !!result.success };
     },
+    async decideBooking({ ownerId, uid, decision, now }) {
+      if (!scope || !decisionDeliveryReady())
+        throw new NexusAgendaIaError("booking_decision_unavailable", 409);
+      const status = decision === "confirm" ? "ACCEPTED" : "REJECTED";
+      const triggerEvent = decision === "confirm" ? "BOOKING_CREATED" : "BOOKING_REJECTED";
+      return prisma.$transaction(
+        async (tx) => {
+          if (decision === "confirm") {
+            // Keep the same owner lock as the booking-write trigger; take it before reading the booking.
+            await tx.$queryRaw`SELECT pg_advisory_xact_lock(19590530, ${ownerId}::integer)::text`;
+          }
+          const where = { uid, userId: ownerId };
+          const row = await tx.booking.findFirst({
+            where,
+            select: {
+              ...decisionSelect,
+              id: true,
+              updatedAt: true,
+              status: true,
+              eventTypeId: true,
+              title: true,
+              startTime: true,
+              endTime: true,
+              location: true,
+              metadata: true,
+              attendees: {
+                select: { name: true, email: true, phoneNumber: true, timeZone: true },
+                orderBy: { id: "asc" },
+                take: 1,
+              },
+              user: { select: { name: true } },
+            },
+          });
+          if (!row) throw new NexusAgendaIaError("not_found", 404);
+          const metadata = jsonObject(row.metadata);
+          const result = {
+            uid,
+            status: status === "ACCEPTED" ? ("accepted" as const) : ("rejected" as const),
+          };
+          if (row.status === status && metadata?.nexusOperatorDecision === decision) return result;
+          if (
+            !row.eventTypeId ||
+            row.status !== "PENDING" ||
+            row.startTime <= now ||
+            !row.attendees.length ||
+            !decisionEligible(row, ownerId)
+          )
+            throw new NexusAgendaIaError("booking_decision_unavailable", 409);
+
+          if (decision === "confirm") {
+            await requireOwnerFree(deps, {
+              ownerId,
+              eventTypeId: row.eventTypeId,
+              start: row.startTime,
+              end: row.endTime,
+              excludeUid: uid,
+            });
+          }
+          const webhook = await scopedDecisionWebhook(tx, scope, ownerId, row.eventTypeId, [triggerEvent]);
+          if (!webhook) throw new NexusAgendaIaError("calendar_unavailable", 503);
+          const updated = await tx.booking
+            .updateMany({
+              where: {
+                ...where,
+                id: row.id,
+                status: "PENDING",
+                updatedAt: row.updatedAt,
+                metadata: { equals: metadata ?? {} },
+                paid: false,
+                payment: { none: {} },
+              },
+              data: { status, metadata: { ...metadata, nexusOperatorDecision: decision } },
+            })
+            .catch((error: unknown) => {
+              if (String(error).includes("nexus_time_conflict"))
+                throw new NexusAgendaIaError("slot_unavailable", 409);
+              throw error;
+            });
+          if (updated.count !== 1) throw new NexusAgendaIaError("booking_decision_unavailable", 409);
+
+          await tx.task.create({
+            data: {
+              type: "sendWebhook",
+              referenceUid: `agenda-operator-decision:${uid}`,
+              maxAttempts: 8,
+              payload: JSON.stringify({
+                secretKey: null,
+                webhookId: webhook.id,
+                triggerEvent,
+                createdAt: now.toISOString(),
+                webhook,
+                data: {
+                  uid,
+                  bookingId: row.id,
+                  eventTypeId: row.eventTypeId,
+                  status,
+                  title: row.title,
+                  startTime: row.startTime.toISOString(),
+                  endTime: row.endTime.toISOString(),
+                  location: row.location,
+                  attendees: row.attendees,
+                  organizer: { name: row.user?.name },
+                  metadata: { nexusRequestedByOperator: "true" },
+                },
+              }),
+            },
+          });
+          return result;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 25_000 }
+      );
+    },
     async updateBooking(input) {
       const row = await prisma.booking.findFirst({
         where: { uid: input.uid, userId: input.ownerId },
@@ -221,7 +432,9 @@ export function createAgendaIaDeps(): AgendaIaDeps {
       const textChanged = input.title !== undefined || input.notes !== undefined;
       if (textChanged) {
         const responses =
-          row.responses && typeof row.responses === "object" && !Array.isArray(row.responses) ? row.responses : {};
+          row.responses && typeof row.responses === "object" && !Array.isArray(row.responses)
+            ? row.responses
+            : {};
         await prisma.booking.update({
           where: { id: row.id },
           data: {
@@ -245,8 +458,13 @@ export function createAgendaIaDeps(): AgendaIaDeps {
         for (const email of input.addGuests)
           await service.addAttendee({ bookingId: row.id, attendee: { email }, user });
       } else if (textChanged) {
-        const { buildCalendarEvent, getBooking, getOrganizerData, prepareAttendeesList, updateCalendarEvent } =
-          await import("@calcom/trpc/server/routers/viewer/bookings/addGuests.handler");
+        const {
+          buildCalendarEvent,
+          getBooking,
+          getOrganizerData,
+          prepareAttendeesList,
+          updateCalendarEvent,
+        } = await import("@calcom/trpc/server/routers/viewer/bookings/addGuests.handler");
         const booking = await getBooking(row.id);
         const evt = await buildCalendarEvent(
           booking,
@@ -292,6 +510,7 @@ export function createAgendaIaDeps(): AgendaIaDeps {
         orderBy: { startTime: "asc" },
         take: 20,
         select: {
+          ...decisionSelect,
           uid: true,
           startTime: true,
           endTime: true,
@@ -303,6 +522,33 @@ export function createAgendaIaDeps(): AgendaIaDeps {
           attendees: { select: { name: true, email: true, phoneNumber: true }, orderBy: { id: "asc" } },
         },
       });
+      const eligibleTypes = new Set(
+        rows.flatMap((row) =>
+          row.eventTypeId &&
+          row.status === "PENDING" &&
+          row.startTime > input.now &&
+          row.attendees.length &&
+          decisionEligible(row, input.ownerId)
+            ? [row.eventTypeId]
+            : []
+        )
+      );
+      const decisionWebhooks = new Map(
+        scope && decisionDeliveryReady()
+          ? await Promise.all(
+              Array.from(eligibleTypes).map(
+                async (id) =>
+                  [
+                    id,
+                    await scopedDecisionWebhook(prisma, scope, input.ownerId, id, [
+                      "BOOKING_CREATED",
+                      "BOOKING_REJECTED",
+                    ]),
+                  ] as const
+              )
+            )
+          : []
+      );
       return rows.map((row): AgendaIaBooking => {
         const a = row.attendees[0];
         return {
@@ -319,10 +565,19 @@ export function createAgendaIaDeps(): AgendaIaDeps {
           guests: row.attendees.slice(1).map((guest) => guest.email),
           clinicalReturn: metadataStrings(row.metadata)?.nexusClinicalReturnCorrelation !== undefined,
           customLength: metadataStrings(row.metadata)?.nexusCustomEnd === "true",
+          canDecide: Boolean(
+            row.eventTypeId &&
+              row.status === "PENDING" &&
+              row.startTime > input.now &&
+              row.attendees.length &&
+              decisionEligible(row, input.ownerId) &&
+              decisionWebhooks.get(row.eventTypeId)
+          ),
         };
       });
     },
   };
+  return deps;
 }
 
 function metadataStrings(value: Prisma.JsonValue | null): Record<string, string> | null {

@@ -38,7 +38,14 @@ type NewBookingSheetProps = {
   onClose: () => void;
 };
 
-type ServiceOption = { label: string; value: number; length: number; recurringEvent: RecurringEvent | null };
+type HostOption = { label: string; value: number };
+type ServiceOption = {
+  label: string;
+  value: number;
+  length: number;
+  recurringEvent: RecurringEvent | null;
+  hosts: HostOption[];
+};
 
 export function NewBookingSheet({ start, onClose }: NewBookingSheetProps) {
   return (
@@ -60,22 +67,23 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
   const utils = trpc.useUtils();
 
   const eventTypesQuery = trpc.viewer.eventTypes.listWithTeam.useQuery();
-  // Só tipos da própria conta: o servidor recusa tipo de equipe em que o usuário não é anfitrião.
   const services = useMemo<ServiceOption[]>(
     () =>
       (eventTypesQuery.data ?? [])
-        .filter((eventType) => !eventType.team)
+        .filter((eventType) => !eventType.team || eventType.gridHosts.length > 0)
         .map((eventType) => ({
           value: eventType.id,
-          label: eventType.title,
+          label: eventType.team ? `${eventType.title} · ${eventType.team.name}` : eventType.title,
           length: eventType.length,
-          recurringEvent: eventType.recurringEvent,
+          recurringEvent: eventType.team ? null : eventType.recurringEvent,
+          hosts: eventType.gridHosts.map(({ id, label }) => ({ value: id, label })),
         })),
     [eventTypesQuery.data]
   );
 
   const initial = splitSlot(start, timezone);
   const [serviceId, setServiceId] = useState<number | null>(null);
+  const [hostId, setHostId] = useState<number | null>(null);
   const [date, setDate] = useState(initial.date);
   const [time, setTime] = useState(initial.time);
   const [name, setName] = useState("");
@@ -89,7 +97,12 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
   const seriesRequestId = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const service = services.find((option) => option.value === serviceId) ?? services[0] ?? null;
+  const service =
+    serviceId === null
+      ? (services[0] ?? null)
+      : (services.find((option) => option.value === serviceId) ?? null);
+  const hosts = service?.hosts ?? [];
+  const host = hosts.find((option) => option.value === hostId) ?? (hosts.length === 1 ? hosts[0] : null);
   const recurringEvent = service?.recurringEvent;
   const maxOccurrences = Math.min(30, recurringEvent?.count ?? 0);
   // A duração é a do serviço: o motor recusa qualquer outra (validateEventLength).
@@ -149,6 +162,10 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!service || seriesRecovery || mutation.isPending) return;
+    if (hosts.length > 0 && !host) {
+      setError(t("agenda_new_booking_host_unavailable"));
+      return;
+    }
     if (!bookingWindow) {
       setError(t("agenda_new_booking_invalid_time"));
       return;
@@ -164,6 +181,7 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
     }
     mutation.mutate({
       eventTypeId: service.value,
+      ...(host ? { hostId: host.value } : {}),
       start: bookingWindow.start,
       end: bookingWindow.end,
       // Horário vem do fuso da grade; o participante fica com o fuso da conta, que é o do e-mail.
@@ -202,11 +220,25 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
                 isSearchable={services.length > 6}
                 onChange={(option) => {
                   setServiceId(option?.value ?? null);
+                  setHostId(null);
                   setRepeats(false);
                   setOccurrences("2");
                 }}
                 className="w-full"
                 data-testid="new-booking-service"
+              />
+            </div>
+          )}
+          {hosts.length > 0 && (
+            <div>
+              <Label htmlFor="new-booking-host">{t("agenda_new_booking_host")}</Label>
+              <Select<HostOption>
+                inputId="new-booking-host"
+                options={hosts}
+                value={host}
+                isDisabled={mutation.isPending}
+                onChange={(option) => setHostId(option?.value ?? null)}
+                className="w-full"
               />
             </div>
           )}
@@ -333,7 +365,7 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
                 type="submit"
                 color="primary"
                 loading={mutation.isPending}
-                disabled={!service || !bookingWindow}
+                disabled={!service || !bookingWindow || (hosts.length > 0 && !host)}
                 data-testid="new-booking-submit">
                 {t("agenda_new_booking_save")}
               </Button>

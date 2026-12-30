@@ -18,6 +18,7 @@ import { CreationSource } from "@calcom/prisma/enums";
 import { TRPCError } from "@trpc/server";
 import { v5 as uuidv5 } from "uuid";
 import type { TrpcSessionUser } from "../../../types";
+import { gridRoundRobinsFor } from "../eventTypes/listWithTeam.handler";
 import type { TCreateByOwnerInputSchema } from "./createByOwner.schema";
 
 type CreateByOwnerOptions = {
@@ -51,8 +52,6 @@ export async function createByOwnerHandler({
   }
   await checkRateLimitAndThrowError({ rateLimitingType: "core", identifier: `createByOwner:${ctx.user.id}` });
 
-  // Só tipo pessoal do próprio usuário: em tipo de equipe o serviço sortearia outro anfitrião com a
-  // disponibilidade pulada, e a reserva sumiria da grade de quem criou.
   const eventType = await prisma.eventType.findUnique({
     where: { id: input.eventTypeId },
     select: {
@@ -67,8 +66,22 @@ export async function createByOwnerHandler({
     },
   });
   // Tipo de outra conta responde como inexistente: não revela que o id existe.
-  if (!eventType || eventType.userId !== ctx.user.id) {
+  if (!eventType || (!eventType.teamId && eventType.userId !== ctx.user.id)) {
     throw new TRPCError({ code: "NOT_FOUND", message: "event_type_not_found" });
+  }
+  const [teamCalendar] = eventType.teamId ? await gridRoundRobinsFor(ctx.user.id, eventType.id) : [];
+  if (eventType.teamId && (!teamCalendar || teamCalendar.teamId !== eventType.teamId)) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "event_type_not_found" });
+  }
+  if (eventType.teamId && input.recurrence) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "agenda_new_booking_recurrence_unavailable",
+    });
+  }
+  const host = teamCalendar?.hosts.find(({ id }) => id === input.hostId);
+  if ((eventType.teamId && !host) || (!eventType.teamId && input.hostId !== undefined)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "agenda_new_booking_host_unavailable" });
   }
   const clinicalOwnerId = clinicalMappedIndividualOwner(eventType);
 
@@ -82,6 +95,7 @@ export async function createByOwnerHandler({
     metadata: { nexusOrigin: NEXUS_OWNER_BOOKING_ORIGIN },
     creationSource: CreationSource.WEBAPP,
     noEmail: input.notifyAttendee === false,
+    ...(host ? { routedTeamMemberIds: [host.id], teamMemberEmail: host.email } : {}),
     responses: {
       name: attendee.name,
       email: attendee.email,
@@ -183,12 +197,18 @@ export async function createByOwnerHandler({
         bookingMeta: {
           userId: ctx.user.id,
           hostname,
-          skipAvailabilityCheck: true,
-          skipEventLimitsCheck: true,
-          isOwnerBooking: true,
+          skipAvailabilityCheck: !host,
+          skipEventLimitsCheck: !host,
+          isOwnerBooking: !host,
+          ...(host && eventType.teamId
+            ? { expectedOrganizer: { id: host.id, teamId: eventType.teamId } }
+            : {}),
         },
       })
       .catch((cause: unknown) => {
+        if (cause instanceof HttpError && cause.message === "agenda_new_booking_host_unavailable") {
+          throw new TRPCError({ code: "CONFLICT", message: cause.message, cause });
+        }
         if (String(cause).includes("nexus_time_conflict")) {
           throw new TRPCError({ code: "CONFLICT", message: "agenda_block_conflict", cause });
         }

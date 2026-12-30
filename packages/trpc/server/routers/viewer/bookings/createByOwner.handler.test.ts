@@ -6,6 +6,7 @@ import { createByOwnerHandler, NEXUS_OWNER_BOOKING_ORIGIN } from "./createByOwne
 import { ZCreateByOwnerInputSchema } from "./createByOwner.schema";
 
 const mockFindUnique = vi.fn();
+const mockGridRoundRobins = vi.fn();
 const mockFindSeries = vi.fn();
 const mockCreateBooking = vi.fn();
 const mockProfessionalLock = vi.fn(async (_ownerId: number, action: () => Promise<unknown>) => action());
@@ -17,6 +18,9 @@ vi.mock("@calcom/prisma", () => ({
     booking: { findMany: (...args: unknown[]) => mockFindSeries(...args) },
   },
   default: {},
+}));
+vi.mock("../eventTypes/listWithTeam.handler", () => ({
+  gridRoundRobinsFor: (...args: unknown[]) => mockGridRoundRobins(...args),
 }));
 vi.mock("@calcom/features/bookings/di/RegularBookingService.container", () => ({
   getRegularBookingService: () => ({ createBooking: mockCreateBooking }),
@@ -71,6 +75,8 @@ const recurringInput = {
 describe("createByOwnerHandler", () => {
   beforeEach(() => {
     mockFindUnique.mockReset();
+    mockGridRoundRobins.mockReset();
+    mockGridRoundRobins.mockResolvedValue([]);
     mockFindSeries.mockReset();
     mockFindSeries.mockResolvedValue([]);
     mockCreateBooking.mockReset();
@@ -143,8 +149,47 @@ describe("createByOwnerHandler", () => {
   });
 
   it("tipo de equipe (sem dono pessoal) é recusado mesmo para o anfitrião", async () => {
-    mockFindUnique.mockResolvedValue({ id: 7, userId: null });
-    await expect(createByOwnerHandler({ ctx, input })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    mockFindUnique.mockResolvedValue({ id: 7, userId: null, teamId: 8 });
+    await expect(createByOwnerHandler({ ctx, input: { ...input, hostId: 20 } })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(mockCreateBooking).not.toHaveBeenCalled();
+  });
+
+  it("rotas de rodízio autorizadas passam o responsável resolvido e mantêm a disponibilidade", async () => {
+    mockFindUnique.mockResolvedValue({ id: 7, userId: null, teamId: 8 });
+    mockGridRoundRobins.mockResolvedValue([{ teamId: 8, hosts: [{ id: 20, email: "host@example.com" }] }]);
+
+    await expect(createByOwnerHandler({ ctx, input: { ...input, hostId: 20 } })).resolves.toEqual({
+      uid: "abc",
+      id: 99,
+    });
+    expect(mockGridRoundRobins).toHaveBeenCalledWith(ctx.user.id, input.eventTypeId);
+    expect(mockCreateBooking).toHaveBeenCalledWith({
+      bookingData: expect.objectContaining({
+        teamMemberEmail: "host@example.com",
+        routedTeamMemberIds: [20],
+      }),
+      bookingMeta: expect.objectContaining({
+        expectedOrganizer: { id: 20, teamId: 8 },
+        skipAvailabilityCheck: false,
+        skipEventLimitsCheck: false,
+        isOwnerBooking: false,
+      }),
+    });
+  });
+
+  it("recusa host fora da lista autorizada e série em equipe antes de gravar", async () => {
+    mockFindUnique.mockResolvedValue({ id: 7, userId: null, teamId: 8 });
+    mockGridRoundRobins.mockResolvedValue([{ teamId: 8, hosts: [{ id: 20 }] }]);
+    await expect(createByOwnerHandler({ ctx, input: { ...input, hostId: 21 } })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    await expect(
+      createByOwnerHandler({ ctx, input: { ...recurringInput, hostId: 20 } })
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
     expect(mockCreateBooking).not.toHaveBeenCalled();
   });
 
@@ -272,6 +317,7 @@ describe("createByOwnerHandler", () => {
 
   it("recusa série incompatível antes de chegar ao motor de reservas", async () => {
     mockFindUnique.mockResolvedValue({ ...recurringType, teamId: 8 });
+    mockGridRoundRobins.mockResolvedValue([{ teamId: 8, hosts: [] }]);
     await expect(createByOwnerHandler({ ctx, input: recurringInput })).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
     });

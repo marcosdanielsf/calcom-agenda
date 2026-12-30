@@ -4847,6 +4847,8 @@
   "agenda_google_busy": "Busy in Google",
   "agenda_new_booking": "New booking",
   "agenda_new_booking_service": "Service",
+  "agenda_new_booking_host": "Host",
+  "agenda_new_booking_host_unavailable": "Choose an available host for this service.",
   "agenda_new_booking_start_time": "Start",
   "agenda_new_booking_duration": "Duration (minutes)",
   "agenda_new_booking_client_name": "Client name",

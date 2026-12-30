@@ -76,6 +76,11 @@ async function handler(req: NextRequest) {
   if ((clinicalParsed.success || commonParsed.success) && (!claims.tenantId || !claims.workspaceKey)) {
     return reply({ error: "invalid_token" }, 401);
   }
+  const { tenantId, workspaceKey, sub } = claims;
+  const scopedOwner =
+    tenantId && workspaceKey && sub.endsWith(`:${workspaceKey}`) ? { tenantId, workspaceKey } : undefined;
+  if (parsed.success && parsed.data.op === "decide" && !scopedOwner)
+    return reply({ error: "invalid_token" }, 401);
 
   try {
     await consumeJti(claims.jti, claims.exp);
@@ -114,10 +119,11 @@ async function handler(req: NextRequest) {
         createCommonAppointmentDeps()
       );
     } else if (parsed.success) {
-      const deps = createAgendaIaDeps();
+      const deps = createAgendaIaDeps(scopedOwner);
       if (parsed.data.op === "book" && parsed.data.status === "unconfirmed") {
         const { tenantId, workspaceKey, sub } = claims;
-        if (!tenantId || !workspaceKey || !sub.endsWith(`:${workspaceKey}`)) return reply({ error: "invalid_token" }, 401);
+        if (!tenantId || !workspaceKey || !sub.endsWith(`:${workspaceKey}`))
+          return reply({ error: "invalid_token" }, 401);
         const { eventTypeId } = parsed.data;
         if ((await deps.eventTypeOwner(eventTypeId)) !== owner.id) return reply({ error: "not_found" }, 404);
         const { preparePendingWebhook } = await import("@lib/nexus-sso/teamEventTypes");
