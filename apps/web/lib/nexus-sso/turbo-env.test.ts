@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // O servidor de producao sobe pelo turbo, que repassa ao Next so as envs do globalEnv.
 // Env do login unico fora dessa lista chega ao container mas nao ao Next, e a rota
 // responde 503 sem log (aconteceu em 2026-10-06). Toda NEXUS_* lida aqui tem que estar declarada.
-const ROOTS = ["apps/web/lib/nexus-sso", "apps/web/app/api/nexus/sso"];
+const ROOTS = ["apps/web/lib/nexus-sso", "apps/web/app/api/nexus", "packages/features/busyTimes/services"];
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

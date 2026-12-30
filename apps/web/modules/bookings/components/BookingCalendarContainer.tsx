@@ -8,7 +8,7 @@ import { Alert } from "@calcom/ui/components/alert";
 import { Button } from "@calcom/ui/components/button";
 import { ButtonGroup } from "@calcom/ui/components/buttonGroup";
 import { ToggleGroup } from "@calcom/ui/components/form";
-import { ChevronLeftIcon, ChevronRightIcon, FilterIcon } from "@coss/ui/icons";
+import { ChevronLeftIcon, ChevronRightIcon } from "@coss/ui/icons";
 import { getCoreRowModel, getSortedRowModel, useReactTable } from "@tanstack/react-table";
 import React, { useEffect, useMemo, useState } from "react";
 import { useBookingCalendarData } from "~/bookings/hooks/useBookingCalendarData";
@@ -36,6 +36,7 @@ import { BookingCalendarView } from "./BookingCalendarView";
 import { BookingDetailsSheet } from "./BookingDetailsSheet";
 import { BookingMonthView } from "./BookingMonthView";
 import { NewBookingSheet } from "./NewBookingSheet";
+import { NexusCalendarToolbar } from "./NexusCalendarToolbar";
 import { type Block, type CalendarKind, TimeBlockEditor, usePersonalTimeBlocks } from "./PersonalTimeBlocks";
 import { ViewToggleButton } from "./ViewToggleButton";
 import { WeekPicker } from "./WeekPicker";
@@ -173,84 +174,91 @@ function BookingCalendarInner({
           {t("agenda_filter_members_truncated")}
         </p>
       )}
-      <div
-        data-testid="booking-calendar-toolbar"
-        className="-mx-1 mb-4 flex items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="flex shrink-0 items-center gap-2">
-          <WeekPicker anchor={anchor} label={periodLabel} onDateChange={setAnchor} />
-          {!nexus && allowedFilterIds.length > 0 && <DataTableFilters.FilterBar table={table} />}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2 md:ml-auto">
-          <div
-            data-testid="booking-range-toggle"
-            className="[&_button]:min-h-10 [&_button]:min-w-10"
-            aria-label={t("agenda_range_label")}>
-            <ToggleGroup
-              value={range}
-              onValueChange={(value: CalendarRange) => {
-                if (value) setRange(value);
-              }}
-              options={CALENDAR_RANGES.map((value) => ({
-                value,
-                label: rangeLabels[value],
-                dataTestId: `booking-range-${value}`,
-              }))}
-            />
+      {nexus ? (
+        <NexusCalendarToolbar
+          calendarRange={calendarRange}
+          previousLabel={previousLabel}
+          nextLabel={nextLabel}
+          periodLabel={periodLabel}
+          onPrevious={goToPrevious}
+          onNext={goToNext}
+          onToday={goToToday}
+          kind={kind}
+          setKind={setKind}
+          filtersOpen={filtersOpen}
+          toggleFilters={() => setFiltersOpen(!filtersOpen)}
+          bookingsV3Enabled={bookingsV3Enabled}
+          createBooking={() =>
+            setNewBookingStart(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }))
+          }
+          createBlock={
+            blockQuery.data?.canCreate && personal
+              ? () => openBlock(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }))
+              : undefined
+          }
+        />
+      ) : (
+        <div
+          data-testid="booking-calendar-toolbar"
+          className="-mx-1 mb-4 flex items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex shrink-0 items-center gap-2">
+            <WeekPicker anchor={anchor} label={periodLabel} onDateChange={setAnchor} />
+            {allowedFilterIds.length > 0 && <DataTableFilters.FilterBar table={table} />}
           </div>
-          <Button color="secondary" onClick={goToToday} className="min-h-10 capitalize">
-            {t("today")}
-          </Button>
-          {nexus && (
+
+          <div className="flex shrink-0 items-center gap-2 md:ml-auto">
+            <div
+              data-testid="booking-range-toggle"
+              className="[&_button]:min-h-10 [&_button]:min-w-10"
+              aria-label={t("agenda_range_label")}>
+              <ToggleGroup
+                value={range}
+                onValueChange={(value: CalendarRange) => {
+                  if (value) setRange(value);
+                }}
+                options={CALENDAR_RANGES.map((value) => ({
+                  value,
+                  label: rangeLabels[value],
+                  dataTestId: `booking-range-${value}`,
+                }))}
+              />
+            </div>
+            <Button color="secondary" onClick={goToToday} className="min-h-10 capitalize">
+              {t("today")}
+            </Button>
             <Button
-              type="button"
-              color="secondary"
-              aria-expanded={filtersOpen}
-              aria-controls={filtersOpen ? "calendar-filters" : undefined}
-              onClick={() => setFiltersOpen(!filtersOpen)}>
-              <FilterIcon className="mr-2 size-4" />
-              {t("agenda_manage_view")}
+              color="primary"
+              StartIcon="plus"
+              className="min-h-10"
+              data-testid="new-booking-button"
+              onClick={() =>
+                setNewBookingStart(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }))
+              }>
+              {t("agenda_new_booking")}
             </Button>
-          )}
-          {blockQuery.data?.canCreate && personal && (
-            <Button
-              color="secondary"
-              onClick={() => openBlock(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }))}>
-              {t("agenda_block_title")}
-            </Button>
-          )}
-          <Button
-            color="primary"
-            StartIcon="plus"
-            className="min-h-10"
-            data-testid="new-booking-button"
-            onClick={() =>
-              setNewBookingStart(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }))
-            }>
-            {t("agenda_new_booking")}
-          </Button>
-          <ButtonGroup combined>
-            <Button color="secondary" onClick={goToPrevious} className="min-h-10 min-w-10">
-              <span className="sr-only">{previousLabel}</span>
-              <ChevronLeftIcon className="h-4 w-4" />
-            </Button>
-            <Button color="secondary" onClick={goToNext} className="min-h-10 min-w-10">
-              <span className="sr-only">{nextLabel}</span>
-              <ChevronRightIcon className="h-4 w-4" />
-            </Button>
-          </ButtonGroup>
+            <ButtonGroup combined>
+              <Button color="secondary" onClick={goToPrevious} className="min-h-10 min-w-10">
+                <span className="sr-only">{previousLabel}</span>
+                <ChevronLeftIcon className="h-4 w-4" />
+              </Button>
+              <Button color="secondary" onClick={goToNext} className="min-h-10 min-w-10">
+                <span className="sr-only">{nextLabel}</span>
+                <ChevronRightIcon className="h-4 w-4" />
+              </Button>
+            </ButtonGroup>
+          </div>
+          {/* No celular a barra rola: Lista/Calendário vem primeiro para não ficar escondido no fim */}
+          <div className="order-first shrink-0 md:order-none">
+            <ViewToggleButton bookingsV3Enabled={bookingsV3Enabled} />
+          </div>
         </div>
-        {/* No celular a barra rola: Lista/Calendário vem primeiro para não ficar escondido no fim */}
-        <div className="order-first shrink-0 md:order-none">
-          <ViewToggleButton bookingsV3Enabled={bookingsV3Enabled} />
-        </div>
-      </div>
+      )}
       {blockQuery.isError && (
         <button className="text-sm text-red-600" type="button" onClick={() => void blockQuery.refetch()}>
           {t("agenda_block_load")} · {t("retry")}
         </button>
       )}
-      <div className={nexus && filtersOpen ? "flex min-h-0 flex-1 flex-col gap-3 md:flex-row" : "contents"}>
+      <div className={nexus && filtersOpen ? "flex min-h-0 flex-1 flex-col md:flex-row" : "contents"}>
         {nexus && filtersOpen && (
           <div className="md:order-last">
             <BookingCalendarFilters

@@ -6,6 +6,7 @@ import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { useGetTheme } from "@calcom/lib/hooks/useTheme";
 import classNames from "@calcom/ui/classNames";
 import { useMemo } from "react";
+import { useNexusShell } from "~/shell/NexusShell";
 import { useGoogleBusyEvents } from "../hooks/useGoogleBusyEvents";
 import { buildMonthGrid, groupBookingsByDay } from "../lib/calendarRange";
 import { buildGoogleBusyEvents } from "../lib/googleBusy";
@@ -33,7 +34,8 @@ export function BookingMonthView({
   blocks = [],
   showPersonal = true,
 }: BookingMonthViewProps) {
-  const { i18n } = useLocale();
+  const { t, i18n } = useLocale();
+  const nexus = useNexusShell();
   const { resolvedTheme, forcedTheme } = useGetTheme();
   const colorKey = !forcedTheme && resolvedTheme === "dark" ? "darkEventTypeColor" : "lightEventTypeColor";
   const { timezone } = useTimePreferences();
@@ -61,12 +63,25 @@ export function BookingMonthView({
   );
 
   return (
-    <div data-testid="booking-month-grid" className="border-subtle overflow-hidden rounded-2xl border">
-      <div className="border-subtle bg-muted grid grid-cols-7 border-b">
+    <div
+      data-testid="booking-month-grid"
+      className={
+        nexus
+          ? "border-subtle min-h-0 flex-1 overflow-auto border-r"
+          : "border-subtle overflow-hidden rounded-2xl border"
+      }>
+      <div
+        className={classNames(
+          "border-subtle grid grid-cols-7 border-b",
+          nexus ? "bg-default sticky top-0 z-10" : "bg-muted"
+        )}>
         {grid[0].map((day) => (
           <div
             key={day.day()}
-            className="text-subtle truncate px-1 py-2 text-center text-xs font-medium capitalize">
+            className={classNames(
+              "text-subtle truncate px-1 py-2 text-center font-medium",
+              nexus ? "border-subtle border-r text-xs last:border-0 md:text-base" : "text-xs capitalize"
+            )}>
             {weekdayFormatter.format(day.toDate())}
           </div>
         ))}
@@ -82,6 +97,71 @@ export function BookingMonthView({
             const count = dayBookings.length + busy.length;
             const isToday = key === todayKey;
             const inMonth = day.month() === anchor.month();
+            if (nexus) {
+              const visible = 15;
+              const items = [
+                ...busy.map((entry, index) => ({
+                  key: "busy-" + index,
+                  title: entry.title,
+                  time: entry.startTime,
+                  busy: true,
+                  color: undefined,
+                })),
+                ...dayBookings.map((booking) => ({
+                  key: booking.uid,
+                  title: booking.title,
+                  time: booking.startTime,
+                  busy: false,
+                  color: booking.eventType?.eventTypeColor?.[colorKey],
+                })),
+              ].sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  data-testid={`booking-month-day-${key}`}
+                  data-count={count}
+                  onClick={() => onDayClick(day)}
+                  className="border-subtle hover:bg-subtle flex min-h-16 min-w-0 flex-col gap-1 border-r px-0.5 py-1 text-left last:border-r-0 sm:min-h-24">
+                  <span className="flex flex-col-reverse items-center justify-between gap-1 px-1 sm:flex-row">
+                    {count > 0 && (
+                      <span
+                        data-testid="booking-month-count"
+                        className="rounded-full bg-blue-50 px-1.5 text-xs font-medium text-blue-800 sm:sr-only dark:bg-blue-950 dark:text-blue-200">
+                        {count}
+                      </span>
+                    )}
+                    <span
+                      className={classNames(
+                        "grid size-6 place-items-center rounded-full text-sm sm:ml-auto",
+                        isToday ? "bg-blue-600 text-white" : inMonth ? "text-default" : "text-muted"
+                      )}>
+                      {day.date()}
+                    </span>
+                  </span>
+                  {items.slice(0, visible).map((item) => (
+                    <span
+                      key={item.key}
+                      title={item.title}
+                      data-testid={item.busy ? undefined : "booking-month-title"}
+                      className={classNames(
+                        "hidden h-5 w-full truncate rounded-[4px] border-l-[5px] px-1.5 text-xs font-medium leading-5 sm:block",
+                        item.busy
+                          ? "border-[#c8828a] bg-[#e3e3e3] text-[#475467] dark:bg-slate-700 dark:text-slate-100"
+                          : "border-[#c8828a] bg-[#007fbb] text-white"
+                      )}
+                      style={item.color ? { borderLeftColor: item.color } : undefined}>
+                      {item.title}
+                    </span>
+                  ))}
+                  {count > visible && (
+                    <span className="text-emphasis hidden truncate px-1 text-sm font-medium sm:block">
+                      {t("agenda_more", { count: count - visible })}
+                    </span>
+                  )}
+                </button>
+              );
+            }
             return (
               <button
                 type="button"

@@ -1,0 +1,211 @@
+"use client";
+
+import { useLocale } from "@calcom/lib/hooks/useLocale";
+import {
+  Dropdown,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuTrigger,
+} from "@calcom/ui/components/dropdown";
+import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  EllipsisVerticalIcon,
+  FilterIcon,
+  MenuIcon,
+  PlusIcon,
+} from "@coss/ui/icons";
+import type { ReactNode } from "react";
+import { useBookingsView } from "../hooks/useBookingsView";
+import type { useCalendarRange } from "../hooks/useCalendarRange";
+import { CALENDAR_RANGES } from "../lib/calendarRange";
+import type { CalendarKind } from "./PersonalTimeBlocks";
+import { WeekPicker } from "./WeekPicker";
+
+type Props = {
+  calendarRange: ReturnType<typeof useCalendarRange>;
+  previousLabel: string;
+  nextLabel: string;
+  periodLabel: string;
+  onPrevious: () => void;
+  onNext: () => void;
+  onToday: () => void;
+  kind: CalendarKind;
+  setKind: (kind: CalendarKind) => void;
+  filtersOpen: boolean;
+  toggleFilters: () => void;
+  bookingsV3Enabled: boolean;
+  createBooking: () => void;
+  createBlock?: () => void;
+};
+
+const control =
+  "bg-default border-default text-default hover:bg-subtle inline-flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium shadow-sm";
+const action =
+  "inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-[#155eef] px-3 text-sm font-medium text-white hover:bg-blue-700";
+const arrow = "hover:bg-subtle grid size-8 shrink-0 place-items-center rounded";
+
+function Options({
+  trigger,
+  items,
+}: {
+  trigger: ReactNode;
+  items: { label: string; run: () => void; selected?: boolean; icon?: ReactNode; id?: string }[];
+}) {
+  return (
+    <Dropdown modal={false}>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuContent sideOffset={5} className="max-w-[calc(100vw-1rem)]">
+          {items.map((item) => (
+            <DropdownMenuItem
+              key={item.label}
+              data-testid={item.id}
+              onSelect={item.run}
+              className={`flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 ${item.selected ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200" : ""}`}>
+              {item.icon}
+              {item.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenuPortal>
+    </Dropdown>
+  );
+}
+
+export function NexusCalendarToolbar({
+  calendarRange,
+  previousLabel,
+  nextLabel,
+  periodLabel,
+  onPrevious,
+  onNext,
+  onToday,
+  kind,
+  setKind,
+  filtersOpen,
+  toggleFilters,
+  bookingsV3Enabled,
+  createBooking,
+  createBlock,
+}: Props) {
+  const { t } = useLocale();
+  const [, setView] = useBookingsView({ bookingsV3Enabled });
+  const { anchor, setAnchor, range, setRange } = calendarRange;
+  const labels = {
+    day: t("agenda_view_daily"),
+    week: t("agenda_view_weekly"),
+    month: t("agenda_view_monthly"),
+  };
+  const kinds = { all: t("all"), appointments: t("agenda_appointments"), blocks: t("agenda_blocks") };
+  const newButton = (
+    <button
+      type="button"
+      className={action + " min-w-[86px]"}
+      data-testid="new-booking-button"
+      onClick={createBlock ? undefined : createBooking}>
+      <PlusIcon className="size-4" />
+      {t("new")}
+    </button>
+  );
+  return (
+    <div
+      data-testid="booking-calendar-toolbar"
+      className="border-subtle flex flex-wrap items-center gap-3 border-b px-4 pb-2 pt-2 text-sm">
+      <button type="button" className={control + " min-w-[59px]"} onClick={onToday}>
+        {t("today")}
+      </button>
+      <div className="border-default bg-default flex h-9 w-60 max-w-[calc(100%-4.75rem)] items-center rounded-lg border shadow-sm [&>div]:min-w-0 [&>div]:flex-1 [&_button[data-testid=pick-date]]:h-8 [&_button[data-testid=pick-date]]:min-h-0 [&_button[data-testid=pick-date]]:justify-center [&_button[data-testid=pick-date]]:truncate [&_button[data-testid=pick-date]]:border-0 [&_button[data-testid=pick-date]]:px-1 [&_button[data-testid=pick-date]]:font-medium [&_button[data-testid=pick-date]]:shadow-none [&_button[data-testid=pick-date]_svg]:hidden">
+        <button type="button" className={arrow} aria-label={previousLabel} onClick={onPrevious}>
+          <ChevronLeftIcon className="size-4" />
+        </button>
+        <WeekPicker anchor={anchor} label={periodLabel} onDateChange={setAnchor} />
+        <button type="button" className={arrow} aria-label={nextLabel} onClick={onNext}>
+          <ChevronRightIcon className="size-4" />
+        </button>
+      </div>
+      <Options
+        trigger={
+          <button
+            type="button"
+            data-testid="booking-range-toggle"
+            aria-label={labels[range]}
+            className={control + " w-[120px]"}>
+            <span className="truncate sm:hidden">
+              {
+                { day: t("agenda_range_day"), week: t("agenda_range_week"), month: t("agenda_range_month") }[
+                  range
+                ]
+              }
+            </span>
+            <span className="hidden truncate sm:block">{labels[range]}</span>
+            <ChevronDownIcon className="size-4 shrink-0" />
+          </button>
+        }
+        items={CALENDAR_RANGES.map((value) => ({
+          label: labels[value],
+          run: () => setRange(value),
+          selected: value === range,
+          id: "booking-range-" + value,
+        }))}
+      />
+      <Options
+        trigger={
+          <button
+            type="button"
+            aria-label={t("agenda_view_type") + " · " + kinds[kind]}
+            className={
+              control + " w-[120px] !justify-between !border-blue-300 !text-blue-600 dark:!text-blue-300"
+            }>
+            <span className="truncate">{kinds[kind]}</span>
+            <ChevronDownIcon className="size-4 shrink-0" />
+          </button>
+        }
+        items={(["all", "appointments", "blocks"] as const).map((value) => ({
+          label: kinds[value],
+          run: () => setKind(value),
+          selected: value === kind,
+        }))}
+      />
+      <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 sm:gap-3">
+        <button
+          type="button"
+          aria-expanded={filtersOpen}
+          aria-controls={filtersOpen ? "calendar-filters" : undefined}
+          onClick={toggleFilters}
+          className={control + " !border-blue-300 !px-2 !text-blue-600 dark:!text-blue-300"}>
+          <FilterIcon className="size-4" />
+          {t("agenda_manage_view")}
+        </button>
+        <Options
+          trigger={
+            <button type="button" aria-label={t("more")} className={control + " w-9 !px-0"}>
+              <EllipsisVerticalIcon className="size-4" />
+            </button>
+          }
+          items={[
+            {
+              label: t("agenda_view_list"),
+              run: () => void setView("list"),
+              icon: <MenuIcon className="size-4" />,
+              id: "booking-view-list",
+            },
+          ]}
+        />
+        {createBlock ? (
+          <Options
+            trigger={newButton}
+            items={[
+              { label: t("agenda_new_booking"), run: createBooking },
+              { label: t("agenda_block_title"), run: createBlock },
+            ]}
+          />
+        ) : (
+          newButton
+        )}
+      </div>
+    </div>
+  );
+}
