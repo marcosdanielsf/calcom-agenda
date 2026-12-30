@@ -311,6 +311,7 @@ export function BookingActionsDropdown({
 
   const shouldShowEdit = shouldShowEditActions(actionContext);
   const baseEditEventActions = getEditEventActions(actionContext);
+  const rescheduleOne = baseEditEventActions.find((action) => action.id === "reschedule" && !action.disabled);
   const editEventActions: ActionType[] = baseEditEventActions.map((action) => ({
     ...action,
     disabled: !shouldShowEdit || action.disabled, // Disable all edit actions if shouldn't show edit actions
@@ -452,7 +453,7 @@ export function BookingActionsDropdown({
     <>
       {operation && (
         <Dialog open onOpenChange={(open) => !open && !change.isPending && setOperation(null)}>
-          <DialogContent title={t(operation === "edit" ? "edit_booking" : "agenda_remove")}>
+          <DialogContent title={t(operation === "edit" ? "edit_booking" : "agenda_remove")} enableOverflow>
             <form
               className="space-y-4"
               onSubmit={(event) => {
@@ -531,6 +532,22 @@ export function BookingActionsDropdown({
                       onChange={(event) => setDescription(event.target.value)}
                     />
                   </label>
+                  {isRecurring && scope === "one" && rescheduleOne?.href && (
+                    <Button
+                      type="button"
+                      color="secondary"
+                      disabled={
+                        change.isPending || title !== booking.title || description !== originalDescription
+                      }
+                      data-testid="booking-series-reschedule-one"
+                      href={
+                        change.isPending || title !== booking.title || description !== originalDescription
+                          ? undefined
+                          : rescheduleOne.href
+                      }>
+                      {t("reschedule_booking")}
+                    </Button>
+                  )}
                 </>
               ) : (
                 <>
@@ -549,7 +566,7 @@ export function BookingActionsDropdown({
                   )}
                 </>
               )}
-              <DialogFooter>
+              <DialogFooter noSticky>
                 <Button
                   type="button"
                   color="secondary"

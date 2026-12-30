@@ -159,6 +159,12 @@ describe("agenda da IA", () => {
     await expect(
       runNexusAgendaIaOp(OWNER, { ...input, eventTypeId: 12 } as typeof input, d)
     ).rejects.toMatchObject({ status: 404 });
+    const collective = deps({ eventTypeOwner: vi.fn(async () => null) });
+    await expect(runNexusAgendaIaOp(OWNER, input, collective)).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    expect(collective.createBooking).not.toHaveBeenCalled();
     await expect(
       runNexusAgendaIaOp(OWNER, { ...input, start: "2026-11-01T10:00:00Z" } as typeof input, d)
     ).rejects.toMatchObject({ code: "slot_unavailable" });
