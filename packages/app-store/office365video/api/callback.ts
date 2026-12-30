@@ -1,9 +1,7 @@
-import type { NextApiRequest, NextApiResponse } from "next";
-
 import { WEBAPP_URL, WEBAPP_URL_FOR_OAUTH } from "@calcom/lib/constants";
 import { getSafeRedirectUrl } from "@calcom/lib/getSafeRedirectUrl";
 import prisma from "@calcom/prisma";
-
+import type { NextApiRequest, NextApiResponse } from "next";
 import getAppKeysFromSlug from "../../_utils/getAppKeysFromSlug";
 import getInstalledAppPath from "../../_utils/getInstalledAppPath";
 import createOAuthAppCredential from "../../_utils/oauth/createOAuthAppCredential";
@@ -13,6 +11,10 @@ import { OFFICE365_VIDEO_SCOPES } from "./add";
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { code } = req.query;
   const state = decodeOAuthState(req);
+  // The session can change while consent is open in a separate tab.
+  if (!state) {
+    return res.status(403).json({ message: "Volte à Agenda e reinicie a conexão na conta correta." });
+  }
 
   if (typeof code !== "string") {
     if (state?.onErrorReturnTo || state?.returnTo) {
