@@ -8,6 +8,7 @@ import { useBookingFilterOptions } from "~/bookings/hooks/useBookingFilterOption
 import { useBookingFilters } from "~/bookings/hooks/useBookingFilters";
 import { useEventTypes } from "~/bookings/hooks/useEventTypes";
 import { useDataTable } from "~/data-table/hooks/useDataTable";
+import type { CalendarKind } from "./PersonalTimeBlocks";
 
 type Option = { label: string; value: number };
 type Section = { id: string; title: string; options: Option[]; selected: number[] };
@@ -72,11 +73,15 @@ function FilterSection({ section, query }: { section: Section; query: string }) 
 }
 
 export function BookingCalendarFilters({
+  kind,
+  setKind,
   canReadOthersBookings,
   currentUser,
   onClose,
 }: {
   canReadOthersBookings: boolean;
+  kind: CalendarKind;
+  setKind: (kind: CalendarKind) => void;
   currentUser?: { id: number; name?: string | null } | null;
   onClose: () => void;
 }) {
@@ -126,6 +131,28 @@ export function BookingCalendarFilters({
         </button>
       </header>
       <div className="p-4">
+        <div
+          role="radiogroup"
+          aria-label={t("agenda_view_type")}
+          className="mb-5 rounded-lg bg-blue-50/60 p-4 dark:bg-blue-950/20">
+          <div className="mb-2 font-medium">{t("agenda_view_type")}</div>
+          {(["all", "appointments", "blocks"] as const).map((value) => (
+            <label key={value} className="text-subtle flex min-h-7 cursor-pointer items-center gap-2">
+              <input
+                type="radio"
+                name="agenda-kind"
+                className="size-4 accent-blue-600"
+                checked={kind === value}
+                onChange={() => setKind(value)}
+              />
+              {value === "all"
+                ? t("all")
+                : value === "appointments"
+                  ? t("agenda_appointments")
+                  : t("agenda_blocks")}
+            </label>
+          ))}
+        </div>
         <div className="mb-2 flex items-center justify-between font-medium">
           {t("filters")}
           <button
@@ -133,6 +160,7 @@ export function BookingCalendarFilters({
             className="flex items-center gap-1 text-blue-600 dark:text-blue-400"
             onClick={() => {
               setSearch("");
+              setKind("all");
               clearAll();
             }}>
             <XIcon className="size-4" />

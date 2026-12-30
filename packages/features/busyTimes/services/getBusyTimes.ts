@@ -1,7 +1,8 @@
+import process from "node:process";
 import dayjs from "@calcom/dayjs";
 import type { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import { getBusyCalendarTimes } from "@calcom/features/calendars/lib/CalendarManager";
-import { getDefinedBufferTimes } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
+import { bufferedBookingRange } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
 import { subtract } from "@calcom/features/schedules/lib/date-ranges";
 import { stringToDayjs } from "@calcom/lib/dayjs";
 import { intervalLimitKeyToUnit } from "@calcom/lib/intervalLimits/intervalLimit";
@@ -15,6 +16,7 @@ import type { Booking, EventType, Prisma, SelectedCalendar } from "@calcom/prism
 import { BookingStatus } from "@calcom/prisma/enums";
 import type { CalendarFetchMode, EventBusyDetails } from "@calcom/types/Calendar";
 import type { CredentialForCalendarService } from "@calcom/types/Credential";
+import { hasTimeBlocks } from "./timeBlocks";
 
 const BATCH_SIZE_FOR_LIMIT_CHECKS = 50;
 const MAX_CONCURRENT_LIMIT_CHECK_BATCHES = 5;
@@ -106,10 +108,8 @@ export class BusyTimesService {
       rescheduleUid && duration ? dayjs(endTime).add(duration, "minute").toDate() : new Date(endTime);
 
     // to also get bookings that are outside of start and end time, but the buffer falls within the start and end time
-    const definedBufferTimes = getDefinedBufferTimes();
-    const maxBuffer = definedBufferTimes[definedBufferTimes.length - 1];
-    const startTimeAdjustedWithMaxBuffer = dayjs(startTimeDate).subtract(maxBuffer, "minute").toDate();
-    const endTimeAdjustedWithMaxBuffer = dayjs(endTimeDate).add(maxBuffer, "minute").toDate();
+    const { startDate: startTimeAdjustedWithMaxBuffer, endDate: endTimeAdjustedWithMaxBuffer } =
+      bufferedBookingRange(startTimeDate, endTimeDate, beforeEventBuffer, afterEventBuffer);
 
     // INFO: Refactored to allow this method to take in a list of current bookings for the user.
     // Will keep support for retrieving a user's bookings if the caller does not already supply them.
@@ -196,8 +196,8 @@ export class BusyTimesService {
 
       const calendarBusyTimesQuery = await getBusyCalendarTimes(
         credentials,
-        startTime,
-        endTime,
+        beforeEventBuffer ? dayjs(startTime).subtract(beforeEventBuffer, "minute").toISOString() : startTime,
+        afterEventBuffer ? dayjs(endTime).add(afterEventBuffer, "minute").toISOString() : endTime,
         selectedCalendars,
         mode
       );
@@ -286,6 +286,26 @@ export class BusyTimesService {
         allBusyTimes: busyTimes,
       })
     );
+    if (await hasTimeBlocks()) {
+      // Private titles never enter the public availability response.
+      const blocks = await prisma.$queryRaw<
+        { start: Date; end: Date }[]
+      >`SELECT "startTime" AS start, "endTime" AS "end" FROM "NexusTimeBlock"
+          WHERE "userId" = ${userId} AND "startTime" < ${endTimeAdjustedWithMaxBuffer}
+          AND "endTime" > ${startTimeAdjustedWithMaxBuffer}`;
+      for (const block of blocks) {
+        busyTimes.push({
+          start: dayjs(block.start)
+            .subtract(afterEventBuffer || 0, "minute")
+            .toDate(),
+          end: dayjs(block.end)
+            .add(beforeEventBuffer || 0, "minute")
+            .toDate(),
+          title: "busy_time",
+          source: "time-block",
+        });
+      }
+    }
     return busyTimes;
   }
 

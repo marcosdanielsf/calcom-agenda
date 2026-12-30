@@ -511,6 +511,7 @@ async function handler(
     forceUnconfirmed = false,
     traceContext: passedTraceContext,
   } = input;
+  const isInternalSeries = isOwnerBooking && !!rawBookingData.recurringEventId;
   let bookingEmailsAndSmsTaskerAction: BookingActionType = BookingActionMap.requested;
 
   const traceContext = passedTraceContext
@@ -682,6 +683,18 @@ async function handler(
   const { userReschedulingIsOwner } = confirmationFlags;
   // Atualizado: 2026-12-06 05:59 BRT. Pix do Nexus segura inclusive criação/remarcação pelo dono.
   const requiresNexusPayment = eventType.metadata?.requiresBookingPayment === true;
+  if (
+    isInternalSeries &&
+    (requiresNexusPayment ||
+      paymentAppData.price > 0 ||
+      !eventType.recurringEvent ||
+      eventType.userId !== userId ||
+      !!eventType.teamId ||
+      !!eventType.schedulingType ||
+      !!eventType.metadata?.nexusServiceId)
+  ) {
+    throw new HttpError({ statusCode: 400, message: "agenda_new_booking_recurrence_unavailable" });
+  }
   if (forceUnconfirmed && (requiresNexusPayment || paymentAppData.price > 0)) {
     throw new HttpError({ statusCode: 400, message: "unconfirmed_paid_booking_unsupported" });
   }
@@ -961,8 +974,8 @@ async function handler(
               );
             }
           }
-        } else {
-          if (!skipAvailabilityCheck) {
+        } else if (!skipAvailabilityCheck) {
+          try {
             await ensureAvailableUsers(
               eventTypeWithUsers,
               {
@@ -974,12 +987,22 @@ async function handler(
               tracingLogger,
               calendarFetchMode
             );
+          } catch (error) {
+            if (
+              isOwnerBooking &&
+              error instanceof Error &&
+              (error.message === ErrorCode.NoAvailableUsersFound ||
+                error.message === ErrorCode.BookingNotAllowedByRestrictionSchedule)
+            ) {
+              throw new HttpError({ statusCode: 409, message: "agenda_new_booking_recurrence_conflict" });
+            }
+            throw error;
           }
         }
       }
     }
 
-    if (!input.bookingData.allRecurringDates || input.bookingData.isFirstRecurringSlot) {
+    if (!input.bookingData.allRecurringDates || input.bookingData.isFirstRecurringSlot || isInternalSeries) {
       try {
         if (!skipAvailabilityCheck) {
           availableUsers = await ensureAvailableUsers(
@@ -1203,6 +1226,9 @@ async function handler(
   const organizerUser = reqBody.teamMemberEmail
     ? (users.find((user) => user.email === reqBody.teamMemberEmail) ?? users[0])
     : users[0];
+  if (isInternalSeries && organizerUser?.id !== userId) {
+    throw new HttpError({ statusCode: 400, message: "agenda_new_booking_recurrence_unavailable" });
+  }
 
   const tOrganizer = await getTranslation(organizerUser?.locale ?? "en", "common");
   const allCredentials = await getAllCredentialsIncludeServiceAccountKey(organizerUser, eventType);
@@ -1313,7 +1339,9 @@ async function handler(
     tracingLogger.info("Removed guests from the booking", guestsRemoved);
   }
 
-  const seed = `${organizerUser.username}:${dayjs(reqBody.start).utc().format()}:${Date.now()}`;
+  const seed = isInternalSeries
+    ? `agenda-grid:${reqBody.recurringEventId}:${rawBookingData.currentRecurringIndex}`
+    : `${organizerUser.username}:${dayjs(reqBody.start).utc().format()}:${Date.now()}`;
   const uid = translator.fromUUID(uuidv5(seed, uuidv5.URL));
 
   // For static link based video apps, it would have the static URL value instead of it's type(e.g. integrations:campfire_video)
@@ -1786,6 +1814,19 @@ async function handler(
         creationSource: input.bookingData.creationSource,
         tracking: reqBody.tracking,
       });
+
+      // A partial series must not invite participants or create a recurring event in another calendar.
+      if (isInternalSeries) {
+        return {
+          ...booking,
+          user: { ...booking.user, email: null },
+          paymentRequired: false,
+          isDryRun: false,
+          seatReferenceUid: undefined,
+          videoCallUrl: null,
+          previousBooking: null,
+        };
+      }
 
       if (booking?.userId) {
         const usersRepository = new UsersRepository();

@@ -5,8 +5,11 @@
 import dayjs from "@calcom/dayjs";
 import { useTimePreferences } from "@calcom/features/bookings/lib/timePreferences";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
+import { getRecurringFreq } from "@calcom/lib/recurringStrings";
 import { trpc } from "@calcom/trpc/react";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
+import type { TCreateByOwnerInputSchema } from "@calcom/trpc/server/routers/viewer/bookings/createByOwner.schema";
+import type { RecurringEvent } from "@calcom/types/Calendar";
 import { Alert } from "@calcom/ui/components/alert";
 import { Button } from "@calcom/ui/components/button";
 import { Label, Select, Switch, TextAreaField, TextField } from "@calcom/ui/components/form";
@@ -20,7 +23,7 @@ import {
 } from "@calcom/ui/components/sheet";
 import { showToast } from "@calcom/ui/components/toast";
 import type { FormEvent } from "react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   buildBookingWindow,
   describeMutationError,
@@ -35,7 +38,7 @@ type NewBookingSheetProps = {
   onClose: () => void;
 };
 
-type ServiceOption = { label: string; value: number; length: number };
+type ServiceOption = { label: string; value: number; length: number; recurringEvent: RecurringEvent | null };
 
 export function NewBookingSheet({ start, onClose }: NewBookingSheetProps) {
   return (
@@ -62,7 +65,12 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
     () =>
       (eventTypesQuery.data ?? [])
         .filter((eventType) => !eventType.team)
-        .map((eventType) => ({ value: eventType.id, label: eventType.title, length: eventType.length })),
+        .map((eventType) => ({
+          value: eventType.id,
+          label: eventType.title,
+          length: eventType.length,
+          recurringEvent: eventType.recurringEvent,
+        })),
     [eventTypesQuery.data]
   );
 
@@ -75,9 +83,15 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [notifyAttendee, setNotifyAttendee] = useState(true);
+  const [repeats, setRepeats] = useState(false);
+  const [occurrences, setOccurrences] = useState("2");
+  const [seriesRecovery, setSeriesRecovery] = useState<TCreateByOwnerInputSchema | null>(null);
+  const seriesRequestId = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const service = services.find((option) => option.value === serviceId) ?? services[0] ?? null;
+  const recurringEvent = service?.recurringEvent;
+  const maxOccurrences = Math.min(30, recurringEvent?.count ?? 0);
   // A duração é a do serviço: o motor recusa qualquer outra (validateEventLength).
   const duration = service?.length ?? 30;
   const bookingWindow = buildBookingWindow({ date, time, durationMinutes: duration, timeZone: timezone });
@@ -96,17 +110,45 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
   }, [bookingWindow, timezone, i18n.language]);
 
   const mutation = trpc.viewer.bookings.createByOwner.useMutation({
-    onSuccess: async () => {
-      showToast(t("agenda_new_booking_created"), "success");
+    onSuccess: async ({ count, seriesState }, submitted) => {
+      if (seriesState === "partial" || seriesState === "unverified") {
+        setSeriesRecovery(submitted);
+        setError(
+          seriesState === "partial"
+            ? t("agenda_new_booking_recurrence_partial", {
+                confirmed: count,
+                total: submitted.recurrence?.count,
+              })
+            : t("agenda_new_booking_recurrence_unverified")
+        );
+        await utils.viewer.bookings.get.invalidate();
+        return;
+      }
+      showToast(
+        count ? t("agenda_new_booking_series_created", { count }) : t("agenda_new_booking_created"),
+        "success"
+      );
       await utils.viewer.bookings.get.invalidate();
       onClose();
     },
-    onError: (mutationError) => setError(describeMutationError(mutationError.message, t)),
+    onError: (mutationError, submitted) => {
+      if (
+        submitted.recurrence &&
+        (!mutationError.data || mutationError.data.code === "INTERNAL_SERVER_ERROR")
+      ) {
+        setSeriesRecovery(submitted);
+        setError(t("agenda_new_booking_recurrence_unverified"));
+        void utils.viewer.bookings.get.invalidate();
+        return;
+      }
+      seriesRequestId.current = null;
+      setError(describeMutationError(mutationError.message, t));
+    },
   });
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!service) return;
+    if (!service || seriesRecovery || mutation.isPending) return;
     if (!bookingWindow) {
       setError(t("agenda_new_booking_invalid_time"));
       return;
@@ -117,6 +159,9 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
       return;
     }
     setError(null);
+    if (repeats && maxOccurrences >= 2 && !seriesRequestId.current) {
+      seriesRequestId.current = crypto.randomUUID();
+    }
     mutation.mutate({
       eventTypeId: service.value,
       start: bookingWindow.start,
@@ -125,7 +170,11 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
       timeZone: user?.timeZone ?? timezone,
       attendee: { name: name.trim(), email: email.trim(), phoneNumber },
       notes: notes.trim() || undefined,
-      notifyAttendee,
+      notifyAttendee: !repeats && notifyAttendee,
+      recurrence:
+        repeats && maxOccurrences >= 2 && seriesRequestId.current
+          ? { count: Number(occurrences), requestId: seriesRequestId.current }
+          : undefined,
     });
   };
 
@@ -151,7 +200,11 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
                 value={service}
                 isLoading={eventTypesQuery.isPending}
                 isSearchable={services.length > 6}
-                onChange={(option) => setServiceId(option?.value ?? null)}
+                onChange={(option) => {
+                  setServiceId(option?.value ?? null);
+                  setRepeats(false);
+                  setOccurrences("2");
+                }}
                 className="w-full"
                 data-testid="new-booking-service"
               />
@@ -181,6 +234,28 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
           <p className="text-subtle text-sm" data-testid="new-booking-duration">
             {t("duration")}: {duration} {t("minutes").toLowerCase()}
           </p>
+          {maxOccurrences >= 2 && (
+            <Switch label={t("recurring_event")} checked={repeats} onCheckedChange={setRepeats} />
+          )}
+          {repeats && recurringEvent && maxOccurrences >= 2 && (
+            <div>
+              <p className="text-subtle mb-2 text-sm">
+                {getRecurringFreq({ t, recurringEvent })} · {user?.timeZone ?? timezone}
+              </p>
+              <TextField
+                name="newBookingOccurrences"
+                label={t("agenda_new_booking_occurrences")}
+                hint={t("agenda_new_booking_occurrences_hint", { max: maxOccurrences })}
+                type="number"
+                min={2}
+                max={maxOccurrences}
+                step={1}
+                required
+                value={occurrences}
+                onChange={(event) => setOccurrences(event.target.value)}
+              />
+            </div>
+          )}
           <TextField
             name="newBookingName"
             label={t("agenda_new_booking_client_name")}
@@ -218,12 +293,16 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
             data-testid="new-booking-notes"
             onChange={(event) => setNotes(event.target.value)}
           />
-          <Switch
-            label={t("agenda_new_booking_notify")}
-            data-testid="new-booking-notify"
-            checked={notifyAttendee}
-            onCheckedChange={setNotifyAttendee}
-          />
+          {repeats ? (
+            <p className="text-subtle text-sm">{t("agenda_new_booking_series_internal")}</p>
+          ) : (
+            <Switch
+              label={t("agenda_new_booking_notify")}
+              data-testid="new-booking-notify"
+              checked={notifyAttendee}
+              onCheckedChange={setNotifyAttendee}
+            />
+          )}
           {error && (
             <div data-testid="new-booking-error">
               <Alert severity="error" message={error} />
@@ -235,14 +314,30 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
             <Button type="button" color="minimal" onClick={onClose} data-testid="new-booking-cancel">
               {t("cancel")}
             </Button>
-            <Button
-              type="submit"
-              color="primary"
-              loading={mutation.isPending}
-              disabled={!service || !bookingWindow}
-              data-testid="new-booking-submit">
-              {t("agenda_new_booking_save")}
-            </Button>
+            {seriesRecovery?.recurrence ? (
+              <Button
+                type="button"
+                color="primary"
+                loading={mutation.isPending}
+                onClick={() => {
+                  if (!seriesRecovery.recurrence) return;
+                  mutation.mutate({
+                    ...seriesRecovery,
+                    recurrence: { ...seriesRecovery.recurrence, reconcileOnly: true },
+                  });
+                }}>
+                {t("agenda_new_booking_recurrence_verify")}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                color="primary"
+                loading={mutation.isPending}
+                disabled={!service || !bookingWindow}
+                data-testid="new-booking-submit">
+                {t("agenda_new_booking_save")}
+              </Button>
+            )}
           </div>
         </SheetFooter>
       </form>

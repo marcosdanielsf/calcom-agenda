@@ -9,9 +9,11 @@ import { Calendar } from "@calcom/web/modules/calendars/weeklyview/components/Ca
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useGoogleBusyEvents } from "../hooks/useGoogleBusyEvents";
 import { withTimeState } from "../lib/eventTimeState";
+import { buildGoogleBusyEvents } from "../lib/googleBusy";
 import { NEW_BOOKING_GRID_STEP_MINUTES } from "../lib/newBooking";
 import { useBookingDetailsSheetStore } from "../store/bookingDetailsSheetStore";
 import type { BookingOutput } from "../types";
+import type { Block, CalendarKind } from "./PersonalTimeBlocks";
 
 // Folga entre a grade e o fim da tela, igual ao respiro lateral da casca do Nexus (sm:p-6).
 const GRID_BOTTOM_GAP_PX = 24;
@@ -19,6 +21,10 @@ const GRID_MIN_HEIGHT_PX = 320;
 const NOW_TICK_MS = 60_000;
 
 type BookingCalendarViewProps = {
+  kind?: CalendarKind;
+  blocks?: Block[];
+  onBlockClick?: (block: Block) => void;
+  showPersonal?: boolean;
   bookings: BookingOutput[];
   rangeStart: dayjs.Dayjs;
   dayCount: number;
@@ -27,6 +33,10 @@ type BookingCalendarViewProps = {
 };
 
 export function BookingCalendarView({
+  kind = "all",
+  blocks = [],
+  onBlockClick,
+  showPersonal = true,
   bookings,
   rangeStart,
   dayCount,
@@ -104,8 +114,40 @@ export function BookingCalendarView({
         };
       });
 
-    return withTimeState([...bookingEvents, ...googleBusyEvents], now);
-  }, [bookings, googleBusyEvents, rangeStart, dayCount, resolvedTheme, forcedTheme, now]);
+    const personal = blocks.flatMap((block, index) =>
+      buildGoogleBusyEvents([block], { rangeStart, dayCount, timezone, label: block.title }).map(
+        (piece, part) => ({
+          ...piece,
+          id: -1 - index * 100 - part,
+          source: "block:" + block.id,
+          options: {
+            className: "bg-muted text-emphasis border-l-4 border-red-300",
+            "data-test-id": "personal-time-block",
+          },
+        })
+      )
+    );
+    return withTimeState(
+      [
+        ...(kind === "blocks" ? [] : bookingEvents),
+        ...(kind === "appointments" || !showPersonal ? [] : googleBusyEvents),
+        ...personal,
+      ],
+      now
+    );
+  }, [
+    blocks,
+    kind,
+    showPersonal,
+    timezone,
+    bookings,
+    googleBusyEvents,
+    rangeStart,
+    dayCount,
+    resolvedTheme,
+    forcedTheme,
+    now,
+  ]);
 
   return (
     <>
@@ -131,6 +173,11 @@ export function BookingCalendarView({
           borderColor="subtle"
           selectedBookingUid={selectedBookingUid}
           onEventClick={(event) => {
+            const block = blocks.find((item) => event.source === "block:" + item.id);
+            if (block) {
+              onBlockClick?.(block);
+              return;
+            }
             const bookingUid = event.options?.bookingUid;
             if (bookingUid) {
               setSelectedBookingUid(bookingUid);

@@ -9,10 +9,14 @@ import {
   withProfessionalBookingLock,
 } from "@calcom/features/bookings/lib/professionalBookingLock";
 import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowError";
+import { HttpError } from "@calcom/lib/http-error";
+import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import { usesNexusBooking } from "@calcom/lib/nexus-booking/server";
+import { buildGridBookingSeries } from "@calcom/lib/parse-dates";
 import { prisma } from "@calcom/prisma";
 import { CreationSource } from "@calcom/prisma/enums";
 import { TRPCError } from "@trpc/server";
+import { v5 as uuidv5 } from "uuid";
 import type { TrpcSessionUser } from "../../../types";
 import type { TCreateByOwnerInputSchema } from "./createByOwner.schema";
 
@@ -26,7 +30,18 @@ type CreateByOwnerOptions = {
 
 export const NEXUS_OWNER_BOOKING_ORIGIN = "agenda_grid";
 
-export async function createByOwnerHandler({ ctx, input }: CreateByOwnerOptions) {
+type OwnerBookingResult = {
+  uid: string | null;
+  id: number | null;
+  count?: number;
+  seriesId?: string;
+  seriesState?: "complete" | "partial" | "unverified";
+};
+
+export async function createByOwnerHandler({
+  ctx,
+  input,
+}: CreateByOwnerOptions): Promise<OwnerBookingResult> {
   // Com o motor em modo Nexus a reserva pública vai para o Nexus; esta rota só sabe gravar no motor nativo.
   if (usesNexusBooking()) {
     throw new TRPCError({
@@ -47,12 +62,15 @@ export async function createByOwnerHandler({ ctx, input }: CreateByOwnerOptions)
       schedulingType: true,
       seatsPerTimeSlot: true,
       metadata: true,
+      recurringEvent: true,
+      owner: { select: { timeZone: true } },
     },
   });
   // Tipo de outra conta responde como inexistente: não revela que o id existe.
   if (!eventType || eventType.userId !== ctx.user.id) {
     throw new TRPCError({ code: "NOT_FOUND", message: "event_type_not_found" });
   }
+  const clinicalOwnerId = clinicalMappedIndividualOwner(eventType);
 
   const { attendee, notes } = input;
   const bookingData: CreateRegularBookingData & { responses: Record<string, unknown> } = {
@@ -73,24 +91,112 @@ export async function createByOwnerHandler({ ctx, input }: CreateByOwnerOptions)
     },
   };
 
+  const hostname = ctx.req?.headers?.host ?? "";
+  if (input.recurrence) {
+    const { count, requestId, reconcileOnly } = input.recurrence;
+    const recurringEventId = uuidv5(`agenda-grid:${ctx.user.id}:${eventType.id}:${requestId}`, uuidv5.URL);
+    const readSeries = async () => {
+      const rows = await prisma.booking.findMany({
+        where: { recurringEventId, eventTypeId: eventType.id, userId: ctx.user.id },
+        orderBy: { startTime: "asc" },
+        select: { id: true, uid: true },
+      });
+      const seriesState: OwnerBookingResult["seriesState"] =
+        rows.length === count ? "complete" : rows.length ? "partial" : "unverified";
+      return {
+        uid: rows[0]?.uid ?? null,
+        id: rows[0]?.id ?? null,
+        count: rows.length,
+        seriesId: recurringEventId,
+        seriesState,
+      };
+    };
+    const existing = await readSeries();
+    if (existing.count || reconcileOnly) return existing;
+    const recurrence = parseRecurringEvent(eventType.recurringEvent);
+    if (
+      eventType.teamId ||
+      eventType.schedulingType ||
+      clinicalOwnerId ||
+      eventType.seatsPerTimeSlot ||
+      !recurrence ||
+      !eventType.owner ||
+      count > recurrence.count
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "agenda_new_booking_recurrence_unavailable",
+      });
+    }
+    const dates = buildGridBookingSeries({
+      start: input.start,
+      end: input.end,
+      recurrence,
+      count,
+      timeZone: eventType.owner.timeZone,
+    });
+    if (!dates) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "agenda_new_booking_recurrence_invalid_time" });
+    }
+    const { getRecurringBookingService } = await import(
+      "@calcom/features/bookings/di/RecurringBookingService.container"
+    );
+    try {
+      await getRecurringBookingService().createBooking({
+        bookingData: dates.map((date) => ({
+          ...bookingData,
+          ...date,
+          recurringEventId,
+          recurringCount: dates.length,
+        })),
+        bookingMeta: {
+          userId: ctx.user.id,
+          hostname,
+          isOwnerBooking: true,
+          noEmail: true,
+        },
+        creationSource: CreationSource.WEBAPP,
+      });
+    } catch (cause) {
+      const recovered = await readSeries();
+      if (recovered.count) return recovered;
+      if (cause instanceof HttpError && cause.message === "agenda_new_booking_recurrence_conflict") {
+        throw new TRPCError({ code: "CONFLICT", message: cause.message, cause });
+      }
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "agenda_new_booking_recurrence_unverified",
+        cause,
+      });
+    }
+    return readSeries();
+  }
+
   // Import tardio: carregar o serviço de reserva no topo puxaria a cadeia inteira de apps ao montar o router.
   const { getRegularBookingService } = await import(
     "@calcom/features/bookings/di/RegularBookingService.container"
   );
   const create = async () => {
-    const booking = await getRegularBookingService().createBooking({
-      bookingData,
-      bookingMeta: {
-        userId: ctx.user.id,
-        hostname: ctx.req?.headers?.host ?? "",
-        skipAvailabilityCheck: true,
-        skipEventLimitsCheck: true,
-        isOwnerBooking: true,
-      },
-    });
+    const booking = await getRegularBookingService()
+      .createBooking({
+        bookingData,
+        bookingMeta: {
+          userId: ctx.user.id,
+          hostname,
+          skipAvailabilityCheck: true,
+          skipEventLimitsCheck: true,
+          isOwnerBooking: true,
+        },
+      })
+      .catch((cause: unknown) => {
+        if (String(cause).includes("nexus_time_conflict")) {
+          throw new TRPCError({ code: "CONFLICT", message: "agenda_block_conflict", cause });
+        }
+        throw cause;
+      });
     return { uid: booking.uid ?? null, id: booking.id ?? null };
   };
-  if (!clinicalMappedIndividualOwner(eventType)) return create();
+  if (!clinicalOwnerId) return create();
   return withProfessionalBookingLock(ctx.user.id, async () => {
     const conflict = await hasProfessionalBookingConflict({
       ownerId: ctx.user.id,

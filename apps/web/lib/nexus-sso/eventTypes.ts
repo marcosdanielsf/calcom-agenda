@@ -3,6 +3,7 @@
 // titulo, duracao, descricao, visibilidade e ordem. Plano no repo do Nexus:
 // docs/plans/2026-10-08-1645-agenda-servicos-v2-catalogo-nexus-horario-motor.md.
 import { randomBytes, randomUUID } from "node:crypto";
+import { MAX_SERVICE_BUFFER_MINUTES } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
 import slugify from "@calcom/lib/slugify";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
@@ -84,6 +85,8 @@ export const nexusEventTypeInputSchema = z
     position: z.number().int().min(0).max(100000),
     // Vagas por horario (reserva em grupo). Ausente = nao mexe; nulo = volta a um cliente por horario.
     seatsPerTimeSlot: z.number().int().min(2).max(100).nullable().optional(),
+    beforeEventBuffer: z.number().int().min(0).max(MAX_SERVICE_BUFFER_MINUTES).optional(),
+    afterEventBuffer: z.number().int().min(0).max(MAX_SERVICE_BUFFER_MINUTES).optional(),
     // Atendimento em domicilio: true garante a pergunta obrigatoria de endereco na reserva, false
     // tira essa pergunta, ausente = nao mexe nas perguntas (Nexus antigo).
     requireServiceAddress: z.boolean().optional(),
@@ -270,6 +273,8 @@ export async function upsertNexusEventType(
     description: input.description,
     hidden: input.hidden,
     position: POSITION_TOPO - input.position,
+    ...(input.beforeEventBuffer === undefined ? {} : { beforeEventBuffer: input.beforeEventBuffer }),
+    ...(input.afterEventBuffer === undefined ? {} : { afterEventBuffer: input.afterEventBuffer }),
     ...(input.seatsPerTimeSlot === undefined
       ? {}
       : input.seatsPerTimeSlot === null

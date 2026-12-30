@@ -1,14 +1,21 @@
 "use client";
 
 import dayjs from "@calcom/dayjs";
+import { useTimePreferences } from "@calcom/features/bookings/lib/timePreferences";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { useGetTheme } from "@calcom/lib/hooks/useTheme";
 import classNames from "@calcom/ui/classNames";
 import { useMemo } from "react";
-import { buildMonthGrid, countBookingsByDay, groupBookingsByDay } from "../lib/calendarRange";
+import { useGoogleBusyEvents } from "../hooks/useGoogleBusyEvents";
+import { buildMonthGrid, groupBookingsByDay } from "../lib/calendarRange";
+import { buildGoogleBusyEvents } from "../lib/googleBusy";
 import type { BookingOutput } from "../types";
+import type { Block, CalendarKind } from "./PersonalTimeBlocks";
 
 type BookingMonthViewProps = {
+  kind?: CalendarKind;
+  blocks?: Block[];
+  showPersonal?: boolean;
   bookings: BookingOutput[];
   anchor: dayjs.Dayjs;
   weekStart: number;
@@ -17,17 +24,36 @@ type BookingMonthViewProps = {
 
 const MAX_TITLES = 2;
 
-export function BookingMonthView({ bookings, anchor, weekStart, onDayClick }: BookingMonthViewProps) {
+export function BookingMonthView({
+  bookings,
+  anchor,
+  weekStart,
+  onDayClick,
+  kind = "all",
+  blocks = [],
+  showPersonal = true,
+}: BookingMonthViewProps) {
   const { i18n } = useLocale();
   const { resolvedTheme, forcedTheme } = useGetTheme();
   const colorKey = !forcedTheme && resolvedTheme === "dark" ? "darkEventTypeColor" : "lightEventTypeColor";
-  // Mesmo fuso da grade Dia/Semana, que usa o relógio do navegador
-  const timezone = useMemo(() => dayjs.tz.guess(), []);
+  const { timezone } = useTimePreferences();
 
   const grid = useMemo(() => buildMonthGrid(anchor, weekStart), [anchor, weekStart]);
   const byDay = useMemo(() => groupBookingsByDay(bookings, timezone), [bookings, timezone]);
-  const counts = useMemo(() => countBookingsByDay(bookings, timezone), [bookings, timezone]);
-  const todayKey = dayjs().format("YYYY-MM-DD");
+  const rangeStart = grid[0][0].startOf("day");
+  const dayCount = grid.length * 7;
+  const google = useGoogleBusyEvents({ bookings, rangeStart, dayCount, timezone });
+  const busyDays = useMemo(
+    () =>
+      groupBookingsByDay(
+        [...google, ...buildGoogleBusyEvents(blocks, { rangeStart, dayCount, timezone, label: "" })].map(
+          (item) => ({ title: item.title, startTime: item.start })
+        ),
+        timezone
+      ),
+    [google, blocks, rangeStart, dayCount, timezone]
+  );
+  const todayKey = dayjs().tz(timezone).format("YYYY-MM-DD");
 
   const weekdayFormatter = useMemo(
     () => new Intl.DateTimeFormat(i18n.language, { weekday: "short" }),
@@ -51,8 +77,9 @@ export function BookingMonthView({ bookings, anchor, weekStart, onDayClick }: Bo
           className="border-subtle grid grid-cols-7 border-b last:border-b-0">
           {row.map((day) => {
             const key = day.format("YYYY-MM-DD");
-            const dayBookings = byDay.get(key) ?? [];
-            const count = counts.get(key) ?? 0;
+            const dayBookings = kind === "blocks" ? [] : (byDay.get(key) ?? []);
+            const busy = kind === "appointments" || !showPersonal ? [] : (busyDays.get(key) ?? []);
+            const count = dayBookings.length + busy.length;
             const isToday = key === todayKey;
             const inMonth = day.month() === anchor.month();
             return (
@@ -82,6 +109,15 @@ export function BookingMonthView({ bookings, anchor, weekStart, onDayClick }: Bo
                     </span>
                   )}
                 </span>
+                {busy
+                  .slice(0, Math.max(0, MAX_TITLES - Math.min(dayBookings.length, MAX_TITLES)))
+                  .map((entry, index) => (
+                    <span
+                      key={index}
+                      className="bg-muted text-subtle hidden truncate rounded border-l-4 border-red-300 px-1 text-xs sm:block">
+                      {entry.title}
+                    </span>
+                  ))}
                 {dayBookings.slice(0, MAX_TITLES).map((booking) => {
                   const color = booking.eventType?.eventTypeColor?.[colorKey];
                   return (

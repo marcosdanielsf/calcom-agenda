@@ -400,6 +400,7 @@ model TravelSchedule {
 
 // It holds Personal Profiles of a User plus it has email, password and other core things..
 model User {
+  nexusTimeBlocks NexusTimeBlock[]
   id                  Int                  @id @default(autoincrement())
   uuid                String               @unique @default(uuid()) @db.Uuid
   username            String?
@@ -929,6 +930,18 @@ model Booking {
   @@index([userId, status, startTime])
   @@index([eventTypeId, status])
   @@index([userId, createdAt])
+}
+
+model NexusTimeBlock {
+  id        String   @id @db.Uuid
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  startTime DateTime
+  endTime   DateTime
+  version   Int      @default(1)
+
+  @@index([userId, endTime])
 }
 
 // Atualizado: 2026-11-20 08:06 BRT. Um pool representa um recurso

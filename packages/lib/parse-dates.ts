@@ -1,10 +1,8 @@
-import { RRule } from "rrule";
-
 import type { Dayjs } from "@calcom/dayjs";
 import dayjs from "@calcom/dayjs";
 import { detectBrowserTimeFormat, TimeFormat } from "@calcom/lib/timeFormat";
 import type { RecurringEvent } from "@calcom/types/Calendar";
-
+import { RRule } from "rrule";
 import { parseZone } from "./parse-zone";
 
 type ExtraOptions = { withDefaultTimeFormat?: boolean; selectedTimeFormat?: TimeFormat };
@@ -115,3 +113,51 @@ export const parseRecurringDates = (
 
   return [dateStrings, times.map((t) => t.toDate())];
 };
+
+export function buildGridBookingSeries({
+  start,
+  end,
+  recurrence,
+  count,
+  timeZone,
+}: {
+  start: string;
+  end: string;
+  recurrence: RecurringEvent;
+  count: number;
+  timeZone: string;
+}) {
+  const localFormat = "YYYY-MM-DDTHH:mm:ss.SSS";
+  const durationMs = Date.parse(end) - Date.parse(start);
+  const firstLocal = dayjs(start).tz(timeZone).format(localFormat);
+  if (
+    !Number.isSafeInteger(recurrence.interval) ||
+    recurrence.interval < 1 ||
+    recurrence.freq > RRule.DAILY ||
+    recurrence.until ||
+    recurrence.tzid
+  ) {
+    return null;
+  }
+  // Expand the local calendar first so a change in UTC offset cannot move the selected wall time.
+  const localDates = new RRule({
+    freq: recurrence.freq,
+    interval: recurrence.interval,
+    count,
+    dtstart: new Date(`${firstLocal}Z`),
+  }).all();
+  const dates = localDates.map((date, index) => {
+    const wallTime = dayjs.utc(date).format(localFormat);
+    const startAt = index === 0 ? dayjs(start).tz(timeZone) : dayjs.tz(wallTime, timeZone);
+    if (startAt.format(localFormat) !== wallTime) return null;
+    return { start: startAt.toISOString(), end: startAt.add(durationMs, "millisecond").toISOString() };
+  });
+  const windows = dates.filter((date) => date !== null);
+  if (
+    windows.length !== count ||
+    windows.some((date, index) => index > 0 && Date.parse(date.start) < Date.parse(windows[index - 1].end))
+  ) {
+    return null;
+  }
+  return windows;
+}

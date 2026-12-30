@@ -1,20 +1,35 @@
+import { HttpError } from "@calcom/lib/http-error";
+import { Frequency } from "@calcom/prisma/zod-utils";
 import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createByOwnerHandler, NEXUS_OWNER_BOOKING_ORIGIN } from "./createByOwner.handler";
 import { ZCreateByOwnerInputSchema } from "./createByOwner.schema";
 
 const mockFindUnique = vi.fn();
+const mockFindSeries = vi.fn();
 const mockCreateBooking = vi.fn();
 const mockProfessionalLock = vi.fn(async (_ownerId: number, action: () => Promise<unknown>) => action());
 const mockProfessionalConflict = vi.fn();
 
 vi.mock("@calcom/prisma", () => ({
-  prisma: { eventType: { findUnique: (...args: unknown[]) => mockFindUnique(...args) } },
+  prisma: {
+    eventType: { findUnique: (...args: unknown[]) => mockFindUnique(...args) },
+    booking: { findMany: (...args: unknown[]) => mockFindSeries(...args) },
+  },
   default: {},
 }));
 vi.mock("@calcom/features/bookings/di/RegularBookingService.container", () => ({
   getRegularBookingService: () => ({ createBooking: mockCreateBooking }),
 }));
+vi.mock("@calcom/features/bookings/di/RecurringBookingService.container", async () => {
+  const { RecurringBookingService } = await import(
+    "@calcom/features/bookings/lib/service/RecurringBookingService"
+  );
+  return {
+    getRecurringBookingService: () =>
+      new RecurringBookingService({ regularBookingService: { createBooking: mockCreateBooking } }),
+  };
+});
 vi.mock("@calcom/features/bookings/lib/professionalBookingLock", () => ({
   clinicalMappedIndividualOwner: (eventType: { userId: number | null; metadata?: unknown }) =>
     (eventType.metadata as { nexusServiceId?: string } | undefined)?.nexusServiceId ? eventType.userId : null,
@@ -40,10 +55,24 @@ const input = {
   notes: "Primeira consulta",
 };
 const ctx = { user: { id: 42, locale: "pt-BR" }, req: { headers: { host: "agenda.socialfy.me" } } };
+const recurringType = {
+  id: 7,
+  userId: 42,
+  owner: { timeZone: "America/New_York" },
+  recurringEvent: { freq: Frequency.WEEKLY, interval: 1, count: 3 },
+};
+const recurringInput = {
+  ...input,
+  start: "2026-10-30T14:00:00.000Z",
+  end: "2026-10-30T14:30:00.000Z",
+  recurrence: { count: 3, requestId: "c4761a64-28b4-4a3e-89e7-6427315d9862" },
+};
 
 describe("createByOwnerHandler", () => {
   beforeEach(() => {
     mockFindUnique.mockReset();
+    mockFindSeries.mockReset();
+    mockFindSeries.mockResolvedValue([]);
     mockCreateBooking.mockReset();
     mockCreateBooking.mockResolvedValue({ uid: "abc", id: 99 });
     mockRateLimit.mockReset();
@@ -161,6 +190,103 @@ describe("createByOwnerHandler", () => {
     const responses = mockCreateBooking.mock.calls[0][0].bookingData.responses;
     expect(responses).not.toHaveProperty("attendeePhoneNumber");
     expect(responses).not.toHaveProperty("notes");
+  });
+
+  it("expande a série no fuso do organizador e encaminha todas as datas para conferência antes da primeira gravação", async () => {
+    mockFindUnique.mockResolvedValue(recurringType);
+    mockFindSeries.mockResolvedValueOnce([]).mockResolvedValue([
+      { uid: "abc", id: 99 },
+      { uid: "def", id: 100 },
+      { uid: "ghi", id: 101 },
+    ]);
+    await expect(createByOwnerHandler({ ctx, input: recurringInput })).resolves.toMatchObject({
+      uid: "abc",
+      id: 99,
+      count: 3,
+      seriesState: "complete",
+    });
+    const calls = mockCreateBooking.mock.calls.map(([call]) => call);
+    expect(calls.map((call) => call.bookingData.start)).toEqual([
+      "2026-10-30T14:00:00.000Z",
+      "2026-11-06T15:00:00.000Z",
+      "2026-11-13T15:00:00.000Z",
+    ]);
+    expect(calls[1].bookingData.end).toBe("2026-11-06T15:30:00.000Z");
+    expect(calls[0].bookingData.allRecurringDates).toHaveLength(3);
+    expect(calls[0].bookingData.numSlotsToCheckForAvailability).toBe(3);
+    expect(calls[0].bookingMeta.skipAvailabilityCheck).toBeUndefined();
+    expect(calls[0].bookingMeta.isOwnerBooking).toBe(true);
+    expect(new Set(calls.map((call) => call.bookingData.recurringEventId)).size).toBe(1);
+    expect(calls.map((call) => call.bookingData.noEmail)).toEqual([true, true, true]);
+  });
+
+  it("em conflito na conferência, não encaminha nenhuma ocorrência posterior", async () => {
+    mockFindUnique.mockResolvedValue(recurringType);
+    mockCreateBooking.mockRejectedValueOnce(
+      new HttpError({ statusCode: 409, message: "agenda_new_booking_recurrence_conflict" })
+    );
+    await expect(createByOwnerHandler({ ctx, input: recurringInput })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(mockCreateBooking).toHaveBeenCalledTimes(1);
+  });
+
+  it("uma falha após a primeira ocorrência confirma o parcial e a mesma tentativa só relê", async () => {
+    mockFindUnique.mockResolvedValue(recurringType);
+    mockFindSeries.mockResolvedValueOnce([]).mockResolvedValue([{ uid: "abc", id: 99 }]);
+    mockCreateBooking
+      .mockResolvedValueOnce({ uid: "abc", id: 99 })
+      .mockRejectedValueOnce(new Error("timeout"));
+    const first = await createByOwnerHandler({ ctx, input: recurringInput });
+    expect(first).toMatchObject({
+      uid: "abc",
+      count: 1,
+      seriesState: "partial",
+      seriesId: expect.any(String),
+    });
+    await expect(createByOwnerHandler({ ctx, input: recurringInput })).resolves.toEqual(first);
+    await expect(
+      createByOwnerHandler({
+        ctx,
+        input: { ...recurringInput, recurrence: { ...recurringInput.recurrence, reconcileOnly: true } },
+      })
+    ).resolves.toEqual(first);
+    expect(mockFindSeries.mock.calls[0][0].where).toEqual({
+      recurringEventId: "seriesId" in first ? first.seriesId : undefined,
+      eventTypeId: 7,
+      userId: 42,
+    });
+    expect(mockCreateBooking).toHaveBeenCalledTimes(2);
+  });
+
+  it("conferência sem registros devolve estado indeterminado sem iniciar uma série", async () => {
+    mockFindUnique.mockResolvedValue(recurringType);
+    await expect(
+      createByOwnerHandler({
+        ctx,
+        input: { ...recurringInput, recurrence: { ...recurringInput.recurrence, reconcileOnly: true } },
+      })
+    ).resolves.toMatchObject({ count: 0, seriesState: "unverified" });
+    expect(mockCreateBooking).not.toHaveBeenCalled();
+  });
+
+  it("recusa série incompatível antes de chegar ao motor de reservas", async () => {
+    mockFindUnique.mockResolvedValue({ ...recurringType, teamId: 8 });
+    await expect(createByOwnerHandler({ ctx, input: recurringInput })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    mockFindUnique.mockResolvedValue({ ...recurringType, metadata: { nexusServiceId: "svc" } });
+    await expect(createByOwnerHandler({ ctx, input: recurringInput })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    mockFindUnique.mockResolvedValue(recurringType);
+    await expect(
+      createByOwnerHandler({
+        ctx,
+        input: { ...recurringInput, recurrence: { ...recurringInput.recurrence, count: 4 } },
+      })
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mockCreateBooking).not.toHaveBeenCalled();
   });
 });
 

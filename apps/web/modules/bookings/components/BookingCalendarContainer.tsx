@@ -36,6 +36,7 @@ import { BookingCalendarView } from "./BookingCalendarView";
 import { BookingDetailsSheet } from "./BookingDetailsSheet";
 import { BookingMonthView } from "./BookingMonthView";
 import { NewBookingSheet } from "./NewBookingSheet";
+import { type Block, type CalendarKind, TimeBlockEditor, usePersonalTimeBlocks } from "./PersonalTimeBlocks";
 import { ViewToggleButton } from "./ViewToggleButton";
 import { WeekPicker } from "./WeekPicker";
 
@@ -88,6 +89,20 @@ function BookingCalendarInner({
   const { range, setRange, anchor, setAnchor, window: rangeWindow, userWeekStart } = calendarRange;
   const { timezone } = useTimePreferences();
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
+  const [kind, setKind] = useState<CalendarKind>("all");
+  const [editing, setEditing] = useState<{ owner: number; value: Date | Block } | null>(null);
+  const blockQuery = usePersonalTimeBlocks(
+    nexus ? user?.id : undefined,
+    rangeWindow.start.toISOString(),
+    rangeWindow.end.add(1, "millisecond").toISOString()
+  );
+  const { userIds, eventTypeIds, teamIds } = useBookingFilters();
+  const personal =
+    !!user && (!userIds?.length || userIds.includes(user.id)) && !eventTypeIds?.length && !teamIds?.length;
+  const blocks = personal && kind !== "appointments" ? (blockQuery.data?.blocks ?? []) : [];
+  const openBlock = (value: Date | Block) => {
+    if (user && blockQuery.data) setEditing({ owner: user.id, value });
+  };
 
   const rowData = useBookingCalendarData({ data, status });
 
@@ -197,6 +212,13 @@ function BookingCalendarInner({
               {t("agenda_manage_view")}
             </Button>
           )}
+          {blockQuery.data?.canCreate && personal && (
+            <Button
+              color="secondary"
+              onClick={() => openBlock(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }))}>
+              {t("agenda_block_title")}
+            </Button>
+          )}
           <Button
             color="primary"
             StartIcon="plus"
@@ -223,10 +245,17 @@ function BookingCalendarInner({
           <ViewToggleButton bookingsV3Enabled={bookingsV3Enabled} />
         </div>
       </div>
+      {blockQuery.isError && (
+        <button className="text-sm text-red-600" type="button" onClick={() => void blockQuery.refetch()}>
+          {t("agenda_block_load")} · {t("retry")}
+        </button>
+      )}
       <div className={nexus && filtersOpen ? "flex min-h-0 flex-1 flex-col gap-3 md:flex-row" : "contents"}>
         {nexus && filtersOpen && (
           <div className="md:order-last">
             <BookingCalendarFilters
+              kind={kind}
+              setKind={setKind}
               currentUser={user}
               canReadOthersBookings={permissions.canReadOthersBookings}
               onClose={() => setFiltersOpen(false)}
@@ -239,6 +268,9 @@ function BookingCalendarInner({
           ) : range === "month" ? (
             <BookingMonthView
               bookings={bookings}
+              kind={kind}
+              blocks={blocks}
+              showPersonal={!nexus || personal}
               anchor={anchor}
               weekStart={userWeekStart}
               onDayClick={(day) => {
@@ -249,14 +281,32 @@ function BookingCalendarInner({
           ) : (
             <BookingCalendarView
               bookings={bookings}
+              kind={kind}
+              blocks={blocks}
+              showPersonal={!nexus || personal}
+              onBlockClick={openBlock}
               rangeStart={rangeWindow.start}
               dayCount={range === "day" ? 1 : 7}
-              onEmptyCellClick={setNewBookingStart}
+              onEmptyCellClick={
+                kind === "blocks"
+                  ? blockQuery.data?.canCreate && personal
+                    ? openBlock
+                    : undefined
+                  : setNewBookingStart
+              }
             />
           )}
         </div>
       </div>
       <NewBookingSheet start={newBookingStart} onClose={() => setNewBookingStart(null)} />
+      {editing && user?.id === editing.owner && (
+        <TimeBlockEditor
+          owner={editing.owner}
+          initial={editing.value}
+          timezone={timezone}
+          close={() => setEditing(null)}
+        />
+      )}
 
       <BookingDetailsSheet
         userTimeZone={user?.timeZone}
