@@ -78,7 +78,7 @@ export function Event({
 
   const Component = onEventClick ? "button" : "div";
 
-  const dayOfWeek = dayjs(event.start).day();
+  const dayOfWeek = dayjs(event.start).tz(timezone).day();
   const tooltipSide = dayOfWeek >= 1 && dayOfWeek <= 4 ? "right" : "left";
   const eventStart = dayjs(event.start).tz(timezone).format(timeFormat);
   const eventEnd = dayjs(event.end).tz(timezone).format(timeFormat);

@@ -14,10 +14,7 @@ export function useDerivedCalendarState({ rangeParam, anchorParam, isMobile, wee
   const range: CalendarRange = rangeParam ?? (isMobile ? "day" : "week");
   // A data explícita do operador é uma data de parede; só Hoje usa o fuso da conta.
   const anchorKey =
-    anchorParam?.format("YYYY-MM-DD") ??
-    dayjs()
-      .tz(timezone || "UTC")
-      .format("YYYY-MM-DD");
+    anchorParam?.format("YYYY-MM-DD") ?? (timezone ? dayjs().tz(timezone) : dayjs()).format("YYYY-MM-DD");
 
   const anchor = useMemo(() => dayjs(anchorKey).startOf("day"), [anchorKey]);
   const rangeWindow = useMemo(() => getRangeWindow(range, anchor, weekStart), [range, anchor, weekStart]);
