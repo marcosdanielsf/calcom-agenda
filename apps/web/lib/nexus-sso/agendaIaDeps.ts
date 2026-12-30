@@ -3,6 +3,7 @@
 // Imports tardios: carregar o servico de reserva no topo puxaria a cadeia inteira de apps.
 
 import process from "node:process";
+import type { LocationObject } from "@calcom/app-store/locations";
 import dayjs from "@calcom/dayjs";
 import {
   clinicalMappedIndividualOwner,
@@ -14,6 +15,7 @@ import { extractBaseEmail } from "@calcom/lib/extract-base-email";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
 import type { WebhookTriggerEvents } from "@calcom/prisma/enums";
+import type { EventTypeMetadata } from "@calcom/prisma/zod-utils";
 import type { AgendaIaBooking, AgendaIaDeps } from "./agendaIa";
 import { NexusAgendaIaError, PLACEHOLDER_DOMAIN, requireOwnerFree } from "./agendaIa";
 import type { ClinicalReturnBooking, ClinicalReturnDeps } from "./clinicalReturn";
@@ -35,6 +37,7 @@ const decisionSelect = {
       seatsPerTimeSlot: true,
       price: true,
       metadata: true,
+      locations: true,
     },
   },
 } satisfies Prisma.BookingSelect;
@@ -330,6 +333,7 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
               startTime: true,
               endTime: true,
               location: true,
+              fromReschedule: true,
               metadata: true,
               attendees: {
                 select: { name: true, email: true, phoneNumber: true, timeZone: true },
@@ -386,33 +390,95 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
             });
           if (updated.count !== 1) throw new NexusAgendaIaError("booking_decision_unavailable", 409);
 
-          await tx.task.create({
-            data: {
-              type: "sendWebhook",
-              referenceUid: `agenda-operator-decision:${uid}`,
-              maxAttempts: 8,
-              payload: JSON.stringify({
-                secretKey: null,
-                webhookId: webhook.id,
-                triggerEvent,
-                createdAt: now.toISOString(),
-                webhook,
-                data: {
-                  uid,
-                  bookingId: row.id,
-                  eventTypeId: row.eventTypeId,
-                  status,
-                  title: row.title,
-                  startTime: row.startTime.toISOString(),
-                  endTime: row.endTime.toISOString(),
-                  location: row.location,
-                  attendees: row.attendees,
-                  organizer: { name: row.user?.name },
-                  metadata: { nexusRequestedByOperator: "true" },
-                },
+          const enqueueDecision = async (event?: {
+            bookerUrl: string;
+            meetingUrl: string;
+            location?: string | null;
+          }) => {
+            await tx.task.create({
+              data: {
+                type: "sendWebhook",
+                referenceUid: `agenda-operator-decision:${uid}`,
+                maxAttempts: 8,
+                payload: JSON.stringify({
+                  secretKey: null,
+                  webhookId: webhook.id,
+                  triggerEvent,
+                  createdAt: now.toISOString(),
+                  webhook,
+                  data: {
+                    uid,
+                    bookingId: row.id,
+                    eventTypeId: row.eventTypeId,
+                    status,
+                    title: row.title,
+                    startTime: row.startTime.toISOString(),
+                    endTime: row.endTime.toISOString(),
+                    location: event ? event.meetingUrl || event.location : row.location,
+                    bookerUrl: event?.bookerUrl,
+                    ...(event && row.fromReschedule ? { rescheduleUid: row.fromReschedule } : {}),
+                    attendees: row.attendees,
+                    organizer: { name: row.user?.name },
+                    metadata: {
+                      nexusRequestedByOperator: "true",
+                      ...(event?.meetingUrl ? { videoCallUrl: event.meetingUrl } : {}),
+                    },
+                  },
+                }),
+              },
+            });
+          };
+
+          if (decision === "confirm") {
+            const [
+              { CalendarEventBuilder },
+              { selectStatementToGetBookingForCalEventBuilder },
+              { handleConfirmation },
+              { getUsersCredentialsIncludeServiceAccountKey },
+              { getAllCredentialsIncludeServiceAccountKey },
+              { getLocationValueForDB },
+              { distributedTracing },
+            ] = await Promise.all([
+              import("@calcom/features/CalendarEventBuilder"),
+              import("@calcom/features/bookings/repositories/BookingRepository"),
+              import("@calcom/features/bookings/lib/handleConfirmation"),
+              import("@calcom/app-store/delegationCredential"),
+              import("@calcom/features/bookings/lib/getAllCredentialsForUsersOnEvent/getAllCredentials"),
+              import("@calcom/app-store/locations"),
+              import("@calcom/lib/tracing/factory"),
+            ]);
+            const booking = await tx.booking.findUnique({
+              where: { id: row.id },
+              select: selectStatementToGetBookingForCalEventBuilder,
+            });
+            if (!booking?.user || !booking.eventType)
+              throw new NexusAgendaIaError("calendar_unavailable", 503);
+            const { user } = booking;
+            const builder = await CalendarEventBuilder.fromBooking(booking, {
+              conferenceCredentialId: getLocationValueForDB(
+                booking.location ?? "",
+                (row.eventType?.locations as LocationObject[]) || []
+              ).conferenceCredentialId,
+            });
+            const credentials = await getAllCredentialsIncludeServiceAccountKey(
+              { ...user, credentials: await getUsersCredentialsIncludeServiceAccountKey(user) },
+              { ...booking.eventType, metadata: booking.eventType.metadata as EventTypeMetadata }
+            );
+            await handleConfirmation({
+              user: { ...user, credentials },
+              evt: builder.build(),
+              prisma: tx,
+              bookingId: booking.id,
+              booking,
+              emailsEnabled: false,
+              operatorDecision: { enqueueWebhook: enqueueDecision },
+              traceContext: distributedTracing.createTrace("agenda_operator_confirmation", {
+                meta: { bookingUid: uid, userId: ownerId },
               }),
-            },
-          });
+            });
+          } else {
+            await enqueueDecision();
+          }
           return result;
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 25_000 }
@@ -476,7 +542,11 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
     },
     async markAttendance(input) {
       const { prepareAttendanceWebhook } = await import("./teamEventTypes");
-      if (!scope || !input.eventTypeId || !(await prepareAttendanceWebhook(scope, input.ownerId, input.eventTypeId))) {
+      if (
+        !scope ||
+        !input.eventTypeId ||
+        !(await prepareAttendanceWebhook(scope, input.ownerId, input.eventTypeId))
+      ) {
         throw new NexusAgendaIaError("calendar_unavailable", 503);
       }
       const { default: handleMarkNoShow } = await import("@calcom/features/handleMarkNoShow");

@@ -13,10 +13,53 @@ const oooFind = vi.fn();
 const bookingFind = vi.fn();
 const bookingList = vi.fn();
 const bookingUpdate = vi.fn();
+const confirmationFind = vi.fn();
+const confirmationUpdate = vi.fn();
 const webhookFind = vi.fn();
 const taskCreate = vi.fn();
 const transaction = vi.fn();
 const sendGeneric = vi.fn();
+const createCalendarEvent = vi.fn();
+const deleteCalendarEvent = vi.fn();
+const sendScheduledEmailsAndSMS = vi.fn();
+const getWebhooks = vi.fn();
+const scheduleNoShowTriggers = vi.fn();
+const bookerUrl = "https://agenda.example.test";
+const meetingUrl = "https://meet.google.com/syn-thet-ics";
+const meetLocation = "integrations:google:meet";
+const calendarReference = { type: "google_calendar", uid: "calendar-event-1" };
+
+vi.mock("@calcom/features/bookings/lib/EventManager", () => ({
+  default: class {
+    create = createCalendarEvent;
+    deleteEventsAndMeetings = deleteCalendarEvent;
+  },
+}));
+vi.mock("@calcom/features/CalendarEventBuilder", () => ({
+  CalendarEventBuilder: {
+    fromBooking: async (booking: { uid: string; location: string }) => ({
+      build: () => ({ uid: booking.uid, location: booking.location, bookerUrl }),
+    }),
+  },
+}));
+vi.mock("@calcom/features/bookings/repositories/BookingRepository", () => ({
+  selectStatementToGetBookingForCalEventBuilder: { uid: true, location: true },
+}));
+vi.mock("@calcom/app-store/delegationCredential", () => ({
+  getUsersCredentialsIncludeServiceAccountKey: async () => [],
+}));
+vi.mock("@calcom/features/bookings/lib/getAllCredentialsForUsersOnEvent/getAllCredentials", () => ({
+  getAllCredentialsIncludeServiceAccountKey: async () => [],
+}));
+vi.mock("@calcom/features/bookings/lib/handleNewBooking/scheduleNoShowTriggers", () => ({
+  scheduleNoShowTriggers: (...args: unknown[]) => scheduleNoShowTriggers(...args),
+}));
+vi.mock("@calcom/emails/email-manager", () => ({
+  sendScheduledEmailsAndSMS: (...args: unknown[]) => sendScheduledEmailsAndSMS(...args),
+}));
+vi.mock("@calcom/features/webhooks/lib/getWebhooks", () => ({
+  default: (...args: unknown[]) => getWebhooks(...args),
+}));
 
 vi.mock("@calcom/prisma", () => ({
   default: {
@@ -297,7 +340,7 @@ describe("decisão interna de compromisso", () => {
     status: "PENDING",
     title: "Consulta",
     description: null,
-    location: null,
+    location: meetLocation,
     startTime: new Date("2026-12-31T13:00:00Z"),
     endTime: new Date("2026-12-31T13:30:00Z"),
     recurringEventId: null,
@@ -333,6 +376,13 @@ describe("decisão interna de compromisso", () => {
       bookingFind,
       bookingList,
       bookingUpdate,
+      confirmationFind,
+      confirmationUpdate,
+      createCalendarEvent,
+      deleteCalendarEvent,
+      sendScheduledEmailsAndSMS,
+      getWebhooks,
+      scheduleNoShowTriggers,
       webhookFind,
       taskCreate,
       transaction,
@@ -352,11 +402,25 @@ describe("decisão interna de compromisso", () => {
     bookingFind.mockResolvedValue(pending);
     bookingList.mockResolvedValue([pending]);
     bookingUpdate.mockResolvedValue({ count: 1 });
+    confirmationFind.mockResolvedValue({
+      ...pending,
+      status: "ACCEPTED",
+      metadata: { ...pending.metadata, nexusOperatorDecision: "confirm" },
+    });
+    createCalendarEvent.mockResolvedValue({
+      results: [{ success: true, type: "google_calendar", createdEvent: { hangoutLink: meetingUrl } }],
+      referencesToCreate: [calendarReference],
+    });
     webhookFind.mockResolvedValue(subscription);
     transaction.mockImplementation((callback) =>
       callback({
         $queryRaw: lock,
-        booking: { findFirst: bookingFind, updateMany: bookingUpdate },
+        booking: {
+          findFirst: bookingFind,
+          findUnique: confirmationFind,
+          updateMany: bookingUpdate,
+          update: confirmationUpdate,
+        },
         webhook: { findFirst: webhookFind },
         task: { create: taskCreate },
       })
@@ -438,9 +502,94 @@ describe("decisão interna de compromisso", () => {
     expect(taskCreate).not.toHaveBeenCalled();
   });
 
+  it("confirma com evento de calendário, links completos e somente o webhook da subconta", async () => {
+    bookingFind.mockResolvedValueOnce({ ...pending, fromReschedule: "appointment-previous" });
+    await expect(createAgendaIaDeps(scope).decideBooking(decision)).resolves.toEqual({
+      uid: decision.uid,
+      status: "accepted",
+    });
+    expect(createCalendarEvent).toHaveBeenCalledTimes(1);
+    expect(createCalendarEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: decision.uid, location: meetLocation, bookerUrl }),
+      { skipCalendarEvent: false }
+    );
+    expect(bookingUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+      createCalendarEvent.mock.invocationCallOrder[0]
+    );
+    expect(confirmationUpdate).toHaveBeenCalledWith({
+      where: { id: pending.id },
+      data: {
+        status: "ACCEPTED",
+        references: { create: [calendarReference] },
+        metadata: { ...pending.metadata, nexusOperatorDecision: "confirm", videoCallUrl: meetingUrl },
+      },
+    });
+    expect(JSON.parse(taskCreate.mock.calls[0][0].data.payload).data).toMatchObject({
+      bookerUrl,
+      location: meetingUrl,
+      rescheduleUid: "appointment-previous",
+      metadata: {
+        nexusRequestedByOperator: "true",
+        videoCallUrl: meetingUrl,
+      },
+    });
+    expect(sendScheduledEmailsAndSMS).not.toHaveBeenCalled();
+    expect(getWebhooks).not.toHaveBeenCalled();
+    expect(scheduleNoShowTriggers).not.toHaveBeenCalled();
+    expect(taskCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("reverte evento externo quando a confirmação não consegue gravar a tarefa", async () => {
+    taskCreate.mockRejectedValueOnce(new Error("task store unavailable"));
+    await expect(createAgendaIaDeps(scope).decideBooking(decision)).rejects.toThrow("task store unavailable");
+    expect(deleteCalendarEvent).toHaveBeenCalledWith({
+      event: expect.objectContaining({ uid: decision.uid }),
+      bookingReferences: [calendarReference],
+      verifyDeletion: true,
+    });
+    expect(sendScheduledEmailsAndSMS).not.toHaveBeenCalled();
+    expect(getWebhooks).not.toHaveBeenCalled();
+  });
+
+  it("não registra confirmação de Meet sem o link do calendário", async () => {
+    createCalendarEvent.mockResolvedValueOnce({
+      results: [{ success: true, createdEvent: {} }],
+      referencesToCreate: [calendarReference],
+    });
+    await expect(createAgendaIaDeps(scope).decideBooking(decision)).rejects.toThrow(
+      "Operator confirmation could not create the calendar event and meeting"
+    );
+    expect(confirmationUpdate).not.toHaveBeenCalled();
+    expect(taskCreate).not.toHaveBeenCalled();
+    expect(deleteCalendarEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("não aceita outra sala de vídeo quando o compromisso foi marcado como Meet", async () => {
+    createCalendarEvent.mockImplementationOnce(async (event) => {
+      event.location = "integrations:daily";
+      event.videoCallData = { type: "daily_video" };
+      return {
+        results: [{ success: true, type: "daily_video" }],
+        referencesToCreate: [{ type: "daily_video", uid: "temporary-video-room" }],
+      };
+    });
+    await expect(createAgendaIaDeps(scope).decideBooking(decision)).rejects.toThrow(
+      "Operator confirmation could not create the calendar event and meeting"
+    );
+    expect(confirmationUpdate).not.toHaveBeenCalled();
+    expect(taskCreate).not.toHaveBeenCalled();
+    expect(deleteCalendarEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookingReferences: [{ type: "daily_video", uid: "temporary-video-room" }],
+        verifyDeletion: true,
+      })
+    );
+  });
+
   it("uma alteração concorrente bloqueia o CAS sem agendar webhook", async () => {
     bookingUpdate.mockResolvedValueOnce({ count: 0 });
     await expect(createAgendaIaDeps(scope).decideBooking(decision)).rejects.toMatchObject({ status: 409 });
+    expect(createCalendarEvent).not.toHaveBeenCalled();
     expect(taskCreate).not.toHaveBeenCalled();
   });
 
@@ -457,6 +606,7 @@ describe("decisão interna de compromisso", () => {
       createAgendaIaDeps(scope).decideBooking({ ...decision, decision: "reject" })
     ).rejects.toMatchObject({ status: 409 });
     expect(bookingUpdate).not.toHaveBeenCalled();
+    expect(createCalendarEvent).not.toHaveBeenCalled();
     expect(taskCreate).not.toHaveBeenCalled();
   });
 

@@ -163,7 +163,7 @@ const buildWhereClauseForActiveBookings = ({
     : {}),
 });
 
-const selectStatementToGetBookingForCalEventBuilder = {
+export const selectStatementToGetBookingForCalEventBuilder = {
   id: true,
   uid: true,
   title: true,
