@@ -8,17 +8,18 @@ import { Alert } from "@calcom/ui/components/alert";
 import { Button } from "@calcom/ui/components/button";
 import { ButtonGroup } from "@calcom/ui/components/buttonGroup";
 import { ToggleGroup } from "@calcom/ui/components/form";
-import { ChevronLeftIcon, ChevronRightIcon } from "@coss/ui/icons";
+import { ChevronLeftIcon, ChevronRightIcon, FilterIcon } from "@coss/ui/icons";
 import { getCoreRowModel, getSortedRowModel, useReactTable } from "@tanstack/react-table";
 import React, { useEffect, useMemo, useState } from "react";
 import { useBookingCalendarData } from "~/bookings/hooks/useBookingCalendarData";
-import { useBookingFilters } from "~/bookings/hooks/useBookingFilters";
 import { useBookingFilterOptions } from "~/bookings/hooks/useBookingFilterOptions";
+import { useBookingFilters } from "~/bookings/hooks/useBookingFilters";
 import { useCalendarAllowedFilters } from "~/bookings/hooks/useCalendarAllowedFilters";
 import { useCalendarAutoSelector } from "~/bookings/hooks/useCalendarAutoSelector";
 import { useCalendarRange } from "~/bookings/hooks/useCalendarRange";
 import { useFacetedUniqueValues } from "~/bookings/hooks/useFacetedUniqueValues";
 import { DataTableFilters } from "~/data-table/components/filters";
+import { useNexusShell } from "~/shell/NexusShell";
 import { buildFilterColumns, getFilterColumnVisibility } from "../columns/filterColumns";
 import {
   CALENDAR_RANGES,
@@ -30,6 +31,7 @@ import {
 import { defaultBookingStart } from "../lib/newBooking";
 import { BookingDetailsSheetStoreProvider } from "../store/bookingDetailsSheetStore";
 import type { BookingListingStatus, BookingsGetOutput, RowData } from "../types";
+import { BookingCalendarFilters } from "./BookingCalendarFilters";
 import { BookingCalendarView } from "./BookingCalendarView";
 import { BookingDetailsSheet } from "./BookingDetailsSheet";
 import { BookingMonthView } from "./BookingMonthView";
@@ -81,6 +83,8 @@ function BookingCalendarInner({
 }: BookingCalendarInnerProps) {
   const { t, i18n } = useLocale();
   const user = useMeQuery().data;
+  const nexus = useNexusShell();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const { range, setRange, anchor, setAnchor, window: rangeWindow, userWeekStart } = calendarRange;
   const { timezone } = useTimePreferences();
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
@@ -159,7 +163,7 @@ function BookingCalendarInner({
         className="-mx-1 mb-4 flex items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="flex shrink-0 items-center gap-2">
           <WeekPicker anchor={anchor} label={periodLabel} onDateChange={setAnchor} />
-          {allowedFilterIds.length > 0 && <DataTableFilters.FilterBar table={table} />}
+          {!nexus && allowedFilterIds.length > 0 && <DataTableFilters.FilterBar table={table} />}
         </div>
 
         <div className="flex shrink-0 items-center gap-2 md:ml-auto">
@@ -182,6 +186,17 @@ function BookingCalendarInner({
           <Button color="secondary" onClick={goToToday} className="min-h-10 capitalize">
             {t("today")}
           </Button>
+          {nexus && (
+            <Button
+              type="button"
+              color="secondary"
+              aria-expanded={filtersOpen}
+              aria-controls={filtersOpen ? "calendar-filters" : undefined}
+              onClick={() => setFiltersOpen(!filtersOpen)}>
+              <FilterIcon className="mr-2 size-4" />
+              {t("agenda_manage_view")}
+            </Button>
+          )}
           <Button
             color="primary"
             StartIcon="plus"
@@ -208,27 +223,39 @@ function BookingCalendarInner({
           <ViewToggleButton bookingsV3Enabled={bookingsV3Enabled} />
         </div>
       </div>
-      {hasError && ErrorView ? (
-        ErrorView
-      ) : range === "month" ? (
-        <BookingMonthView
-          bookings={bookings}
-          anchor={anchor}
-          weekStart={userWeekStart}
-          onDayClick={(day) => {
-            setRange("week");
-            setAnchor(day);
-          }}
-        />
-      ) : (
-        <BookingCalendarView
-          bookings={bookings}
-          rangeStart={rangeWindow.start}
-          dayCount={range === "day" ? 1 : 7}
-          onEmptyCellClick={setNewBookingStart}
-        />
-      )}
-
+      <div className={nexus && filtersOpen ? "flex min-h-0 flex-1 flex-col gap-3 md:flex-row" : "contents"}>
+        {nexus && filtersOpen && (
+          <div className="md:order-last">
+            <BookingCalendarFilters
+              currentUser={user}
+              canReadOthersBookings={permissions.canReadOthersBookings}
+              onClose={() => setFiltersOpen(false)}
+            />
+          </div>
+        )}
+        <div className={nexus && filtersOpen ? "flex min-w-0 flex-1 flex-col" : "contents"}>
+          {hasError && ErrorView ? (
+            ErrorView
+          ) : range === "month" ? (
+            <BookingMonthView
+              bookings={bookings}
+              anchor={anchor}
+              weekStart={userWeekStart}
+              onDayClick={(day) => {
+                setRange("week");
+                setAnchor(day);
+              }}
+            />
+          ) : (
+            <BookingCalendarView
+              bookings={bookings}
+              rangeStart={rangeWindow.start}
+              dayCount={range === "day" ? 1 : 7}
+              onEmptyCellClick={setNewBookingStart}
+            />
+          )}
+        </div>
+      </div>
       <NewBookingSheet start={newBookingStart} onClose={() => setNewBookingStart(null)} />
 
       <BookingDetailsSheet
