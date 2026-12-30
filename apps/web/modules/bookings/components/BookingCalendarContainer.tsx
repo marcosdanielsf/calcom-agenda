@@ -38,7 +38,7 @@ import { BookingDetailsSheet } from "./BookingDetailsSheet";
 import { BookingMonthView } from "./BookingMonthView";
 import { NewBookingSheet } from "./NewBookingSheet";
 import { NexusCalendarToolbar } from "./NexusCalendarToolbar";
-import { type Block, type CalendarKind, TimeBlockEditor, usePersonalTimeBlocks } from "./PersonalTimeBlocks";
+import { type Block, TimeBlockEditor, usePersonalTimeBlocks } from "./PersonalTimeBlocks";
 import { ViewToggleButton } from "./ViewToggleButton";
 import { WeekPicker } from "./WeekPicker";
 
@@ -94,16 +94,14 @@ function BookingCalendarInner({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { range, setRange, anchor, setAnchor, window: rangeWindow, userWeekStart } = calendarRange;
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
-  const [kind, setKind] = useState<CalendarKind>("all");
+  const { kind, setKind, includesPersonal } = useBookingFilters();
   const [editing, setEditing] = useState<{ owner: number; value: Date | Block } | null>(null);
   const blockQuery = usePersonalTimeBlocks(
     nexus ? user?.id : undefined,
     visibleWindow.start.toISOString(),
     visibleWindow.end.add(1, "millisecond").toISOString()
   );
-  const { userIds, eventTypeIds, teamIds } = useBookingFilters();
-  const personal =
-    !!user && (!userIds?.length || userIds.includes(user.id)) && !eventTypeIds?.length && !teamIds?.length;
+  const personal = includesPersonal(user?.id);
   const blocks = personal && kind !== "appointments" ? (blockQuery.data?.blocks ?? []) : [];
   const openBlock = (value: Date | Block) => {
     if (user && blockQuery.data) setEditing({ owner: user.id, value });
@@ -268,7 +266,7 @@ function BookingCalendarInner({
       )}
       <div className={nexus && filtersOpen ? "flex min-h-0 flex-1 flex-col md:flex-row" : "contents"}>
         {nexus && filtersOpen && (
-          <div className="md:order-last">
+          <div className="md:sticky md:top-0 md:order-last md:self-start">
             <BookingCalendarFilters
               kind={kind}
               setKind={setKind}
@@ -281,7 +279,10 @@ function BookingCalendarInner({
         <div className={nexus && filtersOpen ? "flex min-w-0 flex-1 flex-col" : "contents"}>
           {hasError ? (
             ErrorView
-          ) : !isFetched || hasNextPage || isFetchingNextPage ? (
+          ) : !isFetched ||
+            hasNextPage ||
+            isFetchingNextPage ||
+            (kind === "blocks" && personal && blockQuery.isPending) ? (
             <p role="status" className="p-4 text-sm text-subtle">
               {t("loading")}
             </p>
@@ -342,9 +343,11 @@ function BookingCalendarInner({
 }
 
 export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
+  const nexus = useNexusShell();
   const { canReadOthersBookings } = props.permissions;
   const account = useMeQuery().data;
-  const { userIds, eventTypeIds, teamIds } = useBookingFilters();
+  const { userIds, eventTypeIds, teamIds, kind } = useBookingFilters();
+  const blocksOnly = nexus && kind === "blocks";
   const calendarRange = useCalendarRange();
   const timezone = account?.timeZone || "UTC";
   const visibleWindow = useMemo(
@@ -362,9 +365,10 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
       limit: 100, // Use max limit for calendar view
       filters: {
         statuses: STATUSES,
-        userIds: canReadOthersBookings ? userIds : undefined,
+        nexusResponsibleOnly: nexus || undefined,
+        userIds: nexus || canReadOthersBookings ? userIds : undefined,
         eventTypeIds,
-        teamIds: allowedFilterIds.includes("teamId") ? teamIds : undefined,
+        teamIds: nexus || allowedFilterIds.includes("teamId") ? teamIds : undefined,
         // Only the visible window (day, week or month grid) is fetched
         afterStartDate: windowStart.toISOString(),
         beforeEndDate: getFetchEndDate(windowEnd),
@@ -374,7 +378,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
       getNextPageParam: (lastPage) => lastPage.nextCursor,
       staleTime: 5 * 60 * 1000, // 5 minutes - data is considered fresh
       gcTime: 30 * 60 * 1000, // 30 minutes - cache retention time
-      enabled: !!account,
+      enabled: !!account && !blocksOnly,
     }
   );
 
@@ -382,14 +386,14 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
 
   // Automatically fetch all pages until no more data
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && !query.isError) {
+    if (!blocksOnly && hasNextPage && !isFetchingNextPage && !query.isError) {
       fetchNextPage();
     }
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, query.isError]);
+  }, [blocksOnly, hasNextPage, isFetchingNextPage, fetchNextPage, query.isError]);
 
   // Flatten all pages into a single data object
   const data = useMemo(() => {
-    if (!query.data?.pages) return undefined;
+    if (blocksOnly || !query.data?.pages) return undefined;
 
     // Combine all bookings from all pages
     const allBookings = query.data.pages.flatMap((page) => page.bookings);
@@ -401,7 +405,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
     const totalCount = query.data.pages[0]?.totalCount ?? 0;
 
     return { bookings: allBookings, recurringInfo, totalCount };
-  }, [query.data?.pages]);
+  }, [blocksOnly, query.data?.pages]);
 
   const bookings = useMemo(() => data?.bookings ?? [], [data?.bookings]);
 
@@ -414,12 +418,12 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
         timezone={timezone}
         data={data}
         allowedFilterIds={allowedFilterIds}
-        isPending={query.isPending}
-        hasError={!!query.error}
+        isPending={!blocksOnly && query.isPending}
+        hasError={!blocksOnly && !!query.error}
         errorMessage={query.error?.message}
-        hasNextPage={hasNextPage}
-        isFetched={isFetched}
-        isFetchingNextPage={isFetchingNextPage}
+        hasNextPage={!blocksOnly && hasNextPage}
+        isFetched={blocksOnly || isFetched}
+        isFetchingNextPage={!blocksOnly && isFetchingNextPage}
       />
     </BookingDetailsSheetStoreProvider>
   );

@@ -1,4 +1,5 @@
 import getAllUserBookings from "@calcom/features/bookings/lib/getAllUserBookings";
+import { PermissionCheckService } from "@calcom/features/membership/permissionCheckService";
 import type { DB } from "@calcom/kysely";
 import type { PrismaClient } from "@calcom/prisma";
 import type { Kysely } from "kysely";
@@ -153,16 +154,19 @@ describe("getBookings - stub PermissionCheckService behavior", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(PermissionCheckService.prototype, "getTeamIdsWithPermission").mockResolvedValue([]);
     mockKysely = createMockKysely();
   });
 
   it("should allow access when filtering by own userId", async () => {
     mockPrisma.user.findMany = vi.fn((args: { where?: { id?: { in?: number[] } } }) => {
       if (args?.where?.id?.in?.includes(1)) {
-        return Promise.resolve([{ id: 1, email: "user@example.com" }]) as ReturnType<typeof mockPrisma.user.findMany>;
+        return Promise.resolve([{ id: 1, email: "user@example.com" }]) as ReturnType<
+          typeof mockPrisma.user.findMany
+        >;
       }
       return Promise.resolve([]) as ReturnType<typeof mockPrisma.user.findMany>;
-    });
+    }) as unknown as typeof mockPrisma.user.findMany;
     mockPrisma.eventType.findMany = vi.fn().mockResolvedValue([]);
     mockPrisma.booking.groupBy = vi.fn().mockResolvedValue([]);
 
@@ -179,6 +183,129 @@ describe("getBookings - stub PermissionCheckService behavior", () => {
         skip: 0,
       })
     ).resolves.not.toThrow();
+  });
+
+  it("restricts Nexus responsible filtering to Booking.userId without attendee branches", async () => {
+    mockPrisma.user.findMany = vi.fn().mockResolvedValue([]);
+    mockPrisma.eventType.findMany = vi.fn().mockResolvedValue([]);
+
+    await getBookings({
+      user: mockUser,
+      prisma: mockPrisma,
+      kysely: mockKysely,
+      bookingListingByStatus: ["upcoming"],
+      filters: { nexusResponsibleOnly: true, userIds: [1] },
+      take: 10,
+      skip: 0,
+    });
+
+    expect(mockKysely._mockQueryBuilder.where).toHaveBeenCalledWith("Booking.userId", "=", 1);
+    expect(mockKysely._mockQueryBuilder.innerJoin).not.toHaveBeenCalled();
+    expect(mockKysely._mockQueryBuilder.executeTakeFirst).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a Nexus responsible userId outside the booking permission scope", async () => {
+    mockPrisma.user.findMany = vi.fn().mockResolvedValue([]);
+    mockPrisma.eventType.findMany = vi.fn().mockResolvedValue([]);
+
+    await expect(
+      getBookings({
+        user: mockUser,
+        prisma: mockPrisma,
+        kysely: mockKysely,
+        bookingListingByStatus: ["upcoming"],
+        filters: { nexusResponsibleOnly: true, userIds: [999] },
+        take: 10,
+        skip: 0,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mockKysely.executeQuery).not.toHaveBeenCalled();
+  });
+
+  it("lets a group member without booking.read see only their own bookings", async () => {
+    mockPrisma.membership.findMany = vi.fn().mockResolvedValue([{ teamId: 8 }]);
+    mockPrisma.eventType.findMany = vi.fn().mockResolvedValue([]);
+
+    await getBookings({
+      user: mockUser,
+      prisma: mockPrisma,
+      kysely: mockKysely,
+      bookingListingByStatus: ["upcoming"],
+      filters: { nexusResponsibleOnly: true, teamIds: [8] },
+      take: 10,
+      skip: 0,
+    });
+
+    expect(mockKysely._mockQueryBuilder.where).toHaveBeenCalledWith("Booking.userId", "=", 1);
+    expect(mockKysely._mockQueryBuilder.innerJoin).not.toHaveBeenCalled();
+    expect(mockKysely._mockQueryBuilder.executeTakeFirst).toHaveBeenCalledOnce();
+  });
+
+  it("does not let a group member without booking.read select another responsible user", async () => {
+    mockPrisma.membership.findMany = vi.fn().mockResolvedValue([{ teamId: 8 }]);
+    mockPrisma.eventType.findMany = vi.fn().mockResolvedValue([]);
+
+    await expect(
+      getBookings({
+        user: mockUser,
+        prisma: mockPrisma,
+        kysely: mockKysely,
+        bookingListingByStatus: ["upcoming"],
+        filters: { nexusResponsibleOnly: true, teamIds: [8], userIds: [2] },
+        take: 10,
+        skip: 0,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mockKysely.executeQuery).not.toHaveBeenCalled();
+  });
+
+  it("includes readable group bookings without exposing another user's personal bookings", async () => {
+    vi.spyOn(PermissionCheckService.prototype, "getTeamIdsWithPermission").mockResolvedValue([8]);
+    mockPrisma.eventType.findMany = vi.fn().mockResolvedValue([]);
+
+    await getBookings({
+      user: mockUser,
+      prisma: mockPrisma,
+      kysely: mockKysely,
+      bookingListingByStatus: ["upcoming"],
+      filters: { nexusResponsibleOnly: true },
+      take: 10,
+      skip: 0,
+    });
+
+    expect(mockKysely._mockQueryBuilder.where).toHaveBeenCalledWith("Booking.userId", "=", 1);
+    expect(mockKysely._mockQueryBuilder.where).toHaveBeenCalledWith(
+      "Booking.eventTypeId",
+      "in",
+      expect.any(Function)
+    );
+    expect(mockKysely._mockQueryBuilder.unionAll).toHaveBeenCalled();
+    expect(mockKysely._mockQueryBuilder.executeTakeFirst).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the authorized group when a second selected group only allows personal bookings", async () => {
+    vi.spyOn(PermissionCheckService.prototype, "getTeamIdsWithPermission").mockResolvedValue([8]);
+    mockPrisma.membership.findMany = vi.fn().mockResolvedValue([{ teamId: 9 }]);
+    mockPrisma.user.findMany = vi.fn().mockResolvedValue([{ id: 2 }]);
+    mockPrisma.eventType.findMany = vi.fn().mockResolvedValue([]);
+
+    await getBookings({
+      user: mockUser,
+      prisma: mockPrisma,
+      kysely: mockKysely,
+      bookingListingByStatus: ["upcoming"],
+      filters: { nexusResponsibleOnly: true, teamIds: [8, 9], userIds: [2] },
+      take: 10,
+      skip: 0,
+    });
+
+    expect(mockKysely._mockQueryBuilder.where).toHaveBeenCalledWith("Booking.userId", "in", [2]);
+    expect(mockKysely._mockQueryBuilder.where).toHaveBeenCalledWith(
+      "Booking.eventTypeId",
+      "in",
+      expect.any(Function)
+    );
+    expect(mockKysely._mockQueryBuilder.where).not.toHaveBeenCalledWith("Booking.userId", "=", 1);
   });
 
   it("should throw BAD_REQUEST when filtering by non-existent userIds", async () => {
@@ -219,7 +346,9 @@ describe("getBookings - stub PermissionCheckService behavior", () => {
       skip: 0,
     });
 
-    expect((mockKysely as unknown as { executeQuery: ReturnType<typeof vi.fn> }).executeQuery).toHaveBeenCalled();
+    expect(
+      (mockKysely as unknown as { executeQuery: ReturnType<typeof vi.fn> }).executeQuery
+    ).toHaveBeenCalled();
   });
 
   it("should NOT fetch user IDs when no userIds filter is provided", async () => {

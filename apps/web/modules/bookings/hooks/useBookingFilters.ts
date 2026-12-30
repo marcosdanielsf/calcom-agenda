@@ -1,7 +1,21 @@
-import { ZMultiSelectFilterValue, ZDateRangeFilterValue, ZTextFilterValue } from "@calcom/features/data-table";
+import {
+  ColumnFilterType,
+  ZDateRangeFilterValue,
+  ZMultiSelectFilterValue,
+  ZTextFilterValue,
+} from "@calcom/features/data-table";
+import { useDataTable } from "~/data-table/hooks/useDataTable";
 import { useFilterValue } from "~/data-table/hooks/useFilterValue";
+import type { CalendarKind } from "../components/PersonalTimeBlocks";
 
 export function useBookingFilters() {
+  const { updateFilter, removeFilter } = useDataTable();
+  const selected = useFilterValue("agendaKind", ZMultiSelectFilterValue)?.data[0];
+  const kind: CalendarKind = selected === "appointments" || selected === "blocks" ? selected : "all";
+  function setKind(value: CalendarKind) {
+    if (value === "all") removeFilter("agendaKind");
+    else updateFilter("agendaKind", { type: ColumnFilterType.MULTI_SELECT, data: [value] });
+  }
   const eventTypeIds = useFilterValue("eventTypeId", ZMultiSelectFilterValue)?.data as number[] | undefined;
   const teamIds = useFilterValue("teamId", ZMultiSelectFilterValue)?.data as number[] | undefined;
   const userIds = useFilterValue("userId", ZMultiSelectFilterValue)?.data as number[] | undefined;
@@ -11,6 +25,10 @@ export function useBookingFilters() {
   const bookingUid = useFilterValue("bookingUid", ZTextFilterValue)?.data?.operand as string | undefined;
 
   return {
+    kind,
+    setKind,
+    includesPersonal: (owner?: number) =>
+      !!owner && (!userIds?.length || userIds.includes(owner)) && !eventTypeIds?.length && !teamIds?.length,
     eventTypeIds,
     teamIds,
     userIds,

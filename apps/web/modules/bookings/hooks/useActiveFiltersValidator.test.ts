@@ -1,9 +1,7 @@
-import { describe, expect, it } from "vitest";
-
-import { ColumnFilterType } from "@calcom/features/data-table";
 import type { ActiveFilters } from "@calcom/features/data-table";
-
-import { createActiveFiltersValidator, type AccessibleResources } from "./useActiveFiltersValidator";
+import { ColumnFilterType } from "@calcom/features/data-table";
+import { describe, expect, it } from "vitest";
+import { type AccessibleResources, createActiveFiltersValidator } from "./useActiveFiltersValidator";
 
 describe("createActiveFiltersValidator", () => {
   const defaultAccessibleResources: AccessibleResources = {
@@ -35,7 +33,7 @@ describe("createActiveFiltersValidator", () => {
       });
     });
 
-    it("removes filter when all user IDs are invalid in multi-select", () => {
+    it("preserves an inaccessible user selection for a fail-closed query", () => {
       const validator = createActiveFiltersValidator(defaultAccessibleResources);
       const filters: ActiveFilters = [
         {
@@ -49,7 +47,7 @@ describe("createActiveFiltersValidator", () => {
 
       const result = validator(filters);
 
-      expect(result).toHaveLength(0);
+      expect(result[0].v).toEqual({ type: ColumnFilterType.MULTI_SELECT, data: [999, 888] });
     });
   });
 
@@ -76,7 +74,7 @@ describe("createActiveFiltersValidator", () => {
       });
     });
 
-    it("removes filter when all event type IDs are invalid in multi-select", () => {
+    it("preserves an inaccessible calendar selection for a fail-closed query", () => {
       const validator = createActiveFiltersValidator(defaultAccessibleResources);
       const filters: ActiveFilters = [
         {
@@ -90,7 +88,7 @@ describe("createActiveFiltersValidator", () => {
 
       const result = validator(filters);
 
-      expect(result).toHaveLength(0);
+      expect(result[0].v).toEqual({ type: ColumnFilterType.MULTI_SELECT, data: [999, 888] });
     });
   });
 
@@ -117,7 +115,7 @@ describe("createActiveFiltersValidator", () => {
       });
     });
 
-    it("removes filter when all team IDs are invalid in multi-select", () => {
+    it("preserves an inaccessible group selection for a fail-closed query", () => {
       const validator = createActiveFiltersValidator(defaultAccessibleResources);
       const filters: ActiveFilters = [
         {
@@ -131,7 +129,7 @@ describe("createActiveFiltersValidator", () => {
 
       const result = validator(filters);
 
-      expect(result).toHaveLength(0);
+      expect(result[0].v).toEqual({ type: ColumnFilterType.MULTI_SELECT, data: [999, 888] });
     });
   });
 
@@ -218,23 +216,25 @@ describe("createActiveFiltersValidator", () => {
 
       const result = validator(filters);
 
-      expect(result).toHaveLength(3);
+      expect(result).toHaveLength(4);
       expect(result[0].f).toBe("userId");
       expect(result[0].v).toEqual({
         type: ColumnFilterType.MULTI_SELECT,
         data: [1],
       });
-      expect(result[1].f).toBe("teamId");
-      expect(result[1].v).toEqual({
+      expect(result[1].f).toBe("eventTypeId");
+      expect(result[1].v).toEqual({ type: ColumnFilterType.MULTI_SELECT, data: [888] });
+      expect(result[2].f).toBe("teamId");
+      expect(result[2].v).toEqual({
         type: ColumnFilterType.MULTI_SELECT,
         data: [100],
       });
-      expect(result[2].f).toBe("status");
+      expect(result[3].f).toBe("status");
     });
   });
 
   describe("empty accessible resources", () => {
-    it("removes all ID-based filters when no resources are accessible", () => {
+    it("preserves ID filters when no resources are accessible", () => {
       const validator = createActiveFiltersValidator({
         userIds: [],
         eventTypeIds: [],
@@ -266,8 +266,10 @@ describe("createActiveFiltersValidator", () => {
 
       const result = validator(filters);
 
-      expect(result).toHaveLength(1);
-      expect(result[0].f).toBe("status");
+      expect(result).toHaveLength(3);
+      expect(result[0].v).toEqual({ type: ColumnFilterType.MULTI_SELECT, data: [1, 2] });
+      expect(result[1].v).toEqual({ type: ColumnFilterType.MULTI_SELECT, data: [10] });
+      expect(result[2].f).toBe("status");
     });
   });
 });

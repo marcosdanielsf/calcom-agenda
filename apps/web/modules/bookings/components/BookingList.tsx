@@ -36,7 +36,9 @@ export function BookingList({
 }: BookingListViewProps) {
   const { t } = useLocale();
   const nexus = useNexusShell();
-  const { columnVisibility, setColumnVisibility } = useDataTable();
+  const { columnVisibility, setColumnVisibility, activeFilters, searchTerm, setSearchTerm, clearAll } =
+    useDataTable();
+  const filtered = nexus && (activeFilters.length > 0 || !!searchTerm);
   const fields = ["time", "attendees", "status", "calendar", "organizer"] as const;
 
   return (
@@ -77,16 +79,33 @@ export function BookingList({
         separatorClassName="py-4 pl-6 text-xs font-medium leading-4"
         LoaderView={<SkeletonLoader />}
         EmptyView={
-          <div className="flex items-center justify-center pt-2 xl:pt-0">
-            <EmptyScreen
-              Icon="calendar"
-              headline={t("no_status_bookings_yet", { status: t(status).toLowerCase() })}
-              description={t("no_status_bookings_yet_description", {
-                status: t(status).toLowerCase(),
-                description: t(descriptionByStatus[status]),
-              })}
-            />
-          </div>
+          filtered ? (
+            <div className="flex flex-col items-center gap-3 py-6" data-testid="booking-no-matches">
+              <p role="status">
+                {t("agenda_appointments")} · {t("no_results")}
+              </p>
+              <button
+                type="button"
+                className="text-sm font-medium text-blue-600 dark:text-blue-400"
+                onClick={() => {
+                  setSearchTerm(null);
+                  clearAll();
+                }}>
+                {t("agenda_clear_all")}
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-center pt-2 xl:pt-0">
+              <EmptyScreen
+                Icon="calendar"
+                headline={t("no_status_bookings_yet", { status: t(status).toLowerCase() })}
+                description={t("no_status_bookings_yet_description", {
+                  status: t(status).toLowerCase(),
+                  description: t(descriptionByStatus[status]),
+                })}
+              />
+            </div>
+          )
         }
         ErrorView={ErrorView}
         hasError={hasError}

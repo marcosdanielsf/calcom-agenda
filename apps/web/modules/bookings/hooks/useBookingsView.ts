@@ -52,9 +52,10 @@ const localStorageStore = createLocalStorageStore();
 
 type UseBookingsViewOptions = {
   bookingsV3Enabled: boolean;
+  syncPreference?: boolean;
 };
 
-export function useBookingsView({ bookingsV3Enabled }: UseBookingsViewOptions) {
+export function useBookingsView({ bookingsV3Enabled, syncPreference = false }: UseBookingsViewOptions) {
   // Always use the same default for useQueryState to keep instances in sync
   const [_view, setView] = useQueryState("view", viewParser.withDefault(DEFAULT_BOOKINGS_VIEW));
 
@@ -73,6 +74,8 @@ export function useBookingsView({ bookingsV3Enabled }: UseBookingsViewOptions) {
 
   // Sync localStorage value to URL on initial mount
   useEffect(() => {
+    // The toolbar remounts on every view change. Only the stable parent restores the last view.
+    if (!syncPreference) return;
     // Only sync if there's no URL parameter AND localStorage has a non-default value
     const urlHasViewParam =
       typeof window !== "undefined" && new URLSearchParams(window.location.search).has("view");
@@ -95,13 +98,13 @@ export function useBookingsView({ bookingsV3Enabled }: UseBookingsViewOptions) {
 
   // Sync to localStorage when view changes (only if initialized)
   useEffect(() => {
-    if (!isInitializedRef.current) return;
+    if (!syncPreference || !isInitializedRef.current) return;
 
     if (bookingsV3Enabled && view && view !== storedView) {
       localStorage.setItem(STORAGE_KEY, view);
       localStorageStore.notify(); // Notify all subscribers
     }
-  }, [view, storedView, bookingsV3Enabled]);
+  }, [view, storedView, bookingsV3Enabled, syncPreference]);
 
   return [view, setView] as const;
 }

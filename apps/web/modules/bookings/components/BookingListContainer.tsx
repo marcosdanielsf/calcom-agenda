@@ -16,21 +16,100 @@ import { useBookingFilters } from "~/bookings/hooks/useBookingFilters";
 import { useBookingListColumns } from "~/bookings/hooks/useBookingListColumns";
 import { useBookingListData } from "~/bookings/hooks/useBookingListData";
 import { useBookingStatusTab } from "~/bookings/hooks/useBookingStatusTab";
+import { useCalendarRange } from "~/bookings/hooks/useCalendarRange";
 import { useFacetedUniqueValues } from "~/bookings/hooks/useFacetedUniqueValues";
 import { useListAutoSelector } from "~/bookings/hooks/useListAutoSelector";
 import { DataTableFilters, DataTableSegment } from "~/data-table/components";
 import { useDataTable } from "~/data-table/hooks/useDataTable";
 import { useDisplayedFilterCount } from "~/data-table/hooks/useDisplayedFilterCount";
+import { useNexusShell } from "~/shell/NexusShell";
+import { getZonedRangeWindow } from "../lib/calendarRange";
 import { nextSlotFrom } from "../lib/newBooking";
 import {
   BookingDetailsSheetStoreProvider,
   useBookingDetailsSheetStore,
 } from "../store/bookingDetailsSheetStore";
 import type { BookingListingStatus, BookingsGetOutput, RowData } from "../types";
+import { BookingCalendarFilters } from "./BookingCalendarFilters";
 import { BookingDetailsSheet } from "./BookingDetailsSheet";
 import { BookingList } from "./BookingList";
 import { NewBookingSheet } from "./NewBookingSheet";
+import { usePersonalTimeBlocks } from "./PersonalTimeBlocks";
 import { ViewToggleButton } from "./ViewToggleButton";
+
+function PersonalBlocksList({
+  owner,
+  timezone,
+  descending,
+}: {
+  owner?: number;
+  timezone: string;
+  descending: boolean;
+}) {
+  const { t } = useLocale();
+  const { searchTerm, clearAll, setSearchTerm } = useDataTable();
+  const { includesPersonal, dateRange, attendeeName, attendeeEmail, bookingUid, kind } = useBookingFilters();
+  const range = useCalendarRange();
+  const window = getZonedRangeWindow(range.window, timezone);
+  const start = dateRange?.startDate
+    ? dayjs(dateRange.startDate).tz(timezone, true).startOf("day")
+    : window.start;
+  const end = dateRange?.endDate ? dayjs(dateRange.endDate).tz(timezone, true).endOf("day") : window.end;
+  const personal = includesPersonal(owner) && !attendeeName && !attendeeEmail && !bookingUid;
+  const query = usePersonalTimeBlocks(
+    personal ? owner : undefined,
+    start.toISOString(),
+    end.add(1, "millisecond").toISOString()
+  );
+  if (personal && query.isError)
+    return (
+      <Button color="secondary" onClick={() => void query.refetch()}>
+        {t("agenda_block_load")} · {t("retry")}
+      </Button>
+    );
+  if (personal && query.isPending)
+    return <div aria-busy className="bg-muted h-16 animate-pulse rounded-lg" />;
+  const title = searchTerm?.trim().toLocaleLowerCase() ?? "";
+  const blocks = personal
+    ? (query.data?.blocks ?? []).filter((block) => block.title.toLocaleLowerCase().includes(title))
+    : [];
+  if (kind === "all" && !blocks.length) return null;
+  blocks.sort((a, b) => (descending ? -1 : 1) * a.start.localeCompare(b.start));
+  return (
+    <section data-testid="booking-list-blocks">
+      <h2 className="text-emphasis font-medium">
+        {t("agenda_blocks")} ({blocks.length})
+      </h2>
+      <p className="text-subtle text-sm">
+        {start.format("DD/MM/YYYY")} – {end.format("DD/MM/YYYY")}
+      </p>
+      {!blocks.length && (
+        <div className="flex items-center gap-3 py-4">
+          <p role="status">{t("no_results")}</p>
+          <Button
+            color="secondary"
+            onClick={() => {
+              setSearchTerm(null);
+              clearAll();
+            }}>
+            {t("agenda_clear_all")}
+          </Button>
+        </div>
+      )}
+      {blocks.map((block) => (
+        <div
+          key={block.id}
+          className="border-subtle flex flex-wrap justify-between gap-2 border-b py-3 text-sm">
+          <span className="break-words">{block.title}</span>
+          <span>
+            {dayjs(block.start).tz(timezone).format("DD/MM/YYYY HH:mm")} –{" "}
+            {dayjs(block.end).tz(timezone).format("DD/MM/YYYY HH:mm")}
+          </span>
+        </div>
+      ))}
+    </section>
+  );
+}
 
 interface FilterButtonProps {
   table: ReturnType<typeof useReactTable<RowData>>;
@@ -105,6 +184,9 @@ function BookingListInner({
   const setSelectedBookingUid = useBookingDetailsSheetStore((state) => state.setSelectedBookingUid);
   const router = useRouter();
   const [showFilters, setShowFilters] = useState(true);
+  const nexus = useNexusShell();
+  const [panelOpen, setPanelOpen] = useState(false);
+  const { kind, setKind } = useBookingFilters();
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
 
   // Handle auto-selection for list view
@@ -144,7 +226,7 @@ function BookingListInner({
     canReadOthersBookings: permissions.canReadOthersBookings,
   });
 
-  const displayedFilterCount = useDisplayedFilterCount();
+  const displayedFilterCount = useDisplayedFilterCount({ columnIdsToHide: ["agendaKind"] });
   const { clearAll } = useDataTable();
   const clearSearch = () => {
     setSearch("");
@@ -204,6 +286,20 @@ function BookingListInner({
         <div
           data-testid="booking-list-toolbar"
           className="-mx-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {nexus && (
+            <Button
+              color="secondary"
+              data-testid="booking-list-manage"
+              aria-expanded={panelOpen}
+              aria-controls={panelOpen ? "calendar-filters" : undefined}
+              onClick={() => setPanelOpen((open) => !open)}>
+              {kind === "all"
+                ? t("agenda_manage_view")
+                : kind === "blocks"
+                  ? t("agenda_blocks")
+                  : t("agenda_appointments")}
+            </Button>
+          )}
           <FilterButton
             table={table}
             displayedFilterCount={displayedFilterCount}
@@ -263,6 +359,16 @@ function BookingListInner({
           )}
         </div>
       </div>
+      {nexus && panelOpen && (
+        <BookingCalendarFilters
+          kind={kind}
+          setKind={setKind}
+          currentUser={user}
+          canReadOthersBookings={permissions.canReadOthersBookings}
+          onClose={() => setPanelOpen(false)}
+          onClear={clearSearch}
+        />
+      )}
       {displayedFilterCount > 0 && showFilters && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <DataTableFilters.ActiveFilters table={table} />
@@ -283,18 +389,27 @@ function BookingListInner({
           </Button>
         </div>
       )}
-      {status === "upcoming" && !isEmpty && (
+      {status === "upcoming" && !isEmpty && kind !== "blocks" && (
         <WipeMyCalActionButton className="mt-4" bookingStatus={status} bookingsEmpty={isEmpty} />
       )}
       <div className="mt-4">
-        <BookingList
-          status={status}
-          table={table}
-          isPending={isPending}
-          totalRowCount={totalRowCount}
-          ErrorView={ErrorView}
-          hasError={hasError}
-        />
+        {nexus && kind !== "appointments" && (
+          <PersonalBlocksList
+            owner={user?.id}
+            timezone={user?.timeZone || "UTC"}
+            descending={sortStart === "desc"}
+          />
+        )}
+        {(!nexus || kind !== "blocks") && (
+          <BookingList
+            status={status}
+            table={table}
+            isPending={isPending}
+            totalRowCount={totalRowCount}
+            ErrorView={ErrorView}
+            hasError={hasError}
+          />
+        )}
       </div>
 
       {bookingsV3Enabled && (
@@ -312,6 +427,7 @@ function BookingListInner({
 }
 
 export function BookingListContainer(props: BookingListContainerProps) {
+  const nexus = useNexusShell();
   const account = useMeQuery().data;
   const timezone = account?.timeZone || "UTC";
   const { limit, offset, setPageIndex, isValidatorPending, searchTerm, setSearchTerm, sorting, setSorting } =
@@ -321,7 +437,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
   const savedStartSort = sorting.find((item) => item.id === "startTime");
   let sortStart: "asc" | "desc" = props.status === "past" || props.status === "cancelled" ? "desc" : "asc";
   if (savedStartSort) sortStart = savedStartSort.desc ? "desc" : "asc";
-  const { eventTypeIds, teamIds, userIds, dateRange, attendeeName, attendeeEmail, bookingUid } =
+  const { eventTypeIds, teamIds, userIds, dateRange, attendeeName, attendeeEmail, bookingUid, kind } =
     useBookingFilters();
 
   // Build query input once - shared between query and prefetching
@@ -331,6 +447,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
       offset,
       filters: {
         statuses: [props.status],
+        nexusResponsibleOnly: nexus || undefined,
         eventTypeIds,
         teamIds,
         userIds,
@@ -351,6 +468,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
       limit,
       offset,
       props.status,
+      nexus,
       eventTypeIds,
       teamIds,
       userIds,
@@ -367,10 +485,13 @@ export function BookingListContainer(props: BookingListContainerProps) {
   const query = trpc.viewer.bookings.get.useQuery(queryInput, {
     staleTime: 5 * 60 * 1000, // 5 minutes - data is considered fresh
     gcTime: 30 * 60 * 1000, // 30 minutes - cache retention time
-    enabled: !isValidatorPending && !!account, // Account timezone defines the date filter.
+    enabled: !isValidatorPending && !!account && !(nexus && kind === "blocks"),
   });
 
-  const bookings = useMemo(() => query.data?.bookings ?? [], [query.data?.bookings]);
+  const bookings = useMemo(
+    () => (nexus && kind === "blocks" ? [] : (query.data?.bookings ?? [])),
+    [nexus, kind, query.data?.bookings]
+  );
 
   // Always call the hook and provide navigation capabilities
   // The BookingDetailsSheet is only rendered when bookingsV3Enabled is true (see line 212)

@@ -1,6 +1,7 @@
 import dayjs from "@calcom/dayjs";
 import getAllUserBookings from "@calcom/features/bookings/lib/getAllUserBookings";
 import { isTextFilterValue } from "@calcom/features/data-table/lib/utils";
+import { PermissionCheckService } from "@calcom/features/membership/permissionCheckService";
 import type { DB } from "@calcom/kysely";
 import kysely from "@calcom/kysely";
 import { parseEventTypeColor } from "@calcom/lib/isEventTypeColor";
@@ -18,8 +19,6 @@ import { sql } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import type { TrpcSessionUser } from "../../../types";
 import type { TGetInputSchema } from "./get.schema";
-
-import { PermissionCheckService } from "@calcom/features/membership/permissionCheckService";
 
 type GetOptions = {
   ctx: {
@@ -131,7 +130,9 @@ export async function getBookings({
     allAccessibleUserIds,
   ] = await Promise.all([
     getEventTypeIdsFromTeamIdsFilter(prisma, filters?.teamIds),
-    getAttendeeEmailsFromUserIdsFilter(prisma, user.email, filters?.userIds),
+    filters?.nexusResponsibleOnly
+      ? Promise.resolve(undefined)
+      : getAttendeeEmailsFromUserIdsFilter(prisma, user.email, filters?.userIds),
     getEventTypeIdsFromEventTypeIdsFilter(prisma, filters?.eventTypeIds),
     // Only fetch accessible user IDs when we need to validate the userIds filter
     needsUserIdsValidation
@@ -141,113 +142,129 @@ export async function getBookings({
 
   const bookingQueries: { query: BookingsUnionQuery; tables: (keyof DB)[] }[] = [];
 
-  // If userIds filter is provided
-  if (!!filters?.userIds && filters.userIds.length > 0) {
-    const areUserIdsWithinUserOrgOrTeam = filters.userIds.every((userId) =>
-      allAccessibleUserIds.includes(userId)
-    );
-
-    const isCurrentUser = filters.userIds.length === 1 && user.id === filters.userIds[0];
-
-    //  Scope depends on `user.orgId`:
-    // - Throw an error if trying to filter by usersIds that are not within your ORG
-    // - Throw an error if trying to filter by usersIds that are not within your TEAM
-    if (!areUserIdsWithinUserOrgOrTeam && !isCurrentUser) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "You do not have permissions to fetch bookings for specified userIds",
+  if (filters?.nexusResponsibleOnly) {
+    const memberOnlyTeamIds =
+      filters.teamIds?.filter((teamId) => !teamIdsWithBookingPermission?.includes(teamId)) ?? [];
+    if (memberOnlyTeamIds.length) {
+      const memberships = await prisma.membership.findMany({
+        where: { userId: user.id, accepted: true, teamId: { in: memberOnlyTeamIds } },
+        select: { teamId: true },
       });
+      if (
+        memberOnlyTeamIds.some((teamId) => !memberships.some((membership) => membership.teamId === teamId))
+      ) {
+        throw new TRPCError({ code: "FORBIDDEN" });
+      }
     }
-
-    // 1. Booking created by one of the filtered users
-    bookingQueries.push({
-      query: kysely
+    if (filters.userIds?.some((userId) => userId !== user.id && !allAccessibleUserIds.includes(userId))) {
+      throw new TRPCError({ code: "FORBIDDEN" });
+    }
+    const bookingBase = () =>
+      kysely
         .selectFrom("Booking")
         .select("Booking.id")
         .select("Booking.startTime")
         .select("Booking.endTime")
         .select("Booking.createdAt")
-        .select("Booking.updatedAt")
-        .where("userId", "in", filters.userIds),
-      tables: ["Booking"],
-    });
-
-    // 2. Attendee email matches one of the filtered users' emails
-    if (attendeeEmailsFromUserIdsFilter?.length) {
+        .select("Booking.updatedAt");
+    if (!filters.userIds?.length || filters.userIds.includes(user.id)) {
       bookingQueries.push({
-        query: kysely
-          .selectFrom("Booking")
-          .select("Booking.id")
-          .select("Booking.startTime")
-          .select("Booking.endTime")
-          .select("Booking.createdAt")
-          .select("Booking.updatedAt")
-          .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
-          .where("Attendee.email", "in", attendeeEmailsFromUserIdsFilter),
-        tables: ["Booking", "Attendee"],
+        query: bookingBase().where("Booking.userId", "=", user.id),
+        tables: ["Booking"],
       });
     }
-
-    // 3. Seat reference attendee email matches one of the filtered users' emails
-    if (attendeeEmailsFromUserIdsFilter?.length) {
-      bookingQueries.push({
-        query: kysely
-          .selectFrom("Booking")
-          .select("Booking.id")
-          .select("Booking.startTime")
-          .select("Booking.endTime")
-          .select("Booking.createdAt")
-          .select("Booking.updatedAt")
-          .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
-          .innerJoin("BookingSeat", "Attendee.id", "BookingSeat.attendeeId")
-          .where("Attendee.email", "in", attendeeEmailsFromUserIdsFilter),
-        tables: ["Booking", "Attendee", "BookingSeat"],
-      });
+    const readableTeamIds = teamIdsWithBookingPermission.filter(
+      (teamId) => !filters.teamIds?.length || filters.teamIds.includes(teamId)
+    );
+    if (readableTeamIds.length) {
+      let teamQuery = bookingBase().where("Booking.eventTypeId", "in", (eb) =>
+        eb.selectFrom("EventType").select("EventType.id").where("EventType.teamId", "in", readableTeamIds)
+      );
+      if (filters.userIds?.length) teamQuery = teamQuery.where("Booking.userId", "in", filters.userIds);
+      bookingQueries.push({ query: teamQuery, tables: ["Booking"] });
+    }
+    // The professional may be readable in a different group, but not in this selection.
+    if (!bookingQueries.length) {
+      bookingQueries.push({ query: bookingBase().where(sql<boolean>`FALSE`), tables: ["Booking"] });
     }
   } else {
-    // 1. Current user created bookings
-    bookingQueries.push({
-      query: kysely
-        .selectFrom("Booking")
-        .select("Booking.id")
-        .select("Booking.startTime")
-        .select("Booking.endTime")
-        .select("Booking.createdAt")
-        .select("Booking.updatedAt")
-        .where("Booking.userId", "=", user.id),
-      tables: ["Booking"],
-    });
-    // 2. Current user is an attendee
-    bookingQueries.push({
-      query: kysely
-        .selectFrom("Booking")
-        .select("Booking.id")
-        .select("Booking.startTime")
-        .select("Booking.endTime")
-        .select("Booking.createdAt")
-        .select("Booking.updatedAt")
-        .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
-        .where("Attendee.email", "=", user.email),
-      tables: ["Booking", "Attendee"],
-    });
-    // 3. Current user is an attendee via seats reference
-    bookingQueries.push({
-      query: kysely
-        .selectFrom("Booking")
-        .select("Booking.id")
-        .select("Booking.startTime")
-        .select("Booking.endTime")
-        .select("Booking.createdAt")
-        .select("Booking.updatedAt")
-        .innerJoin("BookingSeat", "BookingSeat.bookingId", "Booking.id")
-        .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
-        .where("Attendee.email", "=", user.email),
-      tables: ["Booking", "Attendee", "BookingSeat"],
-    });
-    // 4. Scope depends on `user.orgId`:
-    // - If Current user is ORG_OWNER/ADMIN or has booking.read permission, get bookings where organization/team members are attendees
-    // PERFORMANCE: Use subquery with team membership instead of materializing all emails (can be 400+ for large orgs)
-    if (teamIdsWithBookingPermission?.length) {
+    // If userIds filter is provided
+    if (!!filters?.userIds && filters.userIds.length > 0) {
+      const areUserIdsWithinUserOrgOrTeam = filters.userIds.every((userId) =>
+        allAccessibleUserIds.includes(userId)
+      );
+
+      const isCurrentUser = filters.userIds.length === 1 && user.id === filters.userIds[0];
+
+      //  Scope depends on `user.orgId`:
+      // - Throw an error if trying to filter by usersIds that are not within your ORG
+      // - Throw an error if trying to filter by usersIds that are not within your TEAM
+      if (!areUserIdsWithinUserOrgOrTeam && !isCurrentUser) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "You do not have permissions to fetch bookings for specified userIds",
+        });
+      }
+
+      // 1. Booking created by one of the filtered users
+      bookingQueries.push({
+        query: kysely
+          .selectFrom("Booking")
+          .select("Booking.id")
+          .select("Booking.startTime")
+          .select("Booking.endTime")
+          .select("Booking.createdAt")
+          .select("Booking.updatedAt")
+          .where("userId", "in", filters.userIds),
+        tables: ["Booking"],
+      });
+
+      // 2. Attendee email matches one of the filtered users' emails
+      if (attendeeEmailsFromUserIdsFilter?.length) {
+        bookingQueries.push({
+          query: kysely
+            .selectFrom("Booking")
+            .select("Booking.id")
+            .select("Booking.startTime")
+            .select("Booking.endTime")
+            .select("Booking.createdAt")
+            .select("Booking.updatedAt")
+            .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
+            .where("Attendee.email", "in", attendeeEmailsFromUserIdsFilter),
+          tables: ["Booking", "Attendee"],
+        });
+      }
+
+      // 3. Seat reference attendee email matches one of the filtered users' emails
+      if (attendeeEmailsFromUserIdsFilter?.length) {
+        bookingQueries.push({
+          query: kysely
+            .selectFrom("Booking")
+            .select("Booking.id")
+            .select("Booking.startTime")
+            .select("Booking.endTime")
+            .select("Booking.createdAt")
+            .select("Booking.updatedAt")
+            .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
+            .innerJoin("BookingSeat", "Attendee.id", "BookingSeat.attendeeId")
+            .where("Attendee.email", "in", attendeeEmailsFromUserIdsFilter),
+          tables: ["Booking", "Attendee", "BookingSeat"],
+        });
+      }
+    } else {
+      // 1. Current user created bookings
+      bookingQueries.push({
+        query: kysely
+          .selectFrom("Booking")
+          .select("Booking.id")
+          .select("Booking.startTime")
+          .select("Booking.endTime")
+          .select("Booking.createdAt")
+          .select("Booking.updatedAt")
+          .where("Booking.userId", "=", user.id),
+        tables: ["Booking"],
+      });
+      // 2. Current user is an attendee
       bookingQueries.push({
         query: kysely
           .selectFrom("Booking")
@@ -257,21 +274,10 @@ export async function getBookings({
           .select("Booking.createdAt")
           .select("Booking.updatedAt")
           .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
-          .where("Attendee.email", "in", (eb) =>
-            eb
-              .selectFrom("users")
-              .select("users.email")
-              .innerJoin("Membership", "Membership.userId", "users.id")
-              .where("Membership.teamId", "in", teamIdsWithBookingPermission)
-              .where("Membership.accepted", "=", true)
-          ),
+          .where("Attendee.email", "=", user.email),
         tables: ["Booking", "Attendee"],
       });
-    }
-    // 5. Scope depends on `user.orgId`:
-    // - If Current user is ORG_OWNER/ADMIN or has booking.read permission, get bookings where organization/team members are attendees via seatsReference
-    // PERFORMANCE: Use subquery with team membership instead of materializing all emails
-    if (teamIdsWithBookingPermission?.length) {
+      // 3. Current user is an attendee via seats reference
       bookingQueries.push({
         query: kysely
           .selectFrom("Booking")
@@ -280,63 +286,105 @@ export async function getBookings({
           .select("Booking.endTime")
           .select("Booking.createdAt")
           .select("Booking.updatedAt")
+          .innerJoin("BookingSeat", "BookingSeat.bookingId", "Booking.id")
           .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
-          .innerJoin("BookingSeat", "Attendee.id", "BookingSeat.attendeeId")
-          .where("Attendee.email", "in", (eb) =>
-            eb
-              .selectFrom("users")
-              .select("users.email")
-              .innerJoin("Membership", "Membership.userId", "users.id")
-              .where("Membership.teamId", "in", teamIdsWithBookingPermission)
-              .where("Membership.accepted", "=", true)
-          ),
+          .where("Attendee.email", "=", user.email),
         tables: ["Booking", "Attendee", "BookingSeat"],
       });
-    }
+      // 4. Scope depends on `user.orgId`:
+      // - If Current user is ORG_OWNER/ADMIN or has booking.read permission, get bookings where organization/team members are attendees
+      // PERFORMANCE: Use subquery with team membership instead of materializing all emails (can be 400+ for large orgs)
+      if (teamIdsWithBookingPermission?.length) {
+        bookingQueries.push({
+          query: kysely
+            .selectFrom("Booking")
+            .select("Booking.id")
+            .select("Booking.startTime")
+            .select("Booking.endTime")
+            .select("Booking.createdAt")
+            .select("Booking.updatedAt")
+            .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
+            .where("Attendee.email", "in", (eb) =>
+              eb
+                .selectFrom("users")
+                .select("users.email")
+                .innerJoin("Membership", "Membership.userId", "users.id")
+                .where("Membership.teamId", "in", teamIdsWithBookingPermission)
+                .where("Membership.accepted", "=", true)
+            ),
+          tables: ["Booking", "Attendee"],
+        });
+      }
+      // 5. Scope depends on `user.orgId`:
+      // - If Current user is ORG_OWNER/ADMIN or has booking.read permission, get bookings where organization/team members are attendees via seatsReference
+      // PERFORMANCE: Use subquery with team membership instead of materializing all emails
+      if (teamIdsWithBookingPermission?.length) {
+        bookingQueries.push({
+          query: kysely
+            .selectFrom("Booking")
+            .select("Booking.id")
+            .select("Booking.startTime")
+            .select("Booking.endTime")
+            .select("Booking.createdAt")
+            .select("Booking.updatedAt")
+            .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
+            .innerJoin("BookingSeat", "Attendee.id", "BookingSeat.attendeeId")
+            .where("Attendee.email", "in", (eb) =>
+              eb
+                .selectFrom("users")
+                .select("users.email")
+                .innerJoin("Membership", "Membership.userId", "users.id")
+                .where("Membership.teamId", "in", teamIdsWithBookingPermission)
+                .where("Membership.accepted", "=", true)
+            ),
+          tables: ["Booking", "Attendee", "BookingSeat"],
+        });
+      }
 
-    // 6. Scope depends on `user.orgId`:
-    // - If Current user is ORG_OWNER/ADMIN or has booking.read permission, get booking created for an event type within the organization/team
-    // PERFORMANCE: Use subquery to get event type IDs instead of materializing them
-    if (teamIdsWithBookingPermission?.length) {
-      bookingQueries.push({
-        query: kysely
-          .selectFrom("Booking")
-          .select("Booking.id")
-          .select("Booking.startTime")
-          .select("Booking.endTime")
-          .select("Booking.createdAt")
-          .select("Booking.updatedAt")
-          .where("Booking.eventTypeId", "in", (eb) =>
-            eb
-              .selectFrom("EventType")
-              .select("EventType.id")
-              .where("EventType.teamId", "in", teamIdsWithBookingPermission)
-          ),
-        tables: ["Booking"],
-      });
-    }
+      // 6. Scope depends on `user.orgId`:
+      // - If Current user is ORG_OWNER/ADMIN or has booking.read permission, get booking created for an event type within the organization/team
+      // PERFORMANCE: Use subquery to get event type IDs instead of materializing them
+      if (teamIdsWithBookingPermission?.length) {
+        bookingQueries.push({
+          query: kysely
+            .selectFrom("Booking")
+            .select("Booking.id")
+            .select("Booking.startTime")
+            .select("Booking.endTime")
+            .select("Booking.createdAt")
+            .select("Booking.updatedAt")
+            .where("Booking.eventTypeId", "in", (eb) =>
+              eb
+                .selectFrom("EventType")
+                .select("EventType.id")
+                .where("EventType.teamId", "in", teamIdsWithBookingPermission)
+            ),
+          tables: ["Booking"],
+        });
+      }
 
-    // 7. Scope depends on `user.orgId`:
-    // - If Current user is ORG_OWNER/ADMIN or has booking.read permission, get bookings created by users within the same organization/team
-    // PERFORMANCE: Use subquery with team membership instead of materializing all user IDs
-    if (teamIdsWithBookingPermission?.length) {
-      bookingQueries.push({
-        query: kysely
-          .selectFrom("Booking")
-          .select("Booking.id")
-          .select("Booking.startTime")
-          .select("Booking.endTime")
-          .select("Booking.createdAt")
-          .select("Booking.updatedAt")
-          .where("Booking.userId", "in", (eb) =>
-            eb
-              .selectFrom("Membership")
-              .select("Membership.userId")
-              .where("Membership.teamId", "in", teamIdsWithBookingPermission)
-              .where("Membership.accepted", "=", true)
-          ),
-        tables: ["Booking"],
-      });
+      // 7. Scope depends on `user.orgId`:
+      // - If Current user is ORG_OWNER/ADMIN or has booking.read permission, get bookings created by users within the same organization/team
+      // PERFORMANCE: Use subquery with team membership instead of materializing all user IDs
+      if (teamIdsWithBookingPermission?.length) {
+        bookingQueries.push({
+          query: kysely
+            .selectFrom("Booking")
+            .select("Booking.id")
+            .select("Booking.startTime")
+            .select("Booking.endTime")
+            .select("Booking.createdAt")
+            .select("Booking.updatedAt")
+            .where("Booking.userId", "in", (eb) =>
+              eb
+                .selectFrom("Membership")
+                .select("Membership.userId")
+                .where("Membership.teamId", "in", teamIdsWithBookingPermission)
+                .where("Membership.accepted", "=", true)
+            ),
+          tables: ["Booking"],
+        });
+      }
     }
   }
 
@@ -348,7 +396,9 @@ export async function getBookings({
     );
 
     // 2. Filter by Event Type IDs derived from Team IDs (if provided)
-    if (eventTypeIdsFromTeamIdsFilter && eventTypeIdsFromTeamIdsFilter.length > 0) {
+    if (filters?.nexusResponsibleOnly && filters.teamIds?.length && !eventTypeIdsFromTeamIdsFilter?.length) {
+      fullQuery = fullQuery.where(sql<boolean>`FALSE`);
+    } else if (eventTypeIdsFromTeamIdsFilter && eventTypeIdsFromTeamIdsFilter.length > 0) {
       fullQuery = fullQuery.where("Booking.eventTypeId", "in", eventTypeIdsFromTeamIdsFilter);
     }
 

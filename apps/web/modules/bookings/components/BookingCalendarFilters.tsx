@@ -24,7 +24,8 @@ function FilterSection({ section, query }: { section: Section; query: string }) 
   const expanded = Boolean(query) || open;
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   function toggle(value: number) {
-    const next = selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value];
+    const available = selected.filter((id) => options.some((option) => option.value === id));
+    const next = available.includes(value) ? available.filter((id) => id !== value) : [...available, value];
     if (!next.length) removeFilter(id);
     else updateFilter(id, { type: ColumnFilterType.MULTI_SELECT, data: next });
   }
@@ -34,6 +35,7 @@ function FilterSection({ section, query }: { section: Section; query: string }) 
         type="button"
         disabled={Boolean(query)}
         aria-expanded={expanded}
+        data-testid={`booking-filter-${id}`}
         onClick={() => setOpen(!open)}
         className="flex w-full items-center gap-2 py-3 font-medium">
         <Chevron className="text-subtle size-4" />
@@ -48,6 +50,7 @@ function FilterSection({ section, query }: { section: Section; query: string }) 
             <label key={value} className="text-subtle flex min-h-7 cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
+                data-testid={`booking-filter-${id}-${value}`}
                 className="size-4 rounded accent-blue-600"
                 checked={selected.includes(value)}
                 onChange={() => toggle(value)}
@@ -78,12 +81,14 @@ export function BookingCalendarFilters({
   canReadOthersBookings,
   currentUser,
   onClose,
+  onClear,
 }: {
   canReadOthersBookings: boolean;
   kind: CalendarKind;
   setKind: (kind: CalendarKind) => void;
   currentUser?: { id: number; name?: string | null } | null;
   onClose: () => void;
+  onClear?: () => void;
 }) {
   const { t } = useLocale();
   const { clearAll } = useDataTable();
@@ -93,18 +98,20 @@ export function BookingCalendarFilters({
   const [search, setSearch] = useState("");
   const query = search.trim().toLocaleLowerCase();
   const sections: Section[] = [];
-  if (canReadOthersBookings) {
-    // The default filter selects the current user even if the team search is truncated.
-    const people = currentUser
-      ? [currentUser, ...(members ?? []).filter((member) => member.id !== currentUser.id)]
-      : (members ?? []);
-    sections.push({
-      id: "userId",
-      title: t("users"),
-      selected: userIds ?? [],
-      options: people.map((m) => ({ label: m.name || t("agenda_member_unnamed"), value: m.id })),
-    });
-  }
+  const people = currentUser
+    ? [
+        currentUser,
+        ...(canReadOthersBookings ? (members ?? []) : []).filter((member) => member.id !== currentUser.id),
+      ]
+    : canReadOthersBookings
+      ? (members ?? [])
+      : [];
+  sections.push({
+    id: "userId",
+    title: t("users"),
+    selected: userIds ?? [],
+    options: people.map((m) => ({ label: m.name || t("agenda_member_unnamed"), value: m.id })),
+  });
   sections.push(
     {
       id: "eventTypeId",
@@ -140,6 +147,7 @@ export function BookingCalendarFilters({
             <label key={value} className="text-subtle flex min-h-7 cursor-pointer items-center gap-2">
               <input
                 type="radio"
+                data-testid={`booking-kind-${value}`}
                 name="agenda-kind"
                 className="size-4 accent-blue-600"
                 checked={kind === value}
@@ -160,7 +168,7 @@ export function BookingCalendarFilters({
             className="flex items-center gap-1 text-blue-600 dark:text-blue-400"
             onClick={() => {
               setSearch("");
-              setKind("all");
+              onClear?.();
               clearAll();
             }}>
             <XIcon className="size-4" />
