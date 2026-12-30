@@ -448,7 +448,16 @@ export const getPublicEvent = async (
     });
   }
 
-  if (!event || isNexusServiceCollective(event.metadata)) return null;
+  if (
+    !event ||
+    isNexusServiceCollective(event.metadata) ||
+    (event.metadata &&
+      typeof event.metadata === "object" &&
+      !Array.isArray(event.metadata) &&
+      "nexusBookingPaused" in event.metadata &&
+      event.metadata.nexusBookingPaused === true)
+  )
+    return null;
 
   const eventMetaData = eventTypeMetaDataSchemaWithTypedApps.parse(event.metadata || {});
   const teamMetadata = teamMetadataSchema.parse(event.team?.metadata || {});

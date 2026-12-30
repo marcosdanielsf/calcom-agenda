@@ -102,6 +102,7 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
   const eventType = await ctx.prisma.eventType.findUniqueOrThrow({
     where: { id },
     select: {
+      updatedAt: true,
       title: true,
       metadata: true,
       locations: true,
@@ -707,14 +708,30 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
   };
 
   let updatedEventType: UpdatedEventTypeResult;
+  // A edição comum nunca deve reativar reservas a partir de um formulário antigo.
+  if (rest.metadata !== undefined) {
+    const current = eventType.metadata;
+    const paused =
+      current &&
+      typeof current === "object" &&
+      !Array.isArray(current) &&
+      current.nexusBookingPaused === true;
+    if (paused) data.metadata = { ...rest.metadata, nexusBookingPaused: true };
+    else if (rest.metadata && "nexusBookingPaused" in rest.metadata) {
+      const next = { ...rest.metadata };
+      delete next.nexusBookingPaused;
+      data.metadata = next;
+    }
+  }
   try {
     updatedEventType = await ctx.prisma.eventType.update({
-      where: { id },
+      where: { id, ...(rest.metadata !== undefined && { updatedAt: eventType.updatedAt }) },
       data,
       select: updatedEventTypeSelect,
     });
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError) {
+      if (e.code === "P2025") throw new TRPCError({ code: "CONFLICT" });
       if (e.code === "P2002") {
         // instead of throwing a 500 error, catch the conflict and throw a 400 error.
         throw new TRPCError({ message: "error_event_type_url_duplicate", code: "BAD_REQUEST" });

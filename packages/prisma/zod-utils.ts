@@ -240,6 +240,7 @@ const buildEventTypeMetaDataSchema = <T extends z.ZodTypeAny>(nexusAppearance: T
     nexusServiceId: z.string().uuid().optional(),
     nexusCollectiveServiceId: z.string().uuid().optional(),
     nexusCollectivePageId: z.string().uuid().optional(),
+    nexusBookingPaused: z.boolean().optional(),
     nexusProcessing: z
       .string()
       .regex(/^[1-9]\d{0,3}:[1-9]\d{0,3}$/)

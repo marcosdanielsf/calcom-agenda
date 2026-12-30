@@ -423,6 +423,13 @@ export const InfiniteEventTypeList = ({
     },
   });
   const visibilityLocked = readOnly || lockedByOrg || setHiddenMutation.isPending;
+  const pauseMutation = trpc.viewer.eventTypesHeavy.setBookingPause.useMutation({
+    onSuccess: ({ paused }) => showToast(t(paused ? "agenda_paused" : "agenda_resumed"), "success"),
+    onError: () => showToast(t("error_updating_settings"), "error"),
+    onSettled: async () => {
+      await utils.viewer.eventTypes.getEventTypesFromGroup.invalidate();
+    },
+  });
 
   async function moveEventType(index: number, increment: 1 | -1): Promise<void> {
     if (!canReorder || mutation.isPending || !pages) return;
@@ -618,6 +625,22 @@ export const InfiniteEventTypeList = ({
             const isChildrenManagedEventType =
               type.metadata?.managedEventConfig !== undefined &&
               type.schedulingType !== SchedulingType.MANAGED;
+            const paused = type.metadata?.nexusBookingPaused === true;
+            const pauseAction = nexus &&
+              !readOnly &&
+              !lockedByOrg &&
+              !isManagedEventType &&
+              !isChildrenManagedEventType && (
+                <DropdownMenuItem className="outline-none">
+                  <DropdownItem
+                    type="button"
+                    disabled={pauseMutation.isPending}
+                    data-testid={`event-type-pause-${type.id}`}
+                    onClick={() => pauseMutation.mutate({ eventTypeId: type.id, paused: !paused })}>
+                    {t(paused ? "agenda_resume" : "agenda_pause")}
+                  </DropdownItem>
+                </DropdownMenuItem>
+              );
             return (
               <li key={type.id}>
                 <div className="flex w-full items-center justify-between transition hover:bg-cal-muted">
@@ -636,6 +659,11 @@ export const InfiniteEventTypeList = ({
                       />
                     )}
                     <MemoizedItem type={type} group={group} readOnly={readOnly} />
+                    {nexus && paused && (
+                      <Badge variant="gray" className="mx-2">
+                        {t("agenda_paused")}
+                      </Badge>
+                    )}
                     {nexus && <NexusListColumns type={type} group={group} />}
                     <div className="mt-4 hidden sm:mt-0 sm:flex">
                       <div className="flex justify-between space-x-2 rtl:space-x-reverse">
@@ -746,6 +774,7 @@ export const InfiniteEventTypeList = ({
                                 />
                               </DropdownMenuTrigger>
                               <DropdownMenuContent>
+                                {pauseAction}
                                 {!readOnly && (
                                   <DropdownMenuItem>
                                     <DropdownItem
@@ -816,6 +845,7 @@ export const InfiniteEventTypeList = ({
                       </DropdownMenuTrigger>
                       <DropdownMenuPortal>
                         <DropdownMenuContent>
+                          {pauseAction}
                           {!isManagedEventType && (
                             <>
                               <DropdownMenuItem className="outline-none">
