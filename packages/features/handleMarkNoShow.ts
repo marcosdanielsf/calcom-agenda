@@ -286,6 +286,9 @@ const assertCanAccessBooking = async (bookingUid: string, userId?: number) => {
   if (!isAuthorized)
     throw new HttpError({ statusCode: 403, message: "You are not allowed to access this booking" });
 
+  if (booking.status !== "ACCEPTED") {
+    throw new HttpError({ statusCode: 409, message: "Attendance requires a confirmed booking." });
+  }
   const isUpcoming = new Date(booking.endTime) >= new Date();
   const isOngoing = isUpcoming && new Date() >= new Date(booking.startTime);
   const isBookingInPast = new Date(booking.endTime) < new Date();

@@ -341,7 +341,7 @@ export function BookingActionsDropdown({
               : undefined,
     disabled:
       action.disabled ||
-      (action.id === "no_show" && !(isBookingInPast || isOngoing)) ||
+      (action.id === "no_show" && (!isConfirmed || !(isBookingInPast || isOngoing))) ||
       (action.id === "view_recordings" && !booking.isRecorded),
   })) as ActionType[];
 
@@ -374,6 +374,9 @@ export function BookingActionsDropdown({
         noShow: boolean;
       }>
     >(attendees.map((attendee) => ({ email: attendee.email, noShow: attendee.noShow })));
+    const changedAttendees = noShowAttendees.filter((entry, index) =>
+      entry.email === attendees[index]?.email && entry.noShow !== attendees[index]?.noShow
+    );
 
     const noShowMutation = trpc.viewer.loggedInViewerRouter.markNoShow.useMutation({
       onSuccess: async (data) => {
@@ -413,10 +416,12 @@ export function BookingActionsDropdown({
           <DialogFooter>
             <DialogClose />
             <Button
+              disabled={!changedAttendees.length || noShowMutation.isPending}
               onClick={() => {
+                if (!changedAttendees.length || noShowMutation.isPending) return;
                 noShowMutation.mutate({
                   bookingUid,
-                  attendees: noShowAttendees,
+                  attendees: changedAttendees,
                 });
               }}>
               {t("confirm")}

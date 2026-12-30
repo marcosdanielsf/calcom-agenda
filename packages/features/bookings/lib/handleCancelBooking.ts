@@ -331,7 +331,8 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
       isPlatformManagedUserBooking: bookingToDelete.user.isPlatformManaged,
     } satisfies HandleCancelBookingResponse;
 
-  const promises = webhooks.map((webhook) =>
+  let unconfirmed = false;
+  const notifyCancellation = () => Promise.all(webhooks.map((webhook) =>
     sendPayload(webhook.secret, eventTrigger, new Date().toISOString(), webhook, {
       ...evt,
       ...eventTypeInfo,
@@ -339,14 +340,17 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
       smsReminderNumber: bookingToDelete.smsReminderNumber || undefined,
       cancelledBy: cancelledBy,
       requestReschedule: false,
+    }).then((response) => {
+      if (input.ownerGuard && !response?.ok) unconfirmed = true;
     }).catch((e) => {
+      unconfirmed = true;
       logger.error(
         `Error executing webhook for event: ${eventTrigger}, URL: ${webhook.subscriberUrl}, bookingId: ${evt.bookingId}, bookingUid: ${evt.uid}`,
         safeStringify(e)
       );
     })
-  );
-  await Promise.all(promises);
+  ));
+  if (!input.ownerGuard) await notifyCancellation();
 
   let updatedBookings: {
     id: number;
@@ -421,6 +425,7 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
     });
 
     updatedBookings.push(updatedBooking);
+    if (input.ownerGuard) await notifyCancellation();
 
     if (bookingToDelete.payment.some((payment) => payment.paymentOption === "ON_BOOKING")) {
       try {
@@ -459,6 +464,7 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
 
   // Skip calendar event deletion when cancellation comes from a calendar subscription webhook
   // to avoid infinite loops (Google/Office365 → Cal.diy → Google/Office365 → ...)
+  let deletionFailed = false;
   if (!skipCalendarSyncTaskCancellation) {
     try {
       const bookingToDeleteEventTypeMetadataParsed = eventTypeMetaDataSchemaWithTypedApps.safeParse(
@@ -485,17 +491,23 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
         bookingToDeleteEventTypeMetadata?.apps
       );
 
-      await eventManager.cancelEvent(evt, bookingToDelete.references, isBookingInRecurringSeries);
+      if (input.ownerGuard) {
+        await eventManager.cancelEvent(evt, bookingToDelete.references, isBookingInRecurringSeries, true);
+      } else {
+        await eventManager.cancelEvent(evt, bookingToDelete.references, isBookingInRecurringSeries);
+      }
     } catch (error) {
+      deletionFailed = true;
       log.error(`Error deleting integrations`, safeStringify({ error }));
     }
   }
 
-  // Always mark booking references as deleted for data consistency
-  // (even when skipCalendarSyncTaskCancellation is true, since the external event is already deleted)
+  // Keep the references available for reconciliation if a protected removal was not confirmed.
   try {
-    await bookingReferenceRepository.updateManyByBookingId(bookingToDelete.id, { deleted: true });
+    if (!input.ownerGuard || !deletionFailed)
+      await bookingReferenceRepository.updateManyByBookingId(bookingToDelete.id, { deleted: true });
   } catch (error) {
+    unconfirmed = true;
     log.error(`Error marking booking references as deleted`, safeStringify({ error }));
   }
 
@@ -512,10 +524,12 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
         .map((result) => result.reason);
 
       if (rejectedReasons.length > 0) {
+        unconfirmed = true;
         log.error("An error occurred when deleting webhook triggers", rejectedReasons);
       }
     });
   } catch (error) {
+    unconfirmed = true;
     log.error("Error deleting scheduled webhooks", safeStringify({ error }));
   }
 
@@ -528,7 +542,11 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
         bookingToDelete?.eventType?.metadata as EventTypeMetadata
       );
   } catch (error) {
+    unconfirmed = true;
     log.error("Error deleting event", error);
+  }
+  if (input.ownerGuard && (unconfirmed || deletionFailed)) {
+    throw new HttpError({ statusCode: 502, message: "Cancellation persisted, follow-up not confirmed" });
   }
   return {
     success: true,

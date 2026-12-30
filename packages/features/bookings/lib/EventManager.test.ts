@@ -67,6 +67,7 @@ function buildCalDAVCredential(data: {
     user: { email: "test@example.com" },
     teamId: null,
     appId: "caldav-calendar",
+    encryptedKey: null,
     invalid: false,
     delegatedTo: null,
     delegationCredentialId: null,
@@ -85,6 +86,7 @@ function buildDestinationCalendar(data: {
     userId: 1,
     eventTypeId: null,
     credentialId: null,
+    customCalendarReminder: null,
     primaryEmail: null,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -106,6 +108,7 @@ function buildCalendarCredential(data: {
     user: { email: "test@example.com" },
     teamId: null,
     appId: "google-calendar",
+    encryptedKey: null,
     invalid: false,
     delegatedTo: null,
     delegationCredentialId: null,
@@ -126,6 +129,7 @@ function buildVideoCredential(data: {
     user: { email: "test@example.com" },
     teamId: null,
     appId: "zoom",
+    encryptedKey: null,
     invalid: false,
     delegatedTo: null,
     delegationCredentialId: null,
@@ -141,6 +145,15 @@ describe("EventManager CalDAV credential validation", () => {
       credentials: [],
       destinationCalendar: null,
     });
+  });
+
+  it("keeps legacy cleanup tolerant but refuses an unverified organizer removal", async () => {
+    const event = { uid: "test" } as Parameters<EventManager["cancelEvent"]>[0];
+    const refs = [{ uid: "remote", type: "unknown_calendar", credentialId: 88,
+      externalCalendarId: null, thirdPartyRecurringEventId: null }];
+    await expect(eventManager.cancelEvent(event, refs, false, true)).rejects.toThrow("External cancellation not confirmed");
+    await expect(eventManager.cancelEvent(event, refs, false)).resolves.toBeUndefined();
+    await expect(eventManager.cancelEvent(event, [], false, true)).resolves.toBeUndefined();
   });
 
   describe("extractServerUrlFromCredential", () => {

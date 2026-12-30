@@ -130,6 +130,15 @@ export type EventManagerInitParams = {
   eventTypeAppMetadata?: Record<string, any>;
 };
 
+// Calendar and conference adapters commonly resolve void on a successful DELETE.
+// The dispatchers return an empty object when an adapter is missing.
+function deletionAcknowledged(outcome: unknown) {
+  if (outcome === undefined || outcome === "" || outcome === true) return true;
+  if (!outcome || typeof outcome !== "object") return false;
+  return ("success" in outcome && outcome.success === true) ||
+    ("status" in outcome && typeof outcome.status === "number" && outcome.status >= 200 && outcome.status < 300);
+}
+
 export default class EventManager {
   calendarCredentials: CredentialForCalendarService[];
   videoCredentials: CredentialForCalendarService[];
@@ -525,13 +534,15 @@ export default class EventManager {
     );
 
     if (calendarCredential) {
-      await deleteEvent({
+      const outcome = await deleteEvent({
         credential: calendarCredential,
         bookingRefUid,
         event,
         externalCalendarId: bookingExternalCalendarId,
       });
+      return deletionAcknowledged(outcome);
     }
+    return false;
   }
 
   private async deleteVideoEventForBookingReference({ reference }: { reference: PartialReference }) {
@@ -541,8 +552,9 @@ export default class EventManager {
     const videoCredential = await this.getVideoCredential(credentialId, reference.type);
 
     if (videoCredential) {
-      await deleteMeeting(videoCredential, bookingRefUid);
+      return deletionAcknowledged(await deleteMeeting(videoCredential, bookingRefUid));
     }
+    return false;
   }
 
   private async getVideoCredential(
@@ -780,12 +792,14 @@ export default class EventManager {
       BookingReference,
       "uid" | "type" | "externalCalendarId" | "credentialId" | "thirdPartyRecurringEventId"
     >[],
-    isBookingInRecurringSeries?: boolean
+    isBookingInRecurringSeries?: boolean,
+    verifyDeletion = false
   ) {
     await this.deleteEventsAndMeetings({
       event,
       bookingReferences,
       isBookingInRecurringSeries,
+      verifyDeletion,
     });
   }
 
@@ -793,9 +807,11 @@ export default class EventManager {
     event,
     bookingReferences,
     isBookingInRecurringSeries,
+    verifyDeletion = false,
   }: {
     event: CalendarEvent;
     bookingReferences: PartialReference[];
+    verifyDeletion?: boolean;
     isBookingInRecurringSeries?: boolean;
   }) {
     const log = logger.getSubLogger({ prefix: [`[deleteEventsAndMeetings]: ${event?.uid}`] });
@@ -827,7 +843,7 @@ export default class EventManager {
 
       if (reference.type.includes("_crm") || reference.type.includes("other_calendar")) {
         crmReferences.push(reference);
-        allPromises.push(this.deleteCRMEvent({ reference, event }));
+        allPromises.push(this.deleteCRMEvent({ reference, event }, verifyDeletion));
       }
     }
 
@@ -835,7 +851,8 @@ export default class EventManager {
 
     // Using allSettled to ensure that if one of the promises rejects, the others will still be executed.
     // Because we are just cleaning up the events and meetings, we don't want to throw an error if one of them fails.
-    (await Promise.allSettled(allPromises)).some((result) => {
+    const outcomes = await Promise.allSettled(allPromises);
+    outcomes.forEach((result) => {
       if (result.status === "rejected") {
         // Make it a soft error because in case a PENDING booking is rescheduled there would be no calendar events or video meetings.
         log.warn(
@@ -845,6 +862,11 @@ export default class EventManager {
       }
     });
 
+    if (verifyDeletion && (outcomes.length !== bookingReferences.length ||
+      bookingReferences.some((ref) => !ref.uid) ||
+      outcomes.some((result) => result.status === "rejected" || result.value !== true))) {
+      throw new Error("External cancellation not confirmed");
+    }
     if (!allPromises.length) {
       log.warn("No calendar or video references found for booking - Couldn't delete events or meetings");
     }
@@ -1345,13 +1367,14 @@ export default class EventManager {
     return updatedEvents;
   }
 
-  private async deleteCRMEvent({ reference, event }: { reference: PartialReference; event: CalendarEvent }) {
+  private async deleteCRMEvent({ reference, event }: { reference: PartialReference; event: CalendarEvent }, verifyDeletion = false) {
     const credential = this.crmCredentials.find((cred) => cred.id === reference.credentialId);
     if (credential) {
       const currentAppOption = this.getAppOptionsFromEventMetadata(credential);
       const crm = new CrmManager(credential, currentAppOption);
-      await crm.deleteEvent(reference.uid, event);
+      return deletionAcknowledged(await crm.deleteEvent(reference.uid, event, verifyDeletion));
     }
+    return false;
   }
 
   private getAppOptionsFromEventMetadata(credential: CredentialForCalendarService) {
