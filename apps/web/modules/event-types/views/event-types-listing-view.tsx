@@ -331,6 +331,13 @@ export const InfiniteEventTypeList = ({
 }: InfiniteEventTypeListProps): JSX.Element => {
   const { t } = useLocale();
   const nexus = useNexusShell();
+  const { searchTerm } = useSearchContext();
+  const canReorder =
+    !readOnly &&
+    !searchTerm.trim() &&
+    !debouncedSearchTerm?.trim() &&
+    !!pages &&
+    pages.at(-1)?.nextCursor == null;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -349,6 +356,7 @@ export const InfiniteEventTypeList = ({
       console.error(err.message);
       // REVIEW: Should we invalidate the entire router or just the `getByViewer` query?
       await utils.viewer.eventTypes.getEventTypesFromGroup.cancel();
+      await utils.viewer.eventTypes.getEventTypesFromGroup.invalidate();
     },
   });
 
@@ -406,8 +414,8 @@ export const InfiniteEventTypeList = ({
   });
 
   async function moveEventType(index: number, increment: 1 | -1): Promise<void> {
-    if (!pages) return;
-    const newOrder = pages;
+    if (!canReorder || !pages) return;
+    const newOrder = pages.map((page) => ({ ...page, eventTypes: [...page.eventTypes] }));
     const pageNo = Math.floor(index / LIMIT);
 
     const currentPositionEventType = newOrder[pageNo].eventTypes[index % LIMIT];
@@ -421,7 +429,7 @@ export const InfiniteEventTypeList = ({
           ? pageNo + 1
           : pageNo;
 
-    const newIdx = (index + increment) % LIMIT;
+    const newIdx = (index + increment + LIMIT) % LIMIT;
     const newPositionEventType = newOrder[newPageNo].eventTypes[newIdx];
 
     newOrder[pageNo].eventTypes[index % LIMIT] = newPositionEventType;
@@ -603,14 +611,14 @@ export const InfiniteEventTypeList = ({
               <li key={type.id}>
                 <div className="flex w-full items-center justify-between transition hover:bg-cal-muted">
                   <div className="group flex w-full max-w-full items-center justify-between overflow-hidden px-4 py-4 sm:px-6">
-                    {!(firstItem && firstItem.id === type.id) && (
+                    {canReorder && !(firstItem && firstItem.id === type.id) && (
                       <ArrowButton
                         onClick={() => moveEventType(LIMIT * pageIdx + index, -1)}
                         arrowDirection="up"
                       />
                     )}
 
-                    {!(lastItem && lastItem.id === type.id) && (
+                    {canReorder && !(lastItem && lastItem.id === type.id) && (
                       <ArrowButton
                         onClick={() => moveEventType(LIMIT * pageIdx + index, 1)}
                         arrowDirection="down"
