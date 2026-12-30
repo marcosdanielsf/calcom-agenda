@@ -1,4 +1,6 @@
+import { ScheduleService } from "@calcom/features/schedules/services/ScheduleService";
 import { DEFAULT_SCHEDULE, getAvailabilityFromSchedule } from "@calcom/lib/availability";
+import { HttpError } from "@calcom/lib/http-error";
 import { prisma } from "@calcom/prisma";
 import type { Prisma } from "@calcom/prisma/client";
 import { TRPCError } from "@trpc/server";
@@ -43,7 +45,16 @@ export const createHandler = async ({ input, ctx }: CreateOptions) => {
     ...(input.eventTypeId && { eventType: { connect: { id: input.eventTypeId } } }),
   };
 
-  const availability = getAvailabilityFromSchedule(input.schedule || DEFAULT_SCHEDULE);
+  let availability: ReturnType<typeof getAvailabilityFromSchedule>;
+  try {
+    const { weekly } = ScheduleService.normalizeSchedule({ schedule: input.schedule });
+    availability = getAvailabilityFromSchedule(weekly ?? DEFAULT_SCHEDULE);
+  } catch (error) {
+    if (error instanceof HttpError && error.statusCode === 400) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+    }
+    throw error;
+  }
   data.availability = {
     createMany: {
       data: availability.map((schedule) => ({

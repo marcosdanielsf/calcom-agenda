@@ -47,7 +47,7 @@ export type UpdateScheduleResponse = Awaited<ReturnType<ScheduleService["update"
 export class ScheduleService {
   constructor(private prisma: PrismaClient) {}
 
-  async update({ input, user }: IUpdateScheduleOptions) {
+  static normalizeSchedule(input: Pick<TUpdateInputSchema, "schedule" | "dateOverrides">) {
     const normalizeRange = ({ start, end }: { start: Date; end: Date }) => {
       const nextMidnight = new Date(start);
       nextMidnight.setUTCHours(24, 0, 0, 0);
@@ -89,6 +89,11 @@ export class ScheduleService {
         validateRanges(ranges);
       }
     }
+    return { weekly, overrides };
+  }
+
+  async update({ input, user }: IUpdateScheduleOptions) {
+    const { weekly, overrides } = ScheduleService.normalizeSchedule(input);
     // Weekly rules and date overrides are independent. An empty array clears just
     // that part of the schedule, while an omitted field preserves existing rows.
     const availability = [
