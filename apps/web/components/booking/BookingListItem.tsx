@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { Avatar } from "@calcom/ui/components/avatar";
+import { getUserAvatarUrl } from "@calcom/lib/getAvatarUrl";
+import { useNexusShell } from "~/shell/NexusShell";
 import { useState, useEffect, useRef } from "react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 
@@ -425,7 +428,7 @@ function BookingListItem(booking: BookingItemProps) {
                   user={booking.user}
                   currentEmail={userEmail}
                   bookingUid={booking.uid}
-                  isBookingInPast={isBookingInPast}
+                  isBookingInPast={isConfirmed && isBookingInPast}
                   hideOrganizerEmail={booking.eventType?.hideOrganizerEmail}
                   organizerEmail={booking.user?.email}
                   eventTypeHosts={booking.eventType?.hosts}
@@ -786,6 +789,7 @@ const Attendee = (
   });
 
   const displayName = user?.name || name || user?.email || email;
+  const nexus = useNexusShell();
 
   const isTeamMemberOrHost =
     email === organizerEmail || eventTypeHosts?.some((host) => host.user?.email === email);
@@ -797,7 +801,15 @@ const Attendee = (
         <button
           data-testid="guest"
           onClick={(e) => e.stopPropagation()}
-          className="radix-state-open:text-blue-500 transition hover:text-blue-500">
+          className={classNames("radix-state-open:text-blue-500 transition hover:text-blue-500",
+            nexus && "inline-flex items-center gap-1.5 align-middle")}>
+          {nexus && !shouldHideEmail && (user?.avatarUrl ? (
+            <Avatar size="xs" alt="" imageSrc={getUserAvatarUrl(user)} />
+          ) : (
+            <span aria-hidden="true" className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-medium text-blue-800">
+              {(displayName || "?").trim().slice(0, 1).toUpperCase()}
+            </span>
+          ))}
           {noShow ? (
             <>
               {displayName} <Icon name="eye-off" className="inline h-4" />
@@ -880,10 +892,11 @@ const GroupedAttendees = (groupedAttendeeProps: GroupedAttendeeProps) => {
     attendees: Array<{ id: number; email: string; noShow: boolean }>;
   };
 
-  const { control, handleSubmit } = useForm<FormValues>({
-    defaultValues: {
-      attendees: attendees.map((a) => ({ id: a.id, email: a.email, noShow: a.noShow || false })),
-    },
+  const currentValues = () => ({
+    attendees: attendees.map((a) => ({ id: a.id, email: a.email, noShow: Boolean(a.noShow) })),
+  });
+  const { control, handleSubmit, reset, formState: { dirtyFields } } = useForm<FormValues>({
+    defaultValues: currentValues(),
     mode: "onBlur",
   });
 
@@ -893,18 +906,26 @@ const GroupedAttendees = (groupedAttendeeProps: GroupedAttendeeProps) => {
   });
 
   const onSubmit = (data: FormValues) => {
-    const filteredData = data.attendees.slice(1).map((attendee) => ({
-      email: attendee.email,
-      noShow: attendee.noShow,
-    }));
-    noShowMutation.mutate({ bookingUid, attendees: filteredData });
+    const filteredData = data.attendees.slice(1)
+      .filter((entry, i) => {
+        const current = attendees[i + 1];
+        return dirtyFields.attendees?.[i + 1]?.noShow && current?.id === entry.id &&
+          current.email === entry.email && Boolean(current.noShow) !== entry.noShow;
+      })
+      .map(({ email, noShow }) => ({ email, noShow }));
+    if (filteredData.length && !noShowMutation.isPending) {
+      noShowMutation.mutate({ bookingUid, attendees: filteredData });
+    }
     setOpenDropdown(false);
   };
 
   const [openDropdown, setOpenDropdown] = useState(false);
 
   return (
-    <Dropdown open={openDropdown} onOpenChange={setOpenDropdown}>
+    <Dropdown open={openDropdown} onOpenChange={(open) => {
+      if (open) reset(currentValues());
+      setOpenDropdown(open);
+    }}>
       <DropdownMenuTrigger asChild>
         <button
           data-testid="more-guests"
@@ -1103,7 +1124,7 @@ const DisplayAttendees = ({
                 </p>
               ))}>
               {isBookingInPast ? (
-                <GroupedAttendees attendees={attendees} bookingUid={bookingUid} />
+                <GroupedAttendees key={attendees.map(a => a.id).join("-")} attendees={attendees} bookingUid={bookingUid} />
               ) : (
                 <GroupedGuests guests={attendees} />
               )}
