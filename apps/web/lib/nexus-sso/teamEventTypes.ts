@@ -46,11 +46,14 @@ const calendar = z
       ),
   })
   .strict()
-  .refine(
-    (input) =>
-      input.serviceCollective
-        ? !!input.servicePageId && input.eventTypeId === null && input.kind === "collective" && input.hidden && input.hosts.length > 1
-        : !input.servicePageId
+  .refine((input) =>
+    input.serviceCollective
+      ? !!input.servicePageId &&
+        input.eventTypeId === null &&
+        input.kind === "collective" &&
+        input.hidden &&
+        input.hosts.length > 1
+      : !input.servicePageId
   );
 
 const scope = { tenantId: z.string().uuid(), workspaceKey: z.string().min(1).max(100) };
@@ -122,17 +125,21 @@ export async function prepareAttendanceWebhook(scope: Scope, ownerId: number, ev
       ...(type?.teamId ? [] : [{ userId: ownerId, eventTypeId: null }]),
       { eventTypeId: eventTypeId ?? { not: null }, eventType: ownership },
     ],
-    eventTriggers: { hasEvery: [WebhookTriggerEvents.BOOKING_CREATED, WebhookTriggerEvents.BOOKING_CANCELLED] },
+    eventTriggers: {
+      hasEvery: [WebhookTriggerEvents.BOOKING_CREATED, WebhookTriggerEvents.BOOKING_CANCELLED],
+    },
   };
   await prisma.webhook.updateMany({
     where: { ...where, NOT: { eventTriggers: { has: attendance } } },
     data: { eventTriggers: { push: attendance } },
   });
   if (!eventTypeId) return true;
-  return Boolean(await prisma.webhook.findFirst({
-    where: { ...where, AND: { eventTriggers: { has: attendance } } },
-    select: { id: true },
-  }));
+  return Boolean(
+    await prisma.webhook.findFirst({
+      where: { ...where, AND: { eventTriggers: { has: attendance } } },
+      select: { id: true },
+    })
+  );
 }
 
 /** Upgrade only a live subscription owned by this account, never a manually disabled or unrelated one. */
@@ -347,6 +354,17 @@ async function updateCalendar(
 
 async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, input: CalendarInput) {
   const webhook = webhookFor(s);
+  // Calendário já existente pode ter assinatura antiga: reusa a reconciliação do tipo individual.
+  const reconcileWebhook = async (eventTypeId: number) => {
+    // Desligar uma assinatura do tipo é escolha explícita: mudança de URL não cria outra por cima.
+    const optedOut = await prisma.webhook.findFirst({
+      where: { eventTypeId, ...plainSubscription, active: false },
+      select: { id: true },
+    });
+    if (optedOut) return;
+    const { ensureNexusEventTypeWebhook } = await import("./eventTypes");
+    await ensureNexusEventTypeWebhook(eventTypeId, webhook);
+  };
   const existingTeam = input.eventTypeId ? await findTeam(s) : null;
   if (input.eventTypeId) {
     const owned =
@@ -369,6 +387,7 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
   const hosts = await resolveHosts(team.id, input);
   if (input.eventTypeId) {
     await updateCalendar(input.eventTypeId, hosts, data);
+    await reconcileWebhook(input.eventTypeId);
     await pruneMembers(team.id);
     return { id: input.eventTypeId };
   }
@@ -386,6 +405,7 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
   const repeated = await findRepeated();
   if (repeated) {
     await updateCalendar(repeated.id, hosts, input.serviceCollective ? { ...data, metadata } : data);
+    await reconcileWebhook(repeated.id);
     await pruneMembers(team.id);
     return repeated;
   }
@@ -414,7 +434,10 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
       if (!isUniqueViolation(e)) throw e;
       // Dois pedidos iguais ao mesmo tempo: o outro ja criou.
       const raced = await findRepeated();
-      if (raced) return raced;
+      if (raced) {
+        await reconcileWebhook(raced.id);
+        return raced;
+      }
       if (input.serviceCollective) throw e;
     }
   }

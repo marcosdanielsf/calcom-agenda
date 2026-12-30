@@ -2,7 +2,7 @@
 // O catalogo (preco, foto, categoria) e do Nexus; aqui ficam so o que a reserva precisa:
 // titulo, duracao, descricao, visibilidade e ordem. Plano no repo do Nexus:
 // docs/plans/2026-10-08-1645-agenda-servicos-v2-catalogo-nexus-horario-motor.md.
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { MAX_SERVICE_BUFFER_MINUTES } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
 import slugify from "@calcom/lib/slugify";
 import prisma from "@calcom/prisma";
@@ -131,8 +131,8 @@ export function eventTypeScopeOf(
 
 /**
  * Deixa UM webhook no tipo, apontando para o endereco escopado da conta. Idempotente: acha o
- * webhook do mesmo destino-base (mesmo que de outra conta, se a pagina mudou) e atualiza; so cria
- * quando nao ha nenhum. Webhook de outro destino, posto por outra pessoa, nao e tocado.
+ * webhook do mesmo destino-base e escopo e atualiza; so cria quando nao ha nenhum.
+ * Webhook de outra subconta ou destino nao e repontado.
  */
 export async function ensureNexusEventTypeWebhook(
   eventTypeId: number,
@@ -173,13 +173,52 @@ async function ensureSubscription(
   };
   const existing = await prisma.webhook.findMany({
     where,
-    select: { id: true, active: true, eventTriggers: true },
+    select: { id: true, active: true, eventTriggers: true, subscriberUrl: true },
     orderBy: { id: "asc" },
   });
+  if (target.eventTypeId && existing.length) {
+    const desired = new URL(webhook.subscriberUrl).searchParams;
+    for (const row of existing) {
+      const saved = new URL(row.subscriberUrl).searchParams;
+      if (
+        (saved.has("tenant") || saved.has("workspace")) &&
+        (saved.get("tenant") !== desired.get("tenant") || saved.get("workspace") !== desired.get("workspace"))
+      ) {
+        throw new Error("nexus-event-types: webhook de outra subconta");
+      }
+    }
+  }
   if (!existing.length) {
-    await prisma.webhook.create({
-      data: { ...target, ...webhook, active: true, eventTriggers: WEBHOOK_TRIGGERS, id: randomUUID() },
-    });
+    // Dois upserts do mesmo calendário podem ler vazio juntos. O id estável impede duas assinaturas ativas.
+    const eventTypeId = target.eventTypeId;
+    const hash = eventTypeId
+      ? createHash("sha256").update(`nexus-webhook:${eventTypeId}:${base}`).digest("hex")
+      : null;
+    const id = hash
+      ? `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`
+      : randomUUID();
+    try {
+      await prisma.webhook.create({
+        data: { ...target, ...webhook, active: true, eventTriggers: WEBHOOK_TRIGGERS, id },
+      });
+    } catch (error) {
+      if (
+        !hash ||
+        !(typeof error === "object" && error !== null && "code" in error && error.code === "P2002")
+      )
+        throw error;
+      const winner = await prisma.webhook.findUnique({
+        where: { id },
+        select: { eventTypeId: true, subscriberUrl: true, secret: true, active: true },
+      });
+      if (
+        winner?.eventTypeId !== eventTypeId ||
+        winner.subscriberUrl !== webhook.subscriberUrl ||
+        winner.secret !== webhook.secret ||
+        !winner.active
+      )
+        throw error;
+    }
     return;
   }
   // An inactive row is a deliberate opt-out, including when disabled between read and update.

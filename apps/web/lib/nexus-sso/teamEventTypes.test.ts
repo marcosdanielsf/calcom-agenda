@@ -13,6 +13,7 @@ const { db, resolveNexusUser } = vi.hoisted(() => ({
   db: {
     webhook: {
       findMany: vi.fn(),
+      findUnique: vi.fn(),
       findFirst: vi.fn(),
       create: vi.fn(),
       updateMany: vi.fn(),
@@ -56,6 +57,7 @@ const payload = {
 describe("service collective calendar", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    db.webhook.findMany.mockResolvedValue([]);
     vi.stubEnv("NEXUS_AGENDA_MOTOR_WEBHOOK_URL", "http://localhost/api/webhook");
     vi.stubEnv("NEXUS_AGENDA_TEAM_WEBHOOK_SECRET", "test-only");
     db.team.findFirst.mockResolvedValue({ id: 7, slug: "equipe-ficticia", name: "Minha equipe" });
@@ -86,7 +88,9 @@ describe("service collective calendar", () => {
     for (const [{ data }] of db.webhook.create.mock.calls) {
       expect(data.eventTriggers).toContain("BOOKING_NO_SHOW_UPDATED");
     }
-    db.webhook.findMany.mockResolvedValue([{ id: "opt-out", active: false }]);
+    db.webhook.findMany.mockResolvedValue([
+      { id: "opt-out", active: false, subscriberUrl: target.subscriberUrl },
+    ]);
     await ensureNexusUserWebhook(10, target);
     await ensureNexusEventTypeWebhook(91, target);
     expect(db.webhook.create).toHaveBeenCalledTimes(2);
@@ -97,16 +101,48 @@ describe("service collective calendar", () => {
   it("only upgrades active subscriptions and retains extra triggers", async () => {
     const target = webhookFor(payload);
     db.webhook.findMany.mockResolvedValue([
-      { id: "opt-out", active: false },
-      { id: "live", active: true, eventTriggers: ["MEETING_STARTED"] },
+      { id: "opt-out", active: false, subscriberUrl: target.subscriberUrl },
+      { id: "live", active: true, eventTriggers: ["MEETING_STARTED"], subscriberUrl: target.subscriberUrl },
     ]);
     db.webhook.updateMany.mockResolvedValue({ count: 1 });
     await ensureNexusUserWebhook(10, target);
     const [{ where, data }] = db.webhook.updateMany.mock.calls[0];
     expect(where).toMatchObject({ active: true, id: "live", userId: 10, eventTypeId: null });
     expect(data).not.toHaveProperty("active");
-    expect(data.eventTriggers).toEqual(expect.arrayContaining(["BOOKING_NO_SHOW_UPDATED", "MEETING_STARTED"]));
+    expect(data.eventTriggers).toEqual(
+      expect.arrayContaining(["BOOKING_NO_SHOW_UPDATED", "MEETING_STARTED"])
+    );
     expect(db.webhook.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("does not repoint another account and treats a concurrent identical creation as one subscription", async () => {
+    const target = webhookFor(payload);
+    const other = new URL(target.subscriberUrl);
+    other.searchParams.set("workspace", "other-workspace");
+    db.webhook.findMany.mockResolvedValueOnce([
+      { id: "other", active: true, subscriberUrl: other.toString(), eventTriggers: ["BOOKING_CREATED"] },
+    ]);
+    await expect(ensureNexusEventTypeWebhook(91, target)).rejects.toThrow("webhook de outra subconta");
+    expect(db.webhook.updateMany).not.toHaveBeenCalled();
+    expect(db.webhook.create).not.toHaveBeenCalled();
+
+    db.webhook.findMany.mockResolvedValue([]);
+    db.webhook.create.mockRejectedValueOnce({ code: "P2002" });
+    db.webhook.findUnique.mockImplementation(({ where }) =>
+      Promise.resolve({
+        eventTypeId: 91,
+        subscriberUrl: target.subscriberUrl,
+        secret: target.secret,
+        active: true,
+        id: where.id,
+      })
+    );
+    await expect(ensureNexusEventTypeWebhook(91, target)).resolves.toBeUndefined();
+    const id = db.webhook.create.mock.calls[0][0].data.id;
+    expect(id).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(db.webhook.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id } }));
+    await ensureNexusEventTypeWebhook(91, target);
+    expect(db.webhook.create.mock.calls[1][0].data.id).toBe(id);
   });
 
   it("adds missing events atomically for pending and requires a live account subscription", async () => {
@@ -140,6 +176,56 @@ describe("service collective calendar", () => {
     });
   });
 
+  it("reconciles attendance on an existing team calendar without reviving an inactive subscription", async () => {
+    const input = nexusTeamEventTypeInputSchema.parse({
+      ...payload,
+      calendar: {
+        ...payload.calendar,
+        serviceCollective: undefined,
+        servicePageId: undefined,
+        kind: "round_robin",
+        hidden: false,
+        eventTypeId: 91,
+      },
+    });
+    db.eventType.findFirst.mockResolvedValue({ id: 91, metadata: {}, teamId: 7 });
+    db.webhook.findMany.mockResolvedValue([
+      {
+        id: "live",
+        active: true,
+        eventTriggers: ["BOOKING_CREATED"],
+        subscriberUrl: webhookFor(payload).subscriberUrl,
+      },
+    ]);
+    db.webhook.updateMany.mockResolvedValue({ count: 1 });
+    await runNexusTeamEventTypeOp(10, input);
+    expect(db.webhook.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ eventTypeId: 91, id: "live", active: true }),
+        data: expect.objectContaining({
+          ...webhookFor(payload),
+          eventTriggers: expect.arrayContaining(["BOOKING_NO_SHOW_UPDATED"]),
+        }),
+      })
+    );
+    db.webhook.updateMany.mockClear();
+    db.webhook.findMany.mockResolvedValue([
+      {
+        id: "off",
+        active: false,
+        eventTriggers: ["BOOKING_CREATED"],
+        subscriberUrl: webhookFor(payload).subscriberUrl,
+      },
+    ]);
+    await runNexusTeamEventTypeOp(10, input);
+    expect(db.webhook.updateMany).not.toHaveBeenCalled();
+    expect(db.webhook.create).not.toHaveBeenCalled();
+    db.webhook.findFirst.mockResolvedValue({ id: "off-at-old-url" });
+    db.webhook.findMany.mockResolvedValue([]);
+    await runNexusTeamEventTypeOp(10, input);
+    expect(db.webhook.create).not.toHaveBeenCalled();
+  });
+
   it("uses fixed hosts and reuses the same calendar when the service title changes", async () => {
     const input = nexusTeamEventTypeInputSchema.parse(payload);
     db.eventType.findFirst.mockResolvedValueOnce(null).mockResolvedValue({ id: 91 });
@@ -161,7 +247,11 @@ describe("service collective calendar", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           schedulingType: SchedulingType.COLLECTIVE,
-          webhooks: { create: expect.objectContaining({ eventTriggers: expect.arrayContaining(["BOOKING_NO_SHOW_UPDATED"]) }) },
+          webhooks: {
+            create: expect.objectContaining({
+              eventTriggers: expect.arrayContaining(["BOOKING_NO_SHOW_UPDATED"]),
+            }),
+          },
           metadata: { nexusCollectiveServiceId: requestKey, nexusCollectivePageId: requestKey },
           hosts: {
             create: [
