@@ -127,6 +127,7 @@ describe("retorno clinico na Agenda", () => {
     );
     expect(d.hasProfessionalConflict).toHaveBeenCalledWith({
       ownerId: OWNER,
+      eventTypeId: 11,
       start: new Date(START),
       end: new Date(END),
     });

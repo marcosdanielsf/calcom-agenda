@@ -87,6 +87,14 @@ export const nexusEventTypeInputSchema = z
     seatsPerTimeSlot: z.number().int().min(2).max(100).nullable().optional(),
     beforeEventBuffer: z.number().int().min(0).max(MAX_SERVICE_BUFFER_MINUTES).optional(),
     afterEventBuffer: z.number().int().min(0).max(MAX_SERVICE_BUFFER_MINUTES).optional(),
+    nexusProcessing: z
+      .object({
+        inicioMin: z.number().int().positive(),
+        duracaoMin: z.number().int().positive(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     // Atendimento em domicilio: true garante a pergunta obrigatoria de endereco na reserva, false
     // tira essa pergunta, ausente = nao mexe nas perguntas (Nexus antigo).
     requireServiceAddress: z.boolean().optional(),
@@ -100,7 +108,15 @@ export const nexusEventTypeInputSchema = z
   .strict()
   .refine((v) => (v.tenantId === undefined) === (v.workspaceKey === undefined), {
     message: "tenantId e workspaceKey vem juntos",
-  });
+  })
+  .refine(
+    (v) =>
+      !v.nexusProcessing ||
+      (!v.seatsPerTimeSlot && v.nexusProcessing.inicioMin + v.nexusProcessing.duracaoMin < v.lengthMinutes),
+    {
+      path: ["nexusProcessing"],
+    }
+  );
 
 export type NexusEventTypeInput = z.infer<typeof nexusEventTypeInputSchema>;
 
@@ -302,6 +318,13 @@ export async function upsertNexusEventType(
   const metadata = {
     ...currentMetadata,
     nexusServiceId: input.nexusServiceId,
+    ...(input.nexusProcessing === undefined
+      ? {}
+      : {
+          nexusProcessing: input.nexusProcessing
+            ? `${input.nexusProcessing.inicioMin}:${input.nexusProcessing.duracaoMin}`
+            : null,
+        }),
     ...(input.requiresBookingPayment === undefined
       ? {}
       : { requiresBookingPayment: input.requiresBookingPayment }),
@@ -309,7 +332,10 @@ export async function upsertNexusEventType(
   if (existing) {
     const updated = await prisma.eventType.update({
       where: { id: existing.id },
-      data: input.requiresBookingPayment === undefined ? withFields : { ...withFields, metadata },
+      data:
+        input.requiresBookingPayment === undefined && input.nexusProcessing === undefined
+          ? withFields
+          : { ...withFields, metadata },
       select,
     });
     return { eventTypeId: updated.id, slug: updated.slug };

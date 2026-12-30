@@ -512,7 +512,7 @@ async function handler(
     forceUnconfirmed = false,
     traceContext: passedTraceContext,
   } = input;
-  const isInternalSeries = isOwnerBooking && !!rawBookingData.recurringEventId;
+  const isInternalSeries = (isOwnerBooking || !!expectedOrganizer) && !!rawBookingData.recurringEventId;
   let bookingEmailsAndSmsTaskerAction: BookingActionType = BookingActionMap.requested;
 
   const traceContext = passedTraceContext
@@ -699,12 +699,12 @@ async function handler(
   const requiresNexusPayment = eventType.metadata?.requiresBookingPayment === true;
   if (
     isInternalSeries &&
-    (requiresNexusPayment ||
+    (skipAvailabilityCheck ||
+      requiresNexusPayment ||
       paymentAppData.price > 0 ||
       !eventType.recurringEvent ||
-      eventType.userId !== userId ||
-      !!eventType.teamId ||
-      !!eventType.schedulingType ||
+      (!expectedOrganizer &&
+        (eventType.userId !== userId || !!eventType.teamId || !!eventType.schedulingType)) ||
       !!eventType.metadata?.nexusServiceId)
   ) {
     throw new HttpError({ statusCode: 400, message: "agenda_new_booking_recurrence_unavailable" });
@@ -727,29 +727,38 @@ async function handler(
   delete requestMetadata.nexusPaymentConfirmationStartedAt;
   delete requestMetadata.nexusPaymentUnplacedReason;
   delete requestMetadata.nexusRequestedByOperator;
+  delete requestMetadata.nexusProcessing;
   if (forceUnconfirmed) requestMetadata.nexusRequestedByOperator = "true";
   // Marca de horario personalizado: so vale quando vem do servidor do Nexus, nunca do corpo de uma reserva publica.
   if (!allowCustomLength) delete requestMetadata.nexusCustomEnd;
   reqBody.metadata = requestMetadata;
-  const persistedBookingMetadata: Prisma.InputJsonObject = requiresNexusPayment
-    ? {
-        ...requestMetadata,
-        requiresBookingPayment: true,
-        nexusPaymentHoldCreatedAt: new Date().toISOString(),
-        nexusPaymentServiceId:
-          typeof eventType.metadata?.nexusServiceId === "string" ? eventType.metadata.nexusServiceId : "",
-      }
-    : requestMetadata;
+  const persistedBookingMetadata: Prisma.InputJsonObject = {
+    ...requestMetadata,
+    ...(eventType.metadata?.nexusServiceId &&
+    eventType.metadata.nexusProcessing &&
+    !eventType.seatsPerTimeSlot
+      ? { nexusProcessing: eventType.metadata.nexusProcessing }
+      : {}),
+    ...(requiresNexusPayment
+      ? {
+          requiresBookingPayment: true,
+          nexusPaymentHoldCreatedAt: new Date().toISOString(),
+          nexusPaymentServiceId:
+            typeof eventType.metadata?.nexusServiceId === "string" ? eventType.metadata.nexusServiceId : "",
+        }
+      : {}),
+  };
   const isConfirmedByDefault = requiresNexusPayment
     ? false
     : forceUnconfirmed
       ? false
       : confirmationFlags.isConfirmedByDefault || (isOwnerBooking && !(paymentAppData.price > 0));
 
-  // For unconfirmed bookings or round robin bookings with the same attendee and timeslot, return the original booking
+  // Series recovery is scoped to its own recurringEventId by the caller.
   if (
-    (!isConfirmedByDefault && !userReschedulingIsOwner) ||
-    eventType.schedulingType === SchedulingType.ROUND_ROBIN
+    !isInternalSeries &&
+    ((!isConfirmedByDefault && !userReschedulingIsOwner) ||
+      eventType.schedulingType === SchedulingType.ROUND_ROBIN)
   ) {
     const requiresPayment = !Number.isNaN(paymentAppData.price) && paymentAppData.price > 0;
 
@@ -883,6 +892,14 @@ async function handler(
 
   // We filter out users but ensure allHostUsers remain same.
   let users = [...qualifiedRRUsers, ...additionalFallbackRRUsers, ...fixedUsers];
+  const seriesOrganizer =
+    isInternalSeries && expectedOrganizer
+      ? users.find((user) => user.id === expectedOrganizer.id)
+      : undefined;
+  if (isInternalSeries && expectedOrganizer && !seriesOrganizer) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+  }
+  if (seriesOrganizer) users = [seriesOrganizer];
 
   const firstUser = users[0];
 
@@ -974,7 +991,16 @@ async function handler(
       ) {
         const start = input.bookingData.allRecurringDates[i].start;
         const end = input.bookingData.allRecurringDates[i].end;
-        if (isTeamEvent) {
+        if (seriesOrganizer && i > 0) {
+          await validateBookingTimeIsNotOutOfBounds(
+            start,
+            reqBody.timeZone,
+            eventType,
+            eventTimeZone,
+            tracingLogger
+          );
+        }
+        if (isTeamEvent && !seriesOrganizer) {
           // each fixed user must be available
           for (const key in fixedUsers) {
             if (!skipAvailabilityCheck) {
@@ -1006,7 +1032,7 @@ async function handler(
             );
           } catch (error) {
             if (
-              isOwnerBooking &&
+              isInternalSeries &&
               error instanceof Error &&
               (error.message === ErrorCode.NoAvailableUsersFound ||
                 error.message === ErrorCode.BookingNotAllowedByRestrictionSchedule)
@@ -1019,11 +1045,18 @@ async function handler(
       }
     }
 
-    if (!input.bookingData.allRecurringDates || input.bookingData.isFirstRecurringSlot || isInternalSeries) {
+    const checkCurrentAvailability =
+      !input.bookingData.allRecurringDates || input.bookingData.isFirstRecurringSlot || isInternalSeries;
+    if (checkCurrentAvailability) {
       try {
         if (!skipAvailabilityCheck) {
           availableUsers = await ensureAvailableUsers(
-            { ...eventTypeWithUsers, users: [...qualifiedRRUsers, ...fixedUsers] as IsFixedAwareUser[] },
+            {
+              ...eventTypeWithUsers,
+              users: seriesOrganizer
+                ? eventTypeWithUsers.users
+                : ([...qualifiedRRUsers, ...fixedUsers] as IsFixedAwareUser[]),
+            },
             {
               dateFrom: dayjs(reqBody.start).tz(reqBody.timeZone).format(),
               dateTo: dayjs(reqBody.end).tz(reqBody.timeZone).format(),
@@ -1081,7 +1114,11 @@ async function handler(
           throw new Error(ErrorCode.NoAvailableUsersFound);
         }
       }
-
+    }
+    if (seriesOrganizer) {
+      // An operator-selected organizer must remain the same even when another host is available.
+      users = availableUsers;
+    } else if (checkCurrentAvailability) {
       const fixedUserPool: IsFixedAwareUser[] = [];
       const nonFixedUsers: IsFixedAwareUser[] = [];
 
@@ -1252,7 +1289,7 @@ async function handler(
   if (expectedOrganizer && organizerUser?.id !== expectedOrganizer.id) {
     throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
   }
-  if (isInternalSeries && organizerUser?.id !== userId) {
+  if (isInternalSeries && organizerUser?.id !== (expectedOrganizer?.id ?? userId)) {
     throw new HttpError({ statusCode: 400, message: "agenda_new_booking_recurrence_unavailable" });
   }
 

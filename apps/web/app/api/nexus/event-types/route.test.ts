@@ -243,6 +243,28 @@ describe("POST /api/nexus/event-types, gravacao", () => {
     expect(update).not.toHaveProperty("afterEventBuffer");
   });
 
+  it("sincroniza a pausa, permite removê-la e exige tempo para finalizar o serviço", async () => {
+    const created = await okCall({ lengthMinutes: 60, nexusProcessing: { inicioMin: 10, duracaoMin: 30 } });
+    expect(created.status).toBe(200);
+    expect(prismaMock.eventType.create.mock.calls[0][0].data.metadata).toMatchObject({
+      nexusProcessing: "10:30",
+    });
+
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      metadata: { nexusServiceId: SERVICO, nexusProcessing: "10:30" },
+    } as never);
+    expect((await okCall({ eventTypeId: 7, nexusProcessing: null })).status).toBe(200);
+    expect(prismaMock.eventType.update.mock.calls[0][0].data.metadata).toMatchObject({
+      nexusProcessing: null,
+    });
+
+    expect(
+      (await okCall({ lengthMinutes: 40, nexusProcessing: { inicioMin: 10, duracaoMin: 30 } })).status
+    ).toBe(400);
+  });
+
   it("slug ocupado tenta outro", async () => {
     prismaMock.eventType.create
       .mockRejectedValueOnce(createP2002Error(["userId", "slug"]) as never)

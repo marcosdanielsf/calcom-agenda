@@ -1,3 +1,4 @@
+import prismaMock from "@calcom/testing/lib/__mocks__/prisma";
 import {
   createBookingScenario,
   getBooker,
@@ -9,6 +10,11 @@ import {
   mockSuccessfulVideoMeetingCreation,
   TestData,
 } from "@calcom/testing/lib/bookingScenario/bookingScenario";
+import process from "node:process";
+import { getRecurringBookingService } from "@calcom/features/bookings/di/RecurringBookingService.container";
+import { WEBAPP_URL } from "@calcom/lib/constants";
+import logger from "@calcom/lib/logger";
+import { BookingStatus, SchedulingType } from "@calcom/prisma/enums";
 import {
   expectBookingCreatedWebhookToHaveBeenFired,
   expectBookingToBeInDatabase,
@@ -17,15 +23,9 @@ import {
 } from "@calcom/testing/lib/bookingScenario/expects";
 import { getMockRequestDataForBooking } from "@calcom/testing/lib/bookingScenario/getMockRequestDataForBooking";
 import { setupAndTeardown } from "@calcom/testing/lib/bookingScenario/setupAndTeardown";
-
+import { test } from "@calcom/testing/lib/fixtures/fixtures";
 import { v4 as uuidv4 } from "uuid";
 import { describe, expect } from "vitest";
-
-import { getRecurringBookingService } from "@calcom/features/bookings/di/RecurringBookingService.container";
-import { WEBAPP_URL } from "@calcom/lib/constants";
-import logger from "@calcom/lib/logger";
-import { BookingStatus } from "@calcom/prisma/enums";
-import { test } from "@calcom/testing/lib/fixtures/fixtures";
 
 const DAY_IN_MS = 1000 * 60 * 60 * 24;
 
@@ -37,6 +37,92 @@ function getPlusDayDate(date: string, days: number) {
 const timeout = process.env.CI ? 5000 : 20000;
 describe("handleNewRecurringBooking", () => {
   setupAndTeardown();
+
+  test.each([
+    false,
+    true,
+  ])("keeps the selected host for the whole series (conflict: %s)", async (hasConflict) => {
+    const team = { id: 1, name: "Team 1", slug: "team-1" };
+    const membership = { team, membership: { accepted: true } };
+    const organizer = getOrganizer({
+      id: 101,
+      name: "Selected host",
+      email: "selected@example.com",
+      teams: [membership],
+      schedules: [TestData.schedules.IstWorkHours],
+      credentials: [getGoogleCalendarCredential()],
+      selectedCalendars: [TestData.selectedCalendars.google],
+    });
+    const otherHost = getOrganizer({
+      id: 102,
+      name: "Other host",
+      email: "other@example.com",
+      teams: [membership],
+      schedules: [TestData.schedules.IstWorkHours],
+    });
+    const recurringEventId = uuidv4();
+    const bookingData = [1, 8].map((dateIncrement) => {
+      const { dateString } = getDate({ dateIncrement });
+      const booking = getMockRequestDataForBooking({
+        data: {
+          eventTypeId: 1,
+          start: `${dateString}T04:00:00.000Z`,
+          end: `${dateString}T04:30:00.000Z`,
+          recurringEventId,
+          recurringCount: 2,
+          responses: { email: "booker@example.com", name: "Booker" },
+        },
+      });
+      return { ...booking, teamMemberEmail: organizer.email, routedTeamMemberIds: [organizer.id] };
+    });
+    await createBookingScenario(
+      getScenarioData({
+        organizer,
+        usersApartFromOrganizer: [otherHost],
+        apps: [TestData.apps["google-calendar"]],
+        eventTypes: [
+          {
+            id: 1,
+            length: 30,
+            teamId: team.id,
+            schedulingType: SchedulingType.ROUND_ROBIN,
+            hosts: [organizer, otherHost].map(({ id }) => ({ userId: id, isFixed: false })),
+            recurringEvent: getRecurrence({ type: "weekly", numberOfOccurrences: 2 }),
+          },
+        ],
+        bookings: hasConflict
+          ? [
+              {
+                uid: "busy",
+                userId: organizer.id,
+                eventTypeId: 1,
+                status: BookingStatus.ACCEPTED,
+                startTime: bookingData[1].start,
+                endTime: bookingData[1].end,
+              },
+            ]
+          : [],
+      })
+    );
+    await mockCalendarToHaveNoBusySlots("googlecalendar");
+
+    const creation = getRecurringBookingService().createBooking({
+      bookingData,
+      bookingMeta: {
+        userId: 103,
+        expectedOrganizer: { id: organizer.id, teamId: team.id },
+        noEmail: true,
+      },
+      creationSource: "WEBAPP",
+    });
+    if (hasConflict) {
+      await expect(creation).rejects.toThrow("agenda_new_booking_recurrence_conflict");
+    } else {
+      await expect(creation).resolves.toHaveLength(2);
+    }
+    const persisted = await prismaMock.booking.findMany({ where: { recurringEventId } });
+    expect(persisted.map((booking) => booking.userId)).toEqual(hasConflict ? [] : [101, 101]);
+  });
 
   describe("Recurring EventType:", () => {
     describe("User event type:", () => {

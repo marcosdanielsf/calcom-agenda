@@ -1,7 +1,6 @@
 import { getDefaultEvent } from "@calcom/features/eventtypes/lib/defaultEvents";
 import { HttpError } from "@calcom/lib/http-error";
 import { withReporting } from "@calcom/lib/sentryWrapper";
-
 import { getBookingFieldsWithSystemFields } from "../getBookingFields";
 import { getEventTypesFromDB } from "./getEventTypesFromDB";
 
@@ -19,6 +18,9 @@ const _getEventType = async ({
   // handle dynamic user
   const eventType =
     !eventTypeId && !!eventTypeSlug ? getDefaultEvent(eventTypeSlug) : await getEventTypesFromDB(eventTypeId);
+  if (!eventType.isDynamic && eventType.metadata?.nexusCollectiveServiceId) {
+    throw new HttpError({ statusCode: 404, message: "event_type_not_found" });
+  }
 
   const isOrgTeamEvent = !!eventType?.team && !!eventType?.team?.parentId;
 

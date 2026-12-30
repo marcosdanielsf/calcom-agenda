@@ -1,30 +1,96 @@
 import {
-  getBooker,
-  TestData,
-  getOrganizer,
-  createBookingScenario,
-  Timezones,
-  getScenarioData,
-  mockSuccessfulVideoMeetingCreation,
   BookingLocations,
+  createBookingScenario,
+  getBooker,
   getDate,
   getGoogleCalendarCredential,
+  getOrganizer,
+  getScenarioData,
   getZoomAppCredential,
   mockCalendarToHaveNoBusySlots,
+  mockSuccessfulVideoMeetingCreation,
+  TestData,
+  Timezones,
 } from "@calcom/testing/lib/bookingScenario/bookingScenario";
+import { EventRepository } from "@calcom/features/eventtypes/repositories/EventRepository";
+import { ErrorCode } from "@calcom/lib/errorCodes";
+import prisma from "@calcom/prisma";
+import { BookingStatus, SchedulingType } from "@calcom/prisma/enums";
 import { expectBookingToBeInDatabase } from "@calcom/testing/lib/bookingScenario/expects";
 import { getMockRequestDataForBooking } from "@calcom/testing/lib/bookingScenario/getMockRequestDataForBooking";
 import { setupAndTeardown } from "@calcom/testing/lib/bookingScenario/setupAndTeardown";
-
-import { describe, test, expect } from "vitest";
-
-import prisma from "@calcom/prisma";
-import { SchedulingType } from "@calcom/prisma/enums";
-
+import { describe, expect, test } from "vitest";
 import { getNewBookingHandler } from "./getNewBookingHandler";
 
 describe("Per-Host Locations - handleNewBooking", () => {
   setupAndTeardown();
+
+  test("collective availability requires both hosts and a service draft closes public access", async () => {
+    const team = { id: 1, name: "Test team", slug: "test-team" };
+    const host = (id: number) =>
+      getOrganizer({
+        id,
+        name: "Host " + id,
+        email: `host${id}@example.com`,
+        teams: [{ team, membership: { accepted: true } }],
+        schedules: [TestData.schedules.IstWorkHours],
+      });
+    const first = host(101);
+    const second = host(102);
+    const { dateString } = getDate({ dateIncrement: 1 });
+    const start = `${dateString}T04:00:00.000Z`;
+    const end = `${dateString}T04:30:00.000Z`;
+    await createBookingScenario(
+      getScenarioData({
+        organizer: first,
+        usersApartFromOrganizer: [second],
+        eventTypes: [
+          {
+            id: 1,
+            slug: "collective",
+            length: 30,
+            teamId: team.id,
+            schedulingType: SchedulingType.COLLECTIVE,
+            hosts: [first, second].map(({ id }) => ({ userId: id, isFixed: true })),
+          },
+        ],
+        bookings: [
+          {
+            uid: "already-booked",
+            userId: second.id,
+            eventTypeId: 1,
+            status: BookingStatus.ACCEPTED,
+            startTime: start,
+            endTime: end,
+          },
+        ],
+      })
+    );
+    const bookingData = getMockRequestDataForBooking({
+      data: { eventTypeId: 1, start, end, responses: { name: "Guest", email: "guest@example.com" } },
+    });
+    await expect(getNewBookingHandler()({ bookingData })).rejects.toThrow(
+      ErrorCode.FixedHostsUnavailableForBooking
+    );
+    expect(await prisma.booking.count({ where: { eventTypeId: 1 } })).toBe(1);
+
+    const lookup = {
+      username: team.slug,
+      eventSlug: "collective",
+      isTeamEvent: true,
+      org: null,
+      fromRedirectOfNonOrgLink: false,
+    };
+    await prisma.eventType.update({ where: { id: 1 }, data: { hidden: true } });
+    await expect(EventRepository.getPublicEvent(lookup)).resolves.toMatchObject({ id: 1 });
+    await prisma.eventType.update({
+      where: { id: 1 },
+      data: { metadata: { nexusCollectiveServiceId: "b89a4267-044c-4cc1-99da-6f73d336ffc8" } },
+    });
+    await expect(EventRepository.getPublicEvent(lookup)).resolves.toBeNull();
+    await expect(getNewBookingHandler()({ bookingData })).rejects.toThrow("event_type_not_found");
+    expect(await prisma.booking.count({ where: { eventTypeId: 1 } })).toBe(1);
+  });
 
   describe("Round-Robin with enablePerHostLocations enabled", () => {
     test("should use host's Zoom credential when host has credentialId", async () => {
@@ -115,6 +181,7 @@ describe("Per-Host Locations - handleNewBooking", () => {
       // Per-host location resolution was removed during EE cleanup, so the system falls back to Cal Video
       expect(createdBooking.location).toBe("integrations:daily");
 
+      if (!createdBooking.uid) throw new Error("Expected persisted booking UID");
       await expectBookingToBeInDatabase({
         uid: createdBooking.uid,
         location: "integrations:daily",
@@ -207,6 +274,7 @@ describe("Per-Host Locations - handleNewBooking", () => {
       expect(createdBooking).toBeDefined();
       expect(createdBooking.location).toBe("integrations:daily");
 
+      if (!createdBooking.uid) throw new Error("Expected persisted booking UID");
       await expectBookingToBeInDatabase({
         uid: createdBooking.uid,
         location: "integrations:daily",
@@ -295,6 +363,7 @@ describe("Per-Host Locations - handleNewBooking", () => {
       // Per-host location resolution was removed during EE cleanup, so the location type name is stored as-is
       expect(createdBooking.location).toBe("link");
 
+      if (!createdBooking.uid) throw new Error("Expected persisted booking UID");
       await expectBookingToBeInDatabase({
         uid: createdBooking.uid,
         location: "link",
@@ -383,6 +452,7 @@ describe("Per-Host Locations - handleNewBooking", () => {
       // Per-host location resolution was removed during EE cleanup, so the location type name is stored as-is
       expect(createdBooking.location).toBe("inPerson");
 
+      if (!createdBooking.uid) throw new Error("Expected persisted booking UID");
       await expectBookingToBeInDatabase({
         uid: createdBooking.uid,
         location: "inPerson",
@@ -477,6 +547,7 @@ describe("Per-Host Locations - handleNewBooking", () => {
       // Per-host location resolution was removed during EE cleanup, so the system falls back to Cal Video
       expect(createdBooking.location).toBe("integrations:daily");
 
+      if (!createdBooking.uid) throw new Error("Expected persisted booking UID");
       await expectBookingToBeInDatabase({
         uid: createdBooking.uid,
         location: "integrations:daily",
@@ -570,6 +641,7 @@ describe("Per-Host Locations - handleNewBooking", () => {
       expect(createdBooking).toBeDefined();
       expect(createdBooking.location).toBe("integrations:daily");
 
+      if (!createdBooking.uid) throw new Error("Expected persisted booking UID");
       await expectBookingToBeInDatabase({
         uid: createdBooking.uid,
         location: "integrations:daily",
@@ -665,6 +737,7 @@ describe("Per-Host Locations - handleNewBooking", () => {
       expect(createdBooking).toBeDefined();
       expect(createdBooking.location).toBe("integrations:daily");
 
+      if (!createdBooking.uid) throw new Error("Expected persisted booking UID");
       await expectBookingToBeInDatabase({
         uid: createdBooking.uid,
         location: "integrations:daily",
@@ -758,6 +831,7 @@ describe("Per-Host Locations - handleNewBooking", () => {
       expect(createdBooking).toBeDefined();
       expect(createdBooking.location).toBe("integrations:daily");
 
+      if (!createdBooking.uid) throw new Error("Expected persisted booking UID");
       await expectBookingToBeInDatabase({
         uid: createdBooking.uid,
         location: "integrations:daily",

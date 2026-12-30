@@ -1,6 +1,11 @@
 // Atualizado: 2026-12-06 05:59 BRT. Hold Pix vencido não bloqueia novos horários.
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
+import {
+  bookingConflictBuffersSelect,
+  bookingConflictSearchRange,
+  bookingIntervalsOverlap,
+} from "./nexusProcessing";
 
 export function professionalBookingLockKey(ownerId: number): string {
   return `nexus-agenda-professional:${ownerId}`;
@@ -69,20 +74,48 @@ export async function hasProfessionalBookingConflict(input: {
   ownerId: number;
   start: Date;
   end: Date;
+  eventTypeId?: number;
   excludeUid?: string;
 }): Promise<boolean> {
+  const eventType =
+    input.eventTypeId === undefined
+      ? null
+      : await prisma.eventType.findUnique({
+          where: { id: input.eventTypeId },
+          select: { ...bookingConflictBuffersSelect, metadata: true, seatsPerTimeSlot: true },
+        });
+  const proposed = {
+    startTime: input.start,
+    endTime: input.end,
+    metadata:
+      !eventType?.seatsPerTimeSlot &&
+      eventType?.metadata &&
+      typeof eventType.metadata === "object" &&
+      !Array.isArray(eventType.metadata) &&
+      eventType.metadata.nexusServiceId
+        ? eventType.metadata
+        : null,
+    eventType,
+  };
   const bookings = await prisma.booking.findMany({
     where: {
       userId: input.ownerId,
       status: { in: ["ACCEPTED", "PENDING"] },
-      startTime: { lt: input.end },
-      endTime: { gt: input.start },
+      ...bookingConflictSearchRange(proposed),
       ...(input.excludeUid ? { uid: { not: input.excludeUid } } : {}),
     },
-    select: { status: true, createdAt: true, metadata: true },
+    select: {
+      status: true,
+      createdAt: true,
+      metadata: true,
+      startTime: true,
+      endTime: true,
+      eventType: { select: bookingConflictBuffersSelect },
+    },
   });
   const now = Date.now();
   return bookings.some((booking) => {
+    if (!bookingIntervalsOverlap(proposed, booking)) return false;
     if (booking.status === "ACCEPTED") return true;
     const metadata =
       booking.metadata && typeof booking.metadata === "object" && !Array.isArray(booking.metadata)

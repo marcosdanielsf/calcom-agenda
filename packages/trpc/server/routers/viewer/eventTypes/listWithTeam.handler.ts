@@ -31,7 +31,7 @@ export async function gridRoundRobinsFor(userId: number, eventTypeId?: number) {
       teamId: true,
       hosts: {
         select: {
-          user: { select: { id: true, name: true, username: true, email: true } },
+          user: { select: { id: true, name: true, username: true, email: true, timeZone: true } },
           member: { select: { teamId: true, userId: true, accepted: true } },
         },
         orderBy: { userId: "asc" },
@@ -88,7 +88,7 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
     recurringEvent: parseRecurringEvent(row.recurringEvent),
     username: row.teamId ? null : row.username,
     gridHosts: (gridHostsByCalendar.get(row.id) ?? [])
-      .map(({ id, name, username }) => ({ id, label: name || username || "" }))
+      .map(({ id, name, username, timeZone }) => ({ id, label: name || username || "", timeZone }))
       .filter(({ label }) => label),
   }));
 };

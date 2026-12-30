@@ -24,6 +24,7 @@ const calendar = z
   .object({
     eventTypeId: z.number().int().positive().nullable(),
     requestKey: z.string().uuid(),
+    serviceCollective: z.literal(true).optional(),
     title: z.string().trim().min(1).max(200),
     lengthMinutes: z.number().int().min(1).max(1440),
     description: z.string().max(2000).nullable(),
@@ -42,13 +43,20 @@ const calendar = z
         { message: "hosts repetidos" }
       ),
   })
-  .strict();
+  .strict()
+  .refine(
+    (input) =>
+      !input.serviceCollective ||
+      (input.eventTypeId === null && input.kind === "collective" && input.hidden && input.hosts.length > 1)
+  );
 
 const scope = { tenantId: z.string().uuid(), workspaceKey: z.string().min(1).max(100) };
 
 export const nexusTeamEventTypeInputSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("list"), ...scope }).strict(),
-  z.object({ op: z.literal("upsert"), ...scope, teamName: z.string().trim().min(1).max(200), calendar }).strict(),
+  z
+    .object({ op: z.literal("upsert"), ...scope, teamName: z.string().trim().min(1).max(200), calendar })
+    .strict(),
   z.object({ op: z.literal("remove"), ...scope, eventTypeId: z.number().int().positive() }).strict(),
 ]);
 
@@ -67,6 +75,7 @@ export type NexusTeamCalendar = {
   kind: "round_robin" | "collective";
   distribution: "availability" | "equal";
   hidden: boolean;
+  serviceCollectiveDraft: boolean;
   hosts: { sub: string | null; email: string; name: string | null; priority: number; weight: number }[];
 };
 
@@ -104,10 +113,12 @@ export async function preparePendingWebhook(scope: Scope, ownerId: number, event
     where: { ...where, NOT: { eventTriggers: { has: rejected } } },
     data: { eventTriggers: { push: rejected } },
   });
-  return Boolean(await prisma.webhook.findFirst({
-    where: { ...where, AND: { eventTriggers: { has: rejected } } },
-    select: { id: true },
-  }));
+  return Boolean(
+    await prisma.webhook.findFirst({
+      where: { ...where, AND: { eventTriggers: { has: rejected } } },
+      select: { id: true },
+    })
+  );
 }
 
 export function teamSlugFor({ tenantId, workspaceKey }: Scope): string {
@@ -123,7 +134,9 @@ export function webhookFor(s: Scope): { subscriberUrl: string; secret: string } 
   target.searchParams.set("tenant", s.tenantId);
   target.searchParams.set("workspace", s.workspaceKey);
   // Segredo proprio da subconta: quem le a linha do webhook nao assina evento de outra conta.
-  const derived = createHmac("sha256", secret).update(`agenda-webhook:${s.tenantId}:${s.workspaceKey}`).digest("hex");
+  const derived = createHmac("sha256", secret)
+    .update(`agenda-webhook:${s.tenantId}:${s.workspaceKey}`)
+    .digest("hex");
   return { subscriberUrl: target.toString(), secret: derived };
 }
 
@@ -138,11 +151,14 @@ async function findTeam(s: Scope) {
   });
 }
 
-async function ensureTeam(s: Scope, name: string, ownerUserId: number) {
+async function ensureTeam(s: Scope, name: string, ownerUserId: number, keepTeamName = false) {
   const found = await findTeam(s);
   if (found) {
     // Equipe do Nexus e sempre privada: a pagina publica nao lista atendentes nem seus tipos individuais.
-    await prisma.team.update({ where: { id: found.id }, data: { ...(found.name !== name ? { name } : {}), isPrivate: true } });
+    await prisma.team.update({
+      where: { id: found.id },
+      data: { ...(!keepTeamName && found.name !== name ? { name } : {}), isPrivate: true },
+    });
     await prisma.membership.upsert({
       where: { userId_teamId: { userId: ownerUserId, teamId: found.id } },
       create: { userId: ownerUserId, teamId: found.id, role: MembershipRole.ADMIN, accepted: true },
@@ -184,6 +200,7 @@ async function listCalendars(s: Scope): Promise<NexusTeamCalendar[]> {
       length: true,
       description: true,
       hidden: true,
+      metadata: true,
       schedulingType: true,
       isRRWeightsEnabled: true,
       hosts: {
@@ -212,6 +229,7 @@ async function listCalendars(s: Scope): Promise<NexusTeamCalendar[]> {
     kind: row.schedulingType === SchedulingType.COLLECTIVE ? "collective" : "round_robin",
     distribution: row.isRRWeightsEnabled ? "equal" : "availability",
     hidden: row.hidden,
+    serviceCollectiveDraft: hasServiceCollectiveMarker(row.metadata),
     hosts: row.hosts.map((h) => ({
       sub: h.user.accounts[0]?.providerAccountId ?? null,
       email: h.user.email,
@@ -220,6 +238,15 @@ async function listCalendars(s: Scope): Promise<NexusTeamCalendar[]> {
       weight: h.weight ?? 100,
     })),
   }));
+}
+
+function hasServiceCollectiveMarker(metadata: unknown): boolean {
+  return (
+    !!metadata &&
+    typeof metadata === "object" &&
+    "nexusCollectiveServiceId" in metadata &&
+    typeof metadata.nexusCollectiveServiceId === "string"
+  );
 }
 
 async function resolveHosts(teamId: number, input: CalendarInput) {
@@ -256,7 +283,11 @@ async function pruneMembers(teamId: number) {
   });
 }
 
-async function updateCalendar(eventTypeId: number, hosts: Awaited<ReturnType<typeof resolveHosts>>, data: object) {
+async function updateCalendar(
+  eventTypeId: number,
+  hosts: Awaited<ReturnType<typeof resolveHosts>>,
+  data: object
+) {
   // Quem continua atendendo fica com a linha: o rodizio usa a data de entrada para dividir igual.
   const keep = hosts.map((h) => h.userId);
   await prisma.$transaction([
@@ -265,7 +296,12 @@ async function updateCalendar(eventTypeId: number, hosts: Awaited<ReturnType<typ
       prisma.host.upsert({
         where: { userId_eventTypeId: { userId, eventTypeId } },
         create: { ...rest, userId, eventTypeId },
-        update: { isFixed: rest.isFixed, priority: rest.priority, weight: rest.weight, memberId: rest.memberId },
+        update: {
+          isFixed: rest.isFixed,
+          priority: rest.priority,
+          weight: rest.weight,
+          memberId: rest.memberId,
+        },
       })
     ),
     prisma.eventType.update({ where: { id: eventTypeId }, data }),
@@ -280,11 +316,11 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
       existingTeam &&
       (await prisma.eventType.findFirst({
         where: { id: input.eventTypeId, teamId: existingTeam.id },
-        select: { id: true },
+        select: { id: true, metadata: true },
       }));
-    if (!owned) return null;
+    if (!owned || hasServiceCollectiveMarker(owned.metadata)) return null;
   }
-  const team = await ensureTeam(s, teamName, ownerUserId);
+  const team = await ensureTeam(s, teamName, ownerUserId, input.serviceCollective);
   const data = {
     title: input.title,
     length: input.lengthMinutes,
@@ -300,26 +336,31 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
     return { id: input.eventTypeId };
   }
   // A repeticao de um pedido cuja resposta se perdeu cai no calendario que ele ja criou.
+  const marker = input.serviceCollective ? "nexusCollectiveServiceId" : "nexusRequestKey";
   const findRepeated = () =>
     prisma.eventType.findFirst({
-      where: { teamId: team.id, metadata: { path: ["nexusRequestKey"], equals: input.requestKey } },
+      where: { teamId: team.id, metadata: { path: [marker], equals: input.requestKey } },
       select: { id: true },
     });
   const repeated = await findRepeated();
   if (repeated) {
     await updateCalendar(repeated.id, hosts, data);
+    await pruneMembers(team.id);
     return repeated;
   }
-  const base = slugify(input.title) || "calendario";
+  const base = input.serviceCollective
+    ? `servico-${createHash("sha256").update(input.requestKey).digest("hex").slice(0, 24)}`
+    : slugify(input.title) || "calendario";
   for (let attempt = 0; attempt < 5; attempt++) {
-    const slug = attempt === 0 ? base : `${base}-${randomBytes(2).toString("hex")}`;
+    const slug =
+      input.serviceCollective || attempt === 0 ? base : `${base}-${randomBytes(2).toString("hex")}`;
     try {
       return await prisma.eventType.create({
         data: {
           ...data,
           slug,
           locations: [],
-          metadata: { nexusRequestKey: input.requestKey },
+          metadata: { [marker]: input.requestKey },
           team: { connect: { id: team.id } },
           hosts: { create: hosts },
           webhooks: {
@@ -333,6 +374,7 @@ async function upsertCalendar(s: Scope, teamName: string, ownerUserId: number, i
       // Dois pedidos iguais ao mesmo tempo: o outro ja criou.
       const raced = await findRepeated();
       if (raced) return raced;
+      if (input.serviceCollective) throw e;
     }
   }
   throw new Error("nexus-team-event-types: slug indisponivel");
@@ -354,7 +396,11 @@ export async function runNexusTeamEventTypeOp(
   const s = { tenantId: input.tenantId, workspaceKey: input.workspaceKey };
   if (input.op === "upsert") {
     if (ownerUserId === null) return null;
-    if (!(await upsertCalendar(s, input.teamName, ownerUserId, input.calendar))) return null;
+    const saved = await upsertCalendar(s, input.teamName, ownerUserId, input.calendar);
+    if (!saved) return null;
+    if (input.calendar.serviceCollective) {
+      return (await listCalendars(s)).filter(({ eventTypeId }) => eventTypeId === saved.id);
+    }
   } else if (input.op === "remove") {
     if (!(await removeCalendar(s, input.eventTypeId))) return null;
   }

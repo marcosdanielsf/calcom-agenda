@@ -1,7 +1,9 @@
 import { prisma } from "@calcom/prisma/__mocks__/prisma";
 import dayjs from "@calcom/dayjs";
+import { getBusyCalendarTimes } from "@calcom/features/calendars/lib/CalendarManager";
 import { getBusyTimesService } from "@calcom/features/di/containers/BusyTimes";
 import { bufferedBookingRange } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
+import type { CredentialForCalendarService } from "@calcom/types/Credential";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@calcom/prisma", () => ({
@@ -78,6 +80,52 @@ const mockBookings = ({
 ];
 
 describe("getBusyTimes", () => {
+  it("libera apenas o processamento do profissional e aplica os buffers em ambos os encaixes", async () => {
+    const booking = {
+      ...mockBookings({ beforeEventBuffer: 7, afterEventBuffer: 8 })[0],
+      metadata: { nexusProcessing: "15:30" },
+    };
+    const params = {
+      credentials: [],
+      userEmail: "test@example.com",
+      username: "test",
+      bypassBusyCalendarTimes: false,
+      selectedCalendars: [],
+      startTime: startOfTomorrow.toISOString(),
+      endTime: startOfTomorrow.add(1, "day").toISOString(),
+      currentBookings: [booking],
+      beforeEventBuffer: 5,
+      afterEventBuffer: 10,
+    };
+    const service = getBusyTimesService();
+    const ranges = await service.getBusyTimes({ ...params, userId: 1 });
+    expect(
+      ranges.map(({ start, end }) => [dayjs(start).format("HH:mm"), dayjs(end).format("HH:mm")])
+    ).toEqual([
+      ["09:43", "10:20"],
+      ["10:35", "11:13"],
+    ]);
+    const attendeeRanges = await service.getBusyTimes({ ...params, userId: 2 });
+    expect(attendeeRanges).toHaveLength(1);
+    expect(attendeeRanges[0]).toMatchObject({ start: ranges[0].start, end: ranges[1].end });
+
+    vi.mocked(getBusyCalendarTimes).mockResolvedValueOnce({
+      success: true,
+      data: [{ start: booking.startTime, end: booking.endTime }],
+    });
+    const withExternalBusy = await service.getBusyTimes({
+      ...params,
+      userId: 1,
+      credentials: [{ id: 1 } as CredentialForCalendarService],
+    });
+    expect(withExternalBusy).toContainEqual(
+      expect.objectContaining({
+        source: "busy_time.calendar",
+        start: dayjs(booking.startTime).subtract(10, "minute").toDate(),
+        end: dayjs(booking.endTime).add(5, "minute").toDate(),
+      })
+    );
+  });
   it("includes adjacent days for cumulative service buffers", () => {
     const start = new Date("2027-01-02T00:00:00Z");
     const end = new Date("2027-01-03T00:00:00Z");

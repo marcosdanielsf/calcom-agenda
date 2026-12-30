@@ -101,6 +101,7 @@ export interface CommonAppointmentDeps {
   findByUid(input: { ownerId: number; uid: string }): Promise<CommonAppointmentBooking | null>;
   hasProfessionalConflict(input: {
     ownerId: number;
+    eventTypeId: number;
     start: Date;
     end: Date;
     excludeUid?: string;
@@ -309,6 +310,7 @@ export async function runCommonAppointmentOp(
     if (
       await deps.hasProfessionalConflict({
         ownerId: scope.ownerId,
+        eventTypeId: eventType.id,
         start: new Date(start),
         end,
         ...(current ? { excludeUid: current.uid } : {}),

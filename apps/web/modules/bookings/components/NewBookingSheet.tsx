@@ -38,7 +38,7 @@ type NewBookingSheetProps = {
   onClose: () => void;
 };
 
-type HostOption = { label: string; value: number };
+type HostOption = { label: string; value: number; timeZone: string };
 type ServiceOption = {
   label: string;
   value: number;
@@ -75,8 +75,8 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
           value: eventType.id,
           label: eventType.team ? `${eventType.title} · ${eventType.team.name}` : eventType.title,
           length: eventType.length,
-          recurringEvent: eventType.team ? null : eventType.recurringEvent,
-          hosts: eventType.gridHosts.map(({ id, label }) => ({ value: id, label })),
+          recurringEvent: eventType.recurringEvent,
+          hosts: eventType.gridHosts.map(({ id, label, timeZone }) => ({ value: id, label, timeZone })),
         })),
     [eventTypesQuery.data]
   );
@@ -103,7 +103,7 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
       : (services.find((option) => option.value === serviceId) ?? null);
   const hosts = service?.hosts ?? [];
   const host = hosts.find((option) => option.value === hostId) ?? (hosts.length === 1 ? hosts[0] : null);
-  const recurringEvent = service?.recurringEvent;
+  const recurringEvent = hosts.length === 0 || host ? service?.recurringEvent : null;
   const maxOccurrences = Math.min(30, recurringEvent?.count ?? 0);
   // A duração é a do serviço: o motor recusa qualquer outra (validateEventLength).
   const duration = service?.length ?? 30;
@@ -272,7 +272,7 @@ function NewBookingForm({ start, onClose }: { start: Date; onClose: () => void }
           {repeats && recurringEvent && maxOccurrences >= 2 && (
             <div>
               <p className="text-subtle mb-2 text-sm">
-                {getRecurringFreq({ t, recurringEvent })} · {user?.timeZone ?? timezone}
+                {getRecurringFreq({ t, recurringEvent })} · {host?.timeZone ?? user?.timeZone ?? timezone}
               </p>
               <TextField
                 name="newBookingOccurrences"

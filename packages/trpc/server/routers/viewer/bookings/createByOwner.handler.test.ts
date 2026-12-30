@@ -108,6 +108,7 @@ describe("createByOwnerHandler", () => {
     expect(mockProfessionalLock).toHaveBeenCalledWith(42, expect.any(Function));
     expect(mockProfessionalConflict).toHaveBeenCalledWith({
       ownerId: 42,
+      eventTypeId: input.eventTypeId,
       start: new Date(input.start),
       end: new Date(input.end),
     });
@@ -156,8 +157,23 @@ describe("createByOwnerHandler", () => {
     expect(mockCreateBooking).not.toHaveBeenCalled();
   });
 
+  it("recusa calendário coletivo mesmo com resposta de rodízio desatualizada", async () => {
+    mockFindUnique.mockResolvedValue({
+      ...recurringType,
+      userId: null,
+      teamId: 8,
+      schedulingType: "COLLECTIVE",
+    });
+    mockGridRoundRobins.mockResolvedValue([{ teamId: 8, hosts: [{ id: 20 }] }]);
+    await expect(
+      createByOwnerHandler({ ctx, input: { ...recurringInput, hostId: 20 } })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(mockFindSeries).not.toHaveBeenCalled();
+    expect(mockCreateBooking).not.toHaveBeenCalled();
+  });
+
   it("rotas de rodízio autorizadas passam o responsável resolvido e mantêm a disponibilidade", async () => {
-    mockFindUnique.mockResolvedValue({ id: 7, userId: null, teamId: 8 });
+    mockFindUnique.mockResolvedValue({ id: 7, userId: null, teamId: 8, schedulingType: "ROUND_ROBIN" });
     mockGridRoundRobins.mockResolvedValue([{ teamId: 8, hosts: [{ id: 20, email: "host@example.com" }] }]);
 
     await expect(createByOwnerHandler({ ctx, input: { ...input, hostId: 20 } })).resolves.toEqual({
@@ -179,18 +195,85 @@ describe("createByOwnerHandler", () => {
     });
   });
 
-  it("recusa host fora da lista autorizada e série em equipe antes de gravar", async () => {
-    mockFindUnique.mockResolvedValue({ id: 7, userId: null, teamId: 8 });
+  it("recusa host fora da lista autorizada antes de consultar a série", async () => {
+    mockFindUnique.mockResolvedValue({ id: 7, userId: null, teamId: 8, schedulingType: "ROUND_ROBIN" });
     mockGridRoundRobins.mockResolvedValue([{ teamId: 8, hosts: [{ id: 20 }] }]);
     await expect(createByOwnerHandler({ ctx, input: { ...input, hostId: 21 } })).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });
     await expect(
-      createByOwnerHandler({ ctx, input: { ...recurringInput, hostId: 20 } })
+      createByOwnerHandler({ ctx, input: { ...recurringInput, hostId: 21 } })
     ).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
+      code: "BAD_REQUEST",
     });
+    expect(mockFindSeries).not.toHaveBeenCalled();
     expect(mockCreateBooking).not.toHaveBeenCalled();
+  });
+
+  it("não inicia outra série ao repetir o mesmo pedido com outro responsável", async () => {
+    mockFindUnique.mockResolvedValue({
+      ...recurringType,
+      userId: null,
+      teamId: 8,
+      schedulingType: "ROUND_ROBIN",
+    });
+    mockGridRoundRobins.mockResolvedValue([{ teamId: 8, hosts: [{ id: 20, timeZone: "UTC" }] }]);
+    mockFindSeries.mockResolvedValue([{ id: 18, uid: "already-created", userId: 21 }]);
+    await expect(
+      createByOwnerHandler({ ctx, input: { ...recurringInput, hostId: 20 } })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mockCreateBooking).not.toHaveBeenCalled();
+  });
+
+  it("cria e relê a série em nome do anfitrião autorizado e usando o fuso dele", async () => {
+    mockFindUnique.mockResolvedValue({
+      ...recurringType,
+      userId: null,
+      owner: null,
+      teamId: 8,
+      schedulingType: "ROUND_ROBIN",
+    });
+    mockGridRoundRobins.mockResolvedValue([
+      { teamId: 8, hosts: [{ id: 20, email: "host@example.com", timeZone: "America/New_York" }] },
+    ]);
+    mockFindSeries.mockResolvedValueOnce([]).mockResolvedValue([
+      { uid: "abc", id: 99, userId: 20 },
+      { uid: "def", id: 100, userId: 20 },
+      { uid: "ghi", id: 101, userId: 20 },
+    ]);
+
+    const request = { ...recurringInput, hostId: 20 };
+    const created = await createByOwnerHandler({ ctx, input: request });
+    expect(created).toMatchObject({ count: 3, seriesState: "complete" });
+    expect(mockCreateBooking.mock.calls.map(([call]) => call.bookingData.start)).toEqual([
+      "2026-10-30T14:00:00.000Z",
+      "2026-11-06T15:00:00.000Z",
+      "2026-11-13T15:00:00.000Z",
+    ]);
+    for (const [call] of mockCreateBooking.mock.calls) {
+      expect(call.bookingData).toMatchObject({
+        recurringEventId: created.seriesId,
+        routedTeamMemberIds: [20],
+        teamMemberEmail: "host@example.com",
+        numSlotsToCheckForAvailability: 3,
+        noEmail: true,
+      });
+      expect(call.bookingMeta).toMatchObject({
+        userId: 42,
+        expectedOrganizer: { id: 20, teamId: 8 },
+        isOwnerBooking: false,
+      });
+    }
+    await expect(
+      createByOwnerHandler({
+        ctx,
+        input: { ...request, recurrence: { ...request.recurrence, reconcileOnly: true } },
+      })
+    ).resolves.toEqual(created);
+    expect(mockFindSeries).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { recurringEventId: created.seriesId, eventTypeId: 7 } })
+    );
+    expect(mockCreateBooking).toHaveBeenCalledTimes(3);
   });
 
   it("notifyAttendee falso vira noEmail; omitido mantém o e-mail", async () => {
@@ -316,10 +399,10 @@ describe("createByOwnerHandler", () => {
   });
 
   it("recusa série incompatível antes de chegar ao motor de reservas", async () => {
-    mockFindUnique.mockResolvedValue({ ...recurringType, teamId: 8 });
+    mockFindUnique.mockResolvedValue({ ...recurringType, teamId: 8, schedulingType: "ROUND_ROBIN" });
     mockGridRoundRobins.mockResolvedValue([{ teamId: 8, hosts: [] }]);
     await expect(createByOwnerHandler({ ctx, input: recurringInput })).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
+      code: "BAD_REQUEST",
     });
     mockFindUnique.mockResolvedValue({ ...recurringType, metadata: { nexusServiceId: "svc" } });
     await expect(createByOwnerHandler({ ctx, input: recurringInput })).rejects.toMatchObject({

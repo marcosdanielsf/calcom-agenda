@@ -1,5 +1,6 @@
 import process from "node:process";
 import dayjs from "@calcom/dayjs";
+import { nexusProcessingWindow } from "@calcom/features/bookings/lib/nexusProcessing";
 import type { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import { getBusyCalendarTimes } from "@calcom/features/calendars/lib/CalendarManager";
 import { bufferedBookingRange } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
@@ -51,6 +52,7 @@ export class BusyTimesService {
           _count?: {
             seatsReferences: number;
           };
+          metadata?: Booking["metadata"];
         })[]
       | null;
     bypassBusyCalendarTimes: boolean;
@@ -173,12 +175,36 @@ export class BusyTimesService {
       if (rest.uid === rescheduleUid) {
         return aggregate;
       }
-      aggregate.push({
-        start: dayjs(startTime).subtract(minutesToBlockBeforeEvent, "minute").toDate(),
-        end: dayjs(endTime).add(minutesToBlockAfterEvent, "minute").toDate(),
+      const occupied = {
         title,
         source: `eventType-${eventType?.id}-booking-${id}`,
-      });
+      };
+      const start = dayjs(startTime).subtract(minutesToBlockBeforeEvent, "minute").toDate();
+      const end = dayjs(endTime).add(minutesToBlockAfterEvent, "minute").toDate();
+      const processing =
+        rest.userId === userId && !eventType?.seatsPerTimeSlot
+          ? nexusProcessingWindow(rest.metadata, startTime, endTime)
+          : null;
+      if (processing) {
+        aggregate.push(
+          {
+            ...occupied,
+            start,
+            end: dayjs(processing.start)
+              .add(beforeEventBuffer || 0, "minute")
+              .toDate(),
+          },
+          {
+            ...occupied,
+            start: dayjs(processing.end)
+              .subtract(afterEventBuffer || 0, "minute")
+              .toDate(),
+            end,
+          }
+        );
+      } else {
+        aggregate.push({ ...occupied, start, end });
+      }
       return aggregate;
     }, []);
 

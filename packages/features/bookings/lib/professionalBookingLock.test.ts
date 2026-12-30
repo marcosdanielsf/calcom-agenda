@@ -109,9 +109,11 @@ describe("professionalBookingLock", () => {
   });
 
   it("considera accepted e pending sobrepostos em qualquer tipo pessoal do profissional", async () => {
-    mockFindBookings.mockResolvedValue([{ status: "PENDING", createdAt: new Date(), metadata: null }]);
     const start = new Date("2026-12-20T15:00:00.000Z");
     const end = new Date("2026-12-20T15:30:00.000Z");
+    mockFindBookings.mockResolvedValue([
+      { status: "PENDING", createdAt: new Date(), metadata: null, startTime: start, endTime: end },
+    ]);
     await expect(
       hasProfessionalBookingConflict({ ownerId: 42, start, end, excludeUid: "old-booking" })
     ).resolves.toBe(true);
@@ -119,11 +121,18 @@ describe("professionalBookingLock", () => {
       where: {
         userId: 42,
         status: { in: ["ACCEPTED", "PENDING"] },
-        startTime: { lt: end },
-        endTime: { gt: start },
+        startTime: { lt: new Date("2026-12-21T15:30:00.000Z") },
+        endTime: { gt: new Date("2026-12-19T15:00:00.000Z") },
         uid: { not: "old-booking" },
       },
-      select: { status: true, createdAt: true, metadata: true },
+      select: {
+        status: true,
+        createdAt: true,
+        metadata: true,
+        startTime: true,
+        endTime: true,
+        eventType: { select: { beforeEventBuffer: true, afterEventBuffer: true } },
+      },
     });
   });
 
@@ -133,6 +142,8 @@ describe("professionalBookingLock", () => {
     mockFindBookings.mockResolvedValueOnce([
       {
         status: "PENDING",
+        startTime: start,
+        endTime: end,
         createdAt: new Date("2026-12-20T14:00:00.000Z"),
         metadata: { requiresBookingPayment: true, nexusPaymentExpiresAt: "2020-01-01T00:00:00.000Z" },
       },
@@ -140,7 +151,13 @@ describe("professionalBookingLock", () => {
     await expect(hasProfessionalBookingConflict({ ownerId: 42, start, end })).resolves.toBe(false);
 
     mockFindBookings.mockResolvedValueOnce([
-      { status: "PENDING", createdAt: new Date("2026-12-20T14:00:00.000Z"), metadata: null },
+      {
+        status: "PENDING",
+        createdAt: new Date("2026-12-20T14:00:00.000Z"),
+        metadata: null,
+        startTime: start,
+        endTime: end,
+      },
     ]);
     await expect(hasProfessionalBookingConflict({ ownerId: 42, start, end })).resolves.toBe(true);
   });
@@ -154,6 +171,7 @@ describe("professionalBookingLock", () => {
       endTime: Date;
       createdAt: Date;
       metadata: Record<string, unknown> | null;
+      eventType?: { beforeEventBuffer: number; afterEventBuffer: number };
     };
     const at = (hhmm: string) => new Date(`2026-12-20T${hhmm}:00.000Z`);
     const row = (over: Partial<Row>): Row => ({
@@ -189,11 +207,40 @@ describe("professionalBookingLock", () => {
     expect(await conflict("14:00", "15:00")).toBe(false);
     expect(await conflict("15:30", "16:30", "b1")).toBe(false);
 
+    table = [row({ metadata: { nexusProcessing: "15:30" } })];
+    expect(await conflict("15:15", "15:45")).toBe(false);
+    expect(await conflict("15:14", "15:45")).toBe(true);
+    expect(await conflict("15:15", "15:46")).toBe(true);
+
+    mockFindEventType.mockResolvedValue({ beforeEventBuffer: 5, afterEventBuffer: 10 });
+    table = [
+      row({
+        metadata: { nexusProcessing: "15:30" },
+        eventType: { beforeEventBuffer: 7, afterEventBuffer: 8 },
+      }),
+    ];
+    const withBuffers = (start: string, end: string) =>
+      hasProfessionalBookingConflict({ ownerId: 42, eventTypeId: 7, start: at(start), end: at(end) });
+    expect(await withBuffers("15:20", "15:35")).toBe(false);
+    expect(await withBuffers("15:19", "15:35")).toBe(true);
+    expect(await withBuffers("15:20", "15:36")).toBe(true);
+    expect(await withBuffers("14:00", "14:43")).toBe(false);
+    expect(await withBuffers("14:00", "14:44")).toBe(true);
+    expect(await withBuffers("16:13", "16:30")).toBe(false);
+    expect(await withBuffers("16:12", "16:30")).toBe(true);
+
     const pixFuture = new Date(Date.now() + 10 * 60_000).toISOString();
     const pixPast = new Date(Date.now() - 10 * 60_000).toISOString();
-    table = [row({ status: "PENDING", metadata: { requiresBookingPayment: true, nexusPaymentExpiresAt: pixFuture } })];
+    table = [
+      row({
+        status: "PENDING",
+        metadata: { requiresBookingPayment: true, nexusPaymentExpiresAt: pixFuture },
+      }),
+    ];
     expect(await conflict("15:30", "16:30")).toBe(true);
-    table = [row({ status: "PENDING", metadata: { requiresBookingPayment: true, nexusPaymentExpiresAt: pixPast } })];
+    table = [
+      row({ status: "PENDING", metadata: { requiresBookingPayment: true, nexusPaymentExpiresAt: pixPast } }),
+    ];
     expect(await conflict("15:30", "16:30")).toBe(false);
   });
 });

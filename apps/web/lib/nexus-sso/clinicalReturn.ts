@@ -116,6 +116,7 @@ export interface ClinicalReturnDeps {
   findByUid(uid: string): Promise<ClinicalReturnBooking | null>;
   hasProfessionalConflict(input: {
     ownerId: number;
+    eventTypeId: number;
     start: Date;
     end: Date;
     excludeUid?: string;
@@ -210,7 +211,9 @@ function bookingResult(
   return {
     uid: booking.uid,
     operation:
-      input.op === "reschedule_clinical_return" || previousUid ? ("rescheduled" as const) : ("booked" as const),
+      input.op === "reschedule_clinical_return" || previousUid
+        ? ("rescheduled" as const)
+        : ("booked" as const),
     status: booking.status,
     replayed,
     start: booking.startTime,
@@ -324,6 +327,7 @@ export async function runClinicalReturnOp(
 
     const conflict = await deps.hasProfessionalConflict({
       ownerId: scope.ownerId,
+      eventTypeId: eventType.id,
       start: new Date(normalizedStart),
       end,
       ...(current ? { excludeUid: current.uid } : {}),

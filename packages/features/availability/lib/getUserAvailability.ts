@@ -134,6 +134,7 @@ export type GetUserAvailabilityInitialData = {
   currentSeats?: CurrentSeats;
   rescheduleUid?: string | null;
   currentBookings?: (Pick<Booking, "id" | "uid" | "userId" | "startTime" | "endTime" | "title"> & {
+    metadata?: Booking["metadata"];
     eventType: Pick<
       PrismaEventType,
       "id" | "beforeEventBuffer" | "afterEventBuffer" | "seatsPerTimeSlot"

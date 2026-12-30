@@ -1,6 +1,11 @@
 // Criado: 2026-12-06 05:59 BRT. Hold pago do motor nativo e ponte S2S com o checkout Nexus.
 import { createHash, createHmac } from "node:crypto";
 import process from "node:process";
+import {
+  bookingConflictBuffersSelect,
+  bookingConflictSearchRange,
+  bookingIntervalsOverlap,
+} from "@calcom/features/bookings/lib/nexusProcessing";
 import { HttpError } from "@calcom/lib/http-error";
 import prisma from "@calcom/prisma";
 import type { Prisma } from "@calcom/prisma/client";
@@ -303,7 +308,7 @@ async function validateCallbackBooking(
       startTime: true,
       endTime: true,
       metadata: true,
-      eventType: { select: { id: true, metadata: true } },
+      eventType: { select: { id: true, metadata: true, ...bookingConflictBuffersSelect } },
       user: {
         select: { id: true, uuid: true, email: true, username: true, role: true, destinationCalendar: true },
       },
@@ -369,13 +374,20 @@ export async function beginNexusPaymentConfirmation(scope: Scope, callback: Call
           userId: booking.userId,
           uid: { not: booking.uid },
           status: { in: [BookingStatus.ACCEPTED, BookingStatus.PENDING] },
-          startTime: { lt: booking.endTime },
-          endTime: { gt: booking.startTime },
+          ...bookingConflictSearchRange(booking),
         },
-        select: { status: true, createdAt: true, metadata: true },
+        select: {
+          status: true,
+          createdAt: true,
+          metadata: true,
+          startTime: true,
+          endTime: true,
+          eventType: { select: bookingConflictBuffersSelect },
+        },
       });
       const nowMs = Date.now();
       const hasConflict = overlapping.some((other) => {
+        if (!bookingIntervalsOverlap(booking, other)) return false;
         if (other.status === BookingStatus.ACCEPTED) return true;
         const metadata = paymentMetadata(other.metadata);
         if (!metadata.requiresPayment) return true;

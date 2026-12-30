@@ -10,6 +10,22 @@ CREATE TABLE "NexusTimeBlock" (
 );
 CREATE INDEX "NexusTimeBlock_userId_endTime_idx" ON "NexusTimeBlock" ("userId", "endTime");
 
+-- Only the organizer is free during the processing phase. The stored snapshot
+-- is authoritative, not the current duration or configuration of the service.
+CREATE FUNCTION nexus_processing_gap(meeting "Booking", person INTEGER)
+RETURNS tsrange LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE spec TEXT := meeting.metadata->>'nexusProcessing';
+DECLARE starts TIMESTAMP;
+DECLARE ends TIMESTAMP;
+BEGIN
+  IF meeting."userId" IS DISTINCT FROM person OR spec IS NULL
+    OR spec !~ '^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$' THEN RETURN 'empty'::tsrange; END IF;
+  starts := meeting."startTime" + make_interval(mins => split_part(spec, ':', 1)::integer);
+  ends := starts + make_interval(mins => split_part(spec, ':', 2)::integer);
+  IF ends >= meeting."endTime" THEN RETURN 'empty'::tsrange; END IF;
+  RETURN tsrange(starts, ends, '[)');
+END $$;
+
 -- Serialize the two writers on a dedicated key, independent of the clinical booking lock.
 CREATE FUNCTION nexus_check_block_owner(person INTEGER, meeting "Booking")
 RETURNS void LANGUAGE plpgsql AS $$
@@ -22,7 +38,8 @@ BEGIN
          meeting."endTime" + make_interval(mins => COALESCE(t."afterEventBuffer",0))
     INTO starts, ends FROM (VALUES (1)) AS seed(n) LEFT JOIN "EventType" t ON t.id=meeting."eventTypeId";
   IF EXISTS (SELECT FROM "NexusTimeBlock" b WHERE b."userId" = person
-    AND b."startTime" < ends AND b."endTime" > starts) THEN
+    AND b."startTime" < ends AND b."endTime" > starts
+    AND NOT (nexus_processing_gap(meeting, person) @> tsrange(b."startTime", b."endTime", '[)'))) THEN
     RAISE EXCEPTION 'nexus_time_conflict' USING ERRCODE='23P01';
   END IF;
   -- Only the operator's pending-to-confirmed flow needs this extra guard.
@@ -36,6 +53,10 @@ BEGIN
         WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=person AND a."bookingId"=b.id))
       AND b."startTime" < ends + make_interval(mins => COALESCE(t."beforeEventBuffer",0))
       AND b."endTime" > starts - make_interval(mins => COALESCE(t."afterEventBuffer",0))
+      AND NOT (nexus_processing_gap(b, person) @> tsrange(starts, ends, '[)'))
+      AND NOT (nexus_processing_gap(meeting, person) @> tsrange(
+        b."startTime" - make_interval(mins => COALESCE(t."beforeEventBuffer",0)),
+        b."endTime" + make_interval(mins => COALESCE(t."afterEventBuffer",0)), '[)'))
   ) THEN
     RAISE EXCEPTION 'nexus_time_conflict' USING ERRCODE='23P01';
   END IF;
@@ -69,7 +90,8 @@ BEGIN
         WHERE h."eventTypeId"=b."eventTypeId" AND h."userId"=NEW."userId" AND a."bookingId"=b.id))
       AND b.status IN ('accepted','pending','awaiting_host')
       AND b."startTime" < NEW."endTime" + make_interval(mins => COALESCE(t."beforeEventBuffer",0))
-      AND b."endTime" > NEW."startTime" - make_interval(mins => COALESCE(t."afterEventBuffer",0)))
+      AND b."endTime" > NEW."startTime" - make_interval(mins => COALESCE(t."afterEventBuffer",0))
+      AND NOT (nexus_processing_gap(b, NEW."userId") @> tsrange(NEW."startTime", NEW."endTime", '[)')))
       OR EXISTS (SELECT FROM "NexusTimeBlock" b WHERE b."userId" = NEW."userId" AND b.id <> NEW.id
       AND b."startTime" < NEW."endTime" AND b."endTime" > NEW."startTime") THEN
       RAISE EXCEPTION 'nexus_time_conflict' USING ERRCODE='23P01';

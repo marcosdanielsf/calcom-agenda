@@ -155,6 +155,7 @@ export interface AgendaIaDeps {
   withProfessionalLock<T>(ownerId: number, action: () => Promise<T>): Promise<T>;
   hasProfessionalConflict(input: {
     ownerId: number;
+    eventTypeId: number;
     start: Date;
     end: Date;
     excludeUid?: string;
@@ -355,7 +356,14 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
       const end = relaxed && customEndMs !== undefined ? customEndMs : defaultEndMs;
       return deps.withProfessionalLock(ownerId, async () => {
         const start = new Date(startMs);
-        if (await deps.hasProfessionalConflict({ ownerId, start, end: new Date(end) })) {
+        if (
+          await deps.hasProfessionalConflict({
+            ownerId,
+            eventTypeId: input.eventTypeId,
+            start,
+            end: new Date(end),
+          })
+        ) {
           throw new NexusAgendaIaError("slot_unavailable", 409);
         }
         if (relaxed)
@@ -428,7 +436,9 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
       return deps.withProfessionalLock(ownerId, async () => {
         const start = new Date(input.start);
         const end = new Date(customEndMs ?? startMs + (customLength ? keptMs : duration * 60_000));
-        if (await deps.hasProfessionalConflict({ ownerId, start, end, excludeUid: current.uid })) {
+        if (
+          await deps.hasProfessionalConflict({ ownerId, eventTypeId, start, end, excludeUid: current.uid })
+        ) {
           throw new NexusAgendaIaError("slot_unavailable", 409);
         }
         if (relaxed)
