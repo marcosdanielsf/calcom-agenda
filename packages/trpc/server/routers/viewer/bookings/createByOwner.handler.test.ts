@@ -20,7 +20,7 @@ vi.mock("./addGuests.handler", () => ({
   getBooking: async () => ({ userId: 42, title: "Alterado", status: "ACCEPTED", attendees: [] }),
   getOrganizerData: vi.fn(),
   prepareAttendeesList: vi.fn(),
-  buildCalendarEvent: vi.fn(),
+  buildCalendarEvent: async () => ({ description: "Private attendee answer" }),
   updateCalendarEvent: (...args: unknown[]) => mockSync(...args),
 }));
 const mockGridRoundRobins = vi.fn();
@@ -164,6 +164,7 @@ describe("changeByOwnerHandler", () => {
     expect(mockFindSeries.mock.calls[0][0].where).toMatchObject({ startTime: { gt: expect.any(Date) } });
     expect(mockRename.mock.calls[0][0].where).toMatchObject({ id: 101, userId: owner.id, status: "ACCEPTED" });
     expect(mockSync).toHaveBeenCalledTimes(1);
+    expect(mockSync.mock.calls[0][1].description).toBe("");
     expect(mockSync.mock.calls[0][2]).toBe(true);
   });
   it("refuses a whole series if an occurrence requires payment handling", async () => {
