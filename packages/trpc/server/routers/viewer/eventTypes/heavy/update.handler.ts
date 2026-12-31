@@ -725,6 +725,15 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
   }
   // Keep server-owned markers when the editor submits a partial metadata object.
   const original = eventType.metadata;
+  if (
+    rest.metadata !== undefined &&
+    original && typeof original === "object" && !Array.isArray(original) &&
+    typeof original.nexusServiceId === "string" &&
+    (original.nexusServiceTipo === "aluguel" || original.nexusServiceTipo === "servico")
+  ) {
+    const next = data.metadata === Prisma.DbNull ? {} : (data.metadata as Prisma.InputJsonObject);
+    data.metadata = { ...next, nexusServiceId: original.nexusServiceId, nexusServiceTipo: original.nexusServiceTipo };
+  }
   if (original && typeof original === "object" && !Array.isArray(original) && original.nexusHostless === true) {
     if (users?.length || seatsPerTimeSlot) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "agenda_hostless_hint" });

@@ -166,6 +166,12 @@ describe("EventTypeMetaDataSchema nexusAppearance", () => {
     expect(read("data:image/png;base64,AAAA")).toBeNull();
   });
 
+  it("keeps rental classification readable but out of editor writes", () => {
+    const input = { nexusServiceTipo: "aluguel" };
+    expect(EventTypeMetaDataSchema.parse(input)).toMatchObject(input);
+    expect(EventTypeMetaDataUpdateSchema.parse(input)).not.toHaveProperty("nexusServiceTipo");
+  });
+
   it("preserva nexusServiceId no parse", () => {
     const nexusServiceId = "0b6f3a56-5d3e-4d0e-9f4c-1f2a3b4c5d6e";
     const result = EventTypeMetaDataSchema.safeParse({ nexusServiceId, multipleDuration: [30] });
