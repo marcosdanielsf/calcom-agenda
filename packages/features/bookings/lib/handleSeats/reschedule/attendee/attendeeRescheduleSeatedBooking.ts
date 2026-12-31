@@ -45,6 +45,7 @@ const attendeeRescheduleSeatedBooking = async (
     const source = originalRescheduledBooking;
     const syncSource = async () => {
       if (!source?.references.length) return;
+      let operation = "read_attendees";
       try {
         const remaining = await prisma.attendee.findMany({
           where: { bookingId: source.id },
@@ -58,14 +59,24 @@ const attendeeRescheduleSeatedBooking = async (
             language: { translate: tAttendees, locale: locale ?? "en" },
           })),
         };
+        operation = "remove_empty_class";
         if (!(await lastAttendeeDeleteBooking(source, remaining, sourceEvent))) {
+          operation = "update_attendees";
           await eventManager.updateCalendarAttendees(sourceEvent, source, true);
         }
       } catch (error) {
         // The seat has already moved. A retry would conflict with the committed destination.
+        const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
         logger.warn("Class source calendar sync failed after seat transfer", {
           bookingId: source.id,
-          error: error instanceof Error ? error.name : "UnknownError",
+          sourceUid: source.uid,
+          attendeeId: move.attendeeId,
+          operation,
+          error: error instanceof Error && /^[\w.]{1,64}$/.test(error.name) ? error.name : "UnknownError",
+          code:
+            typeof code === "number" || (typeof code === "string" && /^[\w-]{1,40}$/.test(code))
+              ? code
+              : undefined,
         });
       }
     };
