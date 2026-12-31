@@ -16,8 +16,10 @@ export class EventTypeAccessService {
     private readonly teamsRepository: TeamsRepository
   ) {}
 
-  async userIsEventTypeAdminOrOwner(authUser: Pick<ApiAuthGuardUser, "id"> & { isSystemAdmin?: boolean },
-    eventType: Pick<EventType, "id" | "teamId" | "userId">): Promise<boolean> {
+  async userIsEventTypeAdminOrOwner(
+    authUser: Pick<ApiAuthGuardUser, "id"> & { isSystemAdmin?: boolean },
+    eventType: Pick<EventType, "id" | "teamId" | "userId">
+  ): Promise<boolean> {
     const authUserId = authUser.id;
     const eventTypeId = eventType.id;
     const teamId = eventType.teamId;

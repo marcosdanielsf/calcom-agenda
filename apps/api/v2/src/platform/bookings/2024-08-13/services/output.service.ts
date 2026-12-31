@@ -24,7 +24,7 @@ import type {
   CreateSeatedBookingOutput_2024_08_13,
   ReassignBookingOutput_2024_08_13,
 } from "@calcom/platform-types";
-import type { Booking, BookingSeat } from "@calcom/prisma/client";
+import type { Booking, BookingSeat, EventType } from "@calcom/prisma/client";
 
 export const bookingResponsesSchema = z
   .object({
@@ -103,11 +103,13 @@ function visibleSeats(booking: DatabaseBooking, canManage: boolean, seatUid?: st
     cancellationReason: null,
     rescheduledBy: null,
     location: ownLocation ?? sharedSeatLocation(booking.location, booking.responses, booking.eventType?.locations),
-    attendees: booking.attendees.filter((person) => access.visible(person.email, person.bookingSeat?.referenceUid)).map((person) =>
-      access.owns(person.email, person.bookingSeat?.referenceUid)
-        ? person
-        : { ...person, phoneNumber: null, bookingSeat: null }
-    ),
+    attendees: booking.attendees
+      .filter((person) => access.visible(person.email, person.bookingSeat?.referenceUid))
+      .map((person) =>
+        access.owns(person.email, person.bookingSeat?.referenceUid)
+          ? person
+          : { ...person, phoneNumber: null, bookingSeat: null }
+      ),
   };
 }
 
@@ -446,19 +448,22 @@ export class OutputBookingsService_2024_08_13 {
     return parsed;
   }
 
-  async getOutputRecurringSeatedBookings(bookingsIds: number[], showAttendees: boolean, canManage = false, viewerEmail?: string) {
-    const databaseBookings = await this.bookingsRepository.getByIdsWithAttendeesWithBookingSeatAndUserAndEvent(bookingsIds);
-    
-    const bookingsMap = new Map(databaseBookings.map(booking => [booking.id, booking]));
-    
-    const transformed = bookingsIds.map(bookingId => {
-      const databaseBooking = bookingsMap.get(bookingId);
-      if (!databaseBooking) {
-        throw new Error(`Booking with id=${bookingId} was not found in the database`);
-      }
-      return this.getOutputRecurringSeatedBooking(databaseBooking, showAttendees, canManage, undefined, viewerEmail);
-    });
-
+  async getOutputRecurringSeatedBookings(
+    bookingsIds: number[],
+    canManage: (booking: { userId: number | null; eventType: EventType | null }) => Promise<boolean>,
+    viewerEmail?: string
+  ) {
+    const bookings = await this.bookingsRepository.getByIdsWithAttendeesWithBookingSeatAndUserAndEvent(bookingsIds);
+    const rows = new Map(bookings.map((booking) => [booking.id, booking]));
+    const transformed = [];
+    for (const id of bookingsIds) {
+      const row = rows.get(id);
+      if (!row) throw new Error(`Booking with id=${id} was not found in the database`);
+      const manager = await canManage(row);
+      transformed.push(
+        this.getOutputRecurringSeatedBooking(row, manager || !!row.eventType?.seatsShowAttendees, manager, undefined, viewerEmail)
+      );
+    }
     return transformed.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
   }
 

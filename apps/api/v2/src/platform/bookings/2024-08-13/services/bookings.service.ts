@@ -602,14 +602,12 @@ export class BookingsService_2024_08_13 {
       (row) => row.eventType?.seatsPerTimeSlot || row._count.seatsReferences
     );
     if (isRecurringSeated) {
-      const event = recurringBooking[0].eventType;
-      const sameEvent = recurringBooking.every((row) => row.eventType?.id === event?.id);
-      const canManage =
-        authUser && event && sameEvent
-          ? await this.eventTypeAccessService.userIsEventTypeAdminOrOwner(authUser, event)
-          : false;
-      const showAttendees = canManage || (sameEvent && !!event?.seatsShowAttendees);
-      return this.outputService.getOutputRecurringSeatedBookings(ids, showAttendees, canManage, authUser?.email);
+      const accessByEvent = new Map<number, boolean>();
+      return this.outputService.getOutputRecurringSeatedBookings(
+        ids,
+        (row) => this.canManageSeats(row, authUser, accessByEvent),
+        authUser?.email
+      );
     }
 
     return this.outputService.getOutputRecurringBookings(ids);
@@ -627,18 +625,11 @@ export class BookingsService_2024_08_13 {
     const userIsEventTypeAdminOrOwner = await this.canManageSeats(booking, authUser);
 
     const isRecurring = !!booking.recurringEventId;
-    const seatsShowAttendees = !!booking.eventType?.seatsShowAttendees;
-    const showAllAttendees = userIsEventTypeAdminOrOwner || seatsShowAttendees;
-
-    const visible = showAllAttendees
-      ? booking
-      : { ...booking, attendees: booking.attendees.filter((a) => a.bookingSeat?.referenceUid === seatUid) };
-
     if (isRecurring) {
-      return this.outputService.getOutputRecurringSeatedBooking(visible, true, userIsEventTypeAdminOrOwner, seatUid);
+      return this.outputService.getOutputRecurringSeatedBooking(booking, true, userIsEventTypeAdminOrOwner, seatUid);
     }
 
-    return this.outputService.getOutputSeatedBooking(visible, true, userIsEventTypeAdminOrOwner, seatUid);
+    return this.outputService.getOutputSeatedBooking(booking, true, userIsEventTypeAdminOrOwner, seatUid);
   }
 
   async getBookings(
