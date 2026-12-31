@@ -244,7 +244,20 @@ export class BusyTimesService {
           );
         }
       } else {
-        const calendarBusyTimes = calendarBusyTimesQuery.data;
+        // The authenticated owner overlay is separate. Shared availability needs only the interval.
+        const privateCalendar =
+          calendarBusyTimesQuery.data.length > 0 &&
+          (await prisma.user.findFirst({
+            where: { id: userId, metadata: { path: ["nexusPrivateCalendar"], equals: true } },
+            select: { id: true },
+          }));
+        const calendarBusyTimes = privateCalendar
+          ? calendarBusyTimesQuery.data.map(({ start, end }) => ({
+              start,
+              end,
+              source: "busy_time.calendar",
+            }))
+          : calendarBusyTimesQuery.data;
         const endConnectedCalendarsGet = performance.now();
         logger.debug(
           `Connected Calendars get took ${

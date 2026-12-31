@@ -27,10 +27,13 @@ const calendar = z
     requestKey: z.string().uuid(),
     serviceCollective: z.literal(true).optional(),
     servicePageId: z.string().uuid().optional(),
-    publicLink: z.object({
-      personalEventTypeId: z.number().int().positive(),
-      authorizedBy: z.string().uuid(),
-    }).strict().optional(),
+    publicLink: z
+      .object({
+        personalEventTypeId: z.number().int().positive(),
+        authorizedBy: z.string().uuid(),
+      })
+      .strict()
+      .optional(),
     title: z.string().trim().min(1).max(200),
     lengthMinutes: z.number().int().min(1).max(1440),
     description: z.string().max(2000).nullable(),
@@ -61,6 +64,156 @@ const calendar = z
   );
 
 const scope = { tenantId: z.string().uuid(), workspaceKey: z.string().min(1).max(100) };
+
+const calendarId = z.string().regex(/^[a-f0-9]{64}$/);
+export const calendarPreferencesSchema = z
+  .object({
+    ...scope,
+    op: z.literal("calendar_preferences"),
+    change: z
+      .discriminatedUnion("kind", [
+        z.object({ kind: z.literal("destination"), calendarId }).strict(),
+        z.object({ kind: z.literal("conflict"), calendarId, enabled: z.boolean() }).strict(),
+        z.object({ kind: z.literal("privacy"), enabled: z.boolean() }).strict(),
+      ])
+      .optional(),
+  })
+  .strict();
+
+export async function calendarPreferences(
+  user: { id: number; email: string },
+  input: z.infer<typeof calendarPreferencesSchema>
+) {
+  const { getUsersCredentialsIncludeServiceAccountKey } = await import(
+    "@calcom/app-store/delegationCredential"
+  );
+  const { getCalendarCredentials, getConnectedCalendars } = await import(
+    "@calcom/features/calendars/lib/CalendarManager"
+  );
+  const userId = user.id;
+  const activeUser = await prisma.user.findFirst({
+    where: { id: userId, locked: false },
+    select: { id: true },
+  });
+  if (!activeUser) return null;
+  const credentials = await getUsersCredentialsIncludeServiceAccountKey(user);
+  const candidates = getCalendarCredentials(credentials.filter((c) => c.userId === userId && !c.invalid));
+  const { connectedCalendars } = await getConnectedCalendars(candidates, []);
+  // Rebuild the allowlist on every write. External identifiers and credentials stay on the server.
+  const available = connectedCalendars.flatMap((connection) =>
+    (connection.calendars ?? [])
+      .filter(
+        (cal) =>
+          cal.integration === connection.integration.type && cal.credentialId === connection.credentialId
+      )
+      .map((cal) => {
+        const binding = {
+          integration: cal.integration,
+          externalId: cal.externalId,
+          credentialId: cal.credentialId,
+          delegationCredentialId: cal.delegationCredentialId ?? null,
+        };
+        const id = createHash("sha256")
+          .update(JSON.stringify([input.tenantId, input.workspaceKey, userId, binding]))
+          .digest("hex");
+        return {
+          id,
+          binding,
+          name: cal.name || cal.email || null,
+          writable: cal.readOnly === false,
+          primaryEmail: connection.calendars?.find((entry) => entry.primary)?.email ?? null,
+        };
+      })
+  );
+  const change = input.change;
+  if (change?.kind === "privacy") {
+    await prisma.$executeRaw`UPDATE "users" SET metadata =
+      jsonb_set(CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END,
+        '{nexusPrivateCalendar}', to_jsonb(${change.enabled}::boolean))
+      WHERE id = ${userId}`;
+  } else if (change) {
+    const picked = available.find((item) => item.id === change.calendarId);
+    if (!picked || (change.kind === "destination" && !picked.writable)) return null;
+    const saved = await prisma.$transaction(async (tx) => {
+      // A nullable eventTypeId does not prevent duplicate user-level selections.
+      await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
+      const { credentialId, integration, externalId } = picked.binding;
+      const owned = await tx.credential.findFirst({
+        where: { id: credentialId, userId, type: integration, OR: [{ invalid: false }, { invalid: null }] },
+        select: { id: true },
+      });
+      if (!owned) return false;
+      if (change.kind === "destination") {
+        const data = { ...picked.binding, primaryEmail: picked.primaryEmail };
+        await tx.destinationCalendar.upsert({
+          where: { userId },
+          create: { userId, ...data },
+          update: data,
+          select: { id: true },
+        });
+      } else {
+        const where = { userId, eventTypeId: null, ...picked.binding };
+        if (!change.enabled) {
+          await tx.selectedCalendar.deleteMany({ where });
+        } else {
+          const current = await tx.selectedCalendar.findFirst({
+            where: { userId, eventTypeId: null, integration, externalId },
+            select: { credentialId: true, delegationCredentialId: true },
+          });
+          if (
+            current &&
+            (current.credentialId !== credentialId ||
+              current.delegationCredentialId !== picked.binding.delegationCredentialId)
+          )
+            return false;
+          if (!current) await tx.selectedCalendar.create({ data: where, select: { id: true } });
+        }
+      }
+      return true;
+    });
+    if (!saved) return null;
+  }
+  const select = {
+    integration: true,
+    externalId: true,
+    credentialId: true,
+    delegationCredentialId: true,
+  } as const;
+  const state = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      metadata: true,
+      destinationCalendar: { select },
+      selectedCalendars: { where: { eventTypeId: null }, select },
+    },
+  });
+  if (!state) return null;
+  const metadata = state.metadata;
+  return {
+    privateMode:
+      !!metadata &&
+      typeof metadata === "object" &&
+      !Array.isArray(metadata) &&
+      metadata.nexusPrivateCalendar === true,
+    incomplete:
+      credentials.some((c) => c.type.endsWith("_calendar") && c.invalid) ||
+      connectedCalendars.some((connection) => !connection.calendars || connection.error),
+    calendars: available.map(({ id, binding, name, writable }) => {
+      const matches = (row: (typeof state.selectedCalendars)[number]) =>
+        row.integration === binding.integration &&
+        row.externalId === binding.externalId &&
+        row.credentialId === binding.credentialId &&
+        row.delegationCredentialId === binding.delegationCredentialId;
+      return {
+        id,
+        name,
+        writable,
+        destination: !!state.destinationCalendar && matches(state.destinationCalendar),
+        conflict: state.selectedCalendars.some(matches),
+      };
+    }),
+  };
+}
 
 export const nexusTeamEventTypeInputSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("list"), ...scope }).strict(),
@@ -488,7 +641,9 @@ export async function runNexusTeamEventTypeOp(
           WHERE existing."personalEventTypeId" = excluded."personalEventTypeId"
             AND existing."collectiveEventTypeId" = excluded."collectiveEventTypeId"
           RETURNING "collectiveEventTypeId" AS id`;
-      return bound.length === 1 ? calendars.map((calendar) => ({ ...calendar, publicCollective: true as const })) : null;
+      return bound.length === 1
+        ? calendars.map((calendar) => ({ ...calendar, publicCollective: true as const }))
+        : null;
     }
   } else if (input.op === "remove") {
     if (!(await removeCalendar(s, input.eventTypeId))) return null;

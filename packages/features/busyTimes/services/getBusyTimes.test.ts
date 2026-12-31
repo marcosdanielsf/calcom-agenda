@@ -80,6 +80,34 @@ const mockBookings = ({
 ];
 
 describe("getBusyTimes", () => {
+  it("calendar preferences hide external details while retaining busy intervals", async () => {
+    const start = startOfTomorrow.set("hour", 8).toDate();
+    const end = startOfTomorrow.set("hour", 9).toDate();
+    const external = {
+      start,
+      end,
+      title: "Private event",
+      source: "private-calendar",
+      description: "secret",
+    };
+    vi.mocked(getBusyCalendarTimes).mockResolvedValueOnce({ success: true, data: [external] });
+    vi.mocked(prisma.user.findFirst).mockResolvedValueOnce({ id: 1 } as Awaited<
+      ReturnType<typeof prisma.user.findFirst>
+    >);
+    const busy = await getBusyTimesService().getBusyTimes({
+      userId: 1,
+      userEmail: "test@example.test",
+      username: "test",
+      currentBookings: [],
+      credentials: [{ id: 1 } as CredentialForCalendarService],
+      selectedCalendars: [],
+      bypassBusyCalendarTimes: false,
+      startTime: startOfTomorrow.toISOString(),
+      endTime: startOfTomorrow.add(1, "day").toISOString(),
+    });
+    expect(busy).toContainEqual({ start, end, source: "busy_time.calendar" });
+    expect(JSON.stringify(busy)).not.toMatch(/Private event|private-calendar|secret/);
+  });
   it("libera apenas o processamento do profissional e aplica os buffers em ambos os encaixes", async () => {
     const booking = {
       ...mockBookings({ beforeEventBuffer: 7, afterEventBuffer: 8 })[0],

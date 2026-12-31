@@ -9,6 +9,8 @@ import {
   upsertNexusEventType,
 } from "./eventTypes";
 import {
+  calendarPreferences,
+  calendarPreferencesSchema,
   nexusTeamEventTypeInputSchema,
   prepareAttendanceWebhook,
   preparePendingWebhook,
@@ -16,8 +18,15 @@ import {
   webhookFor,
 } from "./teamEventTypes";
 
-const { db, resolveNexusUser } = vi.hoisted(() => ({
+const { db, resolveNexusUser, listCalendars } = vi.hoisted(() => ({
+  listCalendars: vi.fn(),
   db: {
+    user: { findUnique: vi.fn(), findFirst: vi.fn() },
+    credential: { findFirst: vi.fn() },
+    selectedCalendar: { findFirst: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
+    destinationCalendar: { upsert: vi.fn() },
+    $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     webhook: {
       findMany: vi.fn(),
       findUnique: vi.fn(),
@@ -36,6 +45,15 @@ const { db, resolveNexusUser } = vi.hoisted(() => ({
 }));
 vi.mock("@calcom/prisma", () => ({ default: db }));
 vi.mock("./provision", () => ({ resolveNexusUser }));
+vi.mock("@calcom/app-store/delegationCredential", () => ({
+  getUsersCredentialsIncludeServiceAccountKey: async () => [
+    { id: 9, userId: 10, invalid: false, type: "test_calendar" },
+  ],
+}));
+vi.mock("@calcom/features/calendars/lib/CalendarManager", () => ({
+  getCalendarCredentials: (credentials: unknown[]) => credentials,
+  getConnectedCalendars: listCalendars,
+}));
 
 const requestKey = "b89a4267-044c-4cc1-99da-6f73d336ffc8";
 const payload = {
@@ -87,6 +105,60 @@ describe("service collective calendar", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it("calendar preferences scope selections and reject unknown or read-only destinations", async () => {
+    const user = { id: 10, email: "owner@example.test" };
+    const input = calendarPreferencesSchema.parse({
+      op: "calendar_preferences",
+      tenantId: payload.tenantId,
+      workspaceKey: payload.workspaceKey,
+    });
+    const binding = {
+      credentialId: 9,
+      externalId: "private-id",
+      integration: "test_calendar",
+      delegationCredentialId: null,
+    };
+    listCalendars.mockResolvedValue({
+      connectedCalendars: [
+        {
+          credentialId: 9,
+          integration: { type: binding.integration },
+          calendars: [{ ...binding, name: "Sala", readOnly: true }],
+        },
+      ],
+    });
+    db.user.findFirst.mockResolvedValue({ id: 10 });
+    db.user.findUnique.mockResolvedValue({
+      selectedCalendars: [],
+      destinationCalendar: null,
+      metadata: null,
+    });
+    const first = await calendarPreferences(user, input);
+    const calendarId = first?.calendars[0].id;
+    if (!calendarId) throw new Error("expected a calendar");
+    expect(JSON.stringify(first)).not.toMatch(/private-id|credentialId|test_calendar/);
+    await expect(
+      calendarPreferences(user, { ...input, change: { kind: "destination", calendarId } })
+    ).resolves.toBeNull();
+    await expect(
+      calendarPreferences(user, {
+        ...input,
+        workspaceKey: "other",
+        change: { kind: "conflict", calendarId, enabled: true },
+      })
+    ).resolves.toBeNull();
+    expect(db.$transaction).not.toHaveBeenCalled();
+    db.$transaction.mockImplementation((run) => run(db));
+    db.credential.findFirst.mockResolvedValue({ id: 9 });
+    db.selectedCalendar.findFirst.mockResolvedValue(null);
+    await calendarPreferences(user, { ...input, change: { kind: "conflict", calendarId, enabled: true } });
+    expect(db.selectedCalendar.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { ...binding, eventTypeId: null, userId: 10 },
+      })
+    );
   });
 
   it("signs a calendar draft for the authenticated user's scope and rejects malformed output", async () => {

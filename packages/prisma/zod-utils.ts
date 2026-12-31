@@ -456,6 +456,7 @@ const schemaDefaultConferencingApp = z.object({
 
 export const userMetadata = z
   .object({
+    nexusPrivateCalendar: z.boolean().optional(),
     proPaidForByTeamId: z.number().optional(),
     stripeCustomerId: z.string().optional(),
     vitalSettings: vitalSettingsUpdateSchema.optional(),
