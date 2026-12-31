@@ -2,6 +2,7 @@
 // Ligacao real das operacoes da IA com o cal.com (slots, reserva, cancelamento, Prisma).
 // Imports tardios: carregar o servico de reserva no topo puxaria a cadeia inteira de apps.
 
+import { randomUUID } from "node:crypto";
 import process from "node:process";
 import type { LocationObject } from "@calcom/app-store/locations";
 import dayjs from "@calcom/dayjs";
@@ -314,7 +315,9 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
         throw new NexusAgendaIaError("booking_decision_unavailable", 409);
       const status = decision === "confirm" ? "ACCEPTED" : "REJECTED";
       const triggerEvent = decision === "confirm" ? "BOOKING_CREATED" : "BOOKING_REJECTED";
-      return prisma.$transaction(
+      const attemptId = randomUUID();
+      let prepared: { id: number; undo: (retainedUids: readonly string[]) => Promise<void> } | undefined;
+      const write = prisma.$transaction(
         async (tx) => {
           if (decision === "confirm") {
             // Keep the same owner lock as the booking-write trigger; take it before reading the booking.
@@ -471,7 +474,13 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
               bookingId: booking.id,
               booking,
               emailsEnabled: false,
-              operatorDecision: { enqueueWebhook: enqueueDecision },
+              operatorDecision: {
+                attemptId,
+                enqueueWebhook: enqueueDecision,
+                onPrepared: (undo) => {
+                  prepared = { id: row.id, undo };
+                },
+              },
               traceContext: distributedTracing.createTrace("agenda_operator_confirmation", {
                 meta: { bookingUid: uid, userId: ownerId },
               }),
@@ -483,6 +492,30 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 25_000 }
       );
+      return write.catch(async (error: unknown) => {
+        const attempt = prepared;
+        if (!attempt) throw error;
+        // Losing the commit acknowledgement does not imply rollback. Serialize this
+        // read with retries and never remove references retained by a later confirmation.
+        const committed = await prisma.$transaction(
+          async (tx) => {
+            await tx.$queryRaw`SELECT pg_advisory_xact_lock(19590530, ${ownerId}::integer)::text`;
+            const current = await tx.booking.findFirst({
+              where: { id: attempt.id, uid, userId: ownerId },
+              select: { status: true, metadata: true, references: { select: { uid: true } } },
+            });
+            if (!current) return false;
+            const metadata = jsonObject(current.metadata);
+            if (metadata?.nexusConfirmationAttempt === attemptId)
+              return current.status === "ACCEPTED" && metadata.nexusOperatorDecision === "confirm";
+            await attempt.undo(current.references.map((ref) => ref.uid));
+            return false;
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 25_000 }
+        );
+        if (committed) return { uid, status: "accepted" as const };
+        throw error;
+      });
     },
     async updateBooking(input) {
       const row = await prisma.booking.findFirst({
@@ -550,11 +583,51 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
         throw new NexusAgendaIaError("calendar_unavailable", 503);
       }
       const { default: handleMarkNoShow } = await import("@calcom/features/handleMarkNoShow");
-      const result = await handleMarkNoShow({
-        bookingUid: input.uid,
-        attendees: [{ email: input.email, noShow: input.noShow }],
-        userId: input.ownerId,
-      });
+      const result = await handleMarkNoShow(
+        {
+          bookingUid: input.uid,
+          attendees: [{ email: input.email, noShow: input.noShow }],
+          userId: input.ownerId,
+        },
+        (attendeeId) =>
+          prisma.$transaction(
+            async (tx) => {
+              const booking = await tx.booking.findFirst({
+                where: {
+                  uid: input.uid,
+                  userId: input.ownerId,
+                  status: "ACCEPTED",
+                  eventTypeId: input.eventTypeId,
+                  startTime: { lte: new Date() },
+                },
+                select: {
+                  id: true,
+                  updatedAt: true,
+                  metadata: true,
+                  attendees: { select: { id: true }, orderBy: { id: "asc" }, take: 1 },
+                },
+              });
+              if (!booking || booking.attendees[0]?.id !== attendeeId)
+                throw new NexusAgendaIaError("failed", 409);
+              const metadata = jsonObject(booking.metadata);
+              if (booking.metadata !== null && !metadata) throw new NexusAgendaIaError("failed", 409);
+              // noShow defaults to false. Only an explicit attendance decision marks a booker as present.
+              const changed = await tx.booking.updateMany({
+                where: { id: booking.id, status: "ACCEPTED", updatedAt: booking.updatedAt },
+                data: { metadata: { ...metadata, nexusAttendedBookerId: input.noShow ? null : attendeeId } },
+              });
+              if (changed.count !== 1) throw new NexusAgendaIaError("failed", 409);
+              const saved = await tx.attendee.update({
+                where: { id: attendeeId, bookingId: booking.id, email: input.email },
+                data: { noShow: input.noShow },
+                select: { email: true, noShow: true },
+              });
+              if (saved.noShow !== input.noShow) throw new NexusAgendaIaError("failed", 409);
+              return { email: saved.email, noShow: input.noShow };
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+          )
+      );
       return result.attendees?.find((attendee) => attendee.email === input.email)?.noShow ?? null;
     },
     async findBookings(input) {

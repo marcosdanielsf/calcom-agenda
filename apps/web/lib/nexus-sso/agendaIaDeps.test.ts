@@ -23,6 +23,8 @@ const createCalendarEvent = vi.fn();
 const deleteCalendarEvent = vi.fn();
 const sendScheduledEmailsAndSMS = vi.fn();
 const getWebhooks = vi.fn();
+const scheduleTrigger = vi.fn();
+const sendOrSchedulePayload = vi.fn();
 const scheduleNoShowTriggers = vi.fn();
 const bookerUrl = "https://agenda.example.test";
 const meetingUrl = "https://meet.google.com/syn-thet-ics";
@@ -59,6 +61,12 @@ vi.mock("@calcom/emails/email-manager", () => ({
 }));
 vi.mock("@calcom/features/webhooks/lib/getWebhooks", () => ({
   default: (...args: unknown[]) => getWebhooks(...args),
+}));
+vi.mock("@calcom/features/webhooks/lib/scheduleTrigger", () => ({
+  scheduleTrigger: (...args: unknown[]) => scheduleTrigger(...args),
+}));
+vi.mock("@calcom/features/webhooks/lib/sendOrSchedulePayload", () => ({
+  default: (...args: unknown[]) => sendOrSchedulePayload(...args),
 }));
 
 vi.mock("@calcom/prisma", () => ({
@@ -382,6 +390,8 @@ describe("decisão interna de compromisso", () => {
       deleteCalendarEvent,
       sendScheduledEmailsAndSMS,
       getWebhooks,
+      scheduleTrigger,
+      sendOrSchedulePayload,
       scheduleNoShowTriggers,
       webhookFind,
       taskCreate,
@@ -521,7 +531,12 @@ describe("decisão interna de compromisso", () => {
       data: {
         status: "ACCEPTED",
         references: { create: [calendarReference] },
-        metadata: { ...pending.metadata, nexusOperatorDecision: "confirm", videoCallUrl: meetingUrl },
+        metadata: {
+          ...pending.metadata,
+          nexusOperatorDecision: "confirm",
+          nexusConfirmationAttempt: expect.any(String),
+          videoCallUrl: meetingUrl,
+        },
       },
     });
     expect(JSON.parse(taskCreate.mock.calls[0][0].data.payload).data).toMatchObject({
@@ -535,6 +550,8 @@ describe("decisão interna de compromisso", () => {
     });
     expect(sendScheduledEmailsAndSMS).not.toHaveBeenCalled();
     expect(getWebhooks).not.toHaveBeenCalled();
+    expect(scheduleTrigger).not.toHaveBeenCalled();
+    expect(sendOrSchedulePayload).not.toHaveBeenCalled();
     expect(scheduleNoShowTriggers).not.toHaveBeenCalled();
     expect(taskCreate).toHaveBeenCalledTimes(1);
   });
@@ -549,6 +566,51 @@ describe("decisão interna de compromisso", () => {
     });
     expect(sendScheduledEmailsAndSMS).not.toHaveBeenCalled();
     expect(getWebhooks).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "rollback",
+    "committed",
+    "concurrent",
+    "shared",
+  ] as const)("reconcilia falha após a escrita: %s", async (scenario) => {
+    const run = transaction.getMockImplementation();
+    if (!run) throw new Error("Missing transaction fixture");
+    transaction.mockImplementationOnce(async (callback) => {
+      await run(callback);
+      const metadata = confirmationUpdate.mock.calls[0][0].data.metadata;
+      bookingFind.mockResolvedValueOnce({
+        ...pending,
+        status: scenario === "rollback" ? "PENDING" : "ACCEPTED",
+        references:
+          scenario === "rollback" ? [] : [scenario === "concurrent" ? { uid: "new" } : calendarReference],
+        metadata:
+          scenario === "rollback"
+            ? pending.metadata
+            : scenario === "committed"
+              ? metadata
+              : { ...metadata, nexusConfirmationAttempt: "other" },
+      });
+      throw new Error("commit acknowledgement lost");
+    });
+    const confirmation = createAgendaIaDeps(scope).decideBooking(decision);
+    if (scenario === "committed") {
+      await expect(confirmation).resolves.toEqual({ uid: decision.uid, status: "accepted" });
+      expect(deleteCalendarEvent).not.toHaveBeenCalled();
+    } else if (scenario === "shared") {
+      await expect(confirmation).rejects.toThrow("commit acknowledgement lost");
+      expect(deleteCalendarEvent).not.toHaveBeenCalled();
+    } else {
+      await expect(confirmation).rejects.toThrow("commit acknowledgement lost");
+      expect(deleteCalendarEvent).toHaveBeenCalledExactlyOnceWith({
+        event: expect.objectContaining({ uid: decision.uid }),
+        bookingReferences: [calendarReference],
+        verifyDeletion: true,
+      });
+    }
+    expect(lock).toHaveBeenCalledTimes(2);
+    expect(createCalendarEvent).toHaveBeenCalledTimes(1);
+    expect(taskCreate).toHaveBeenCalledTimes(1);
   });
 
   it("não registra confirmação de Meet sem o link do calendário", async () => {

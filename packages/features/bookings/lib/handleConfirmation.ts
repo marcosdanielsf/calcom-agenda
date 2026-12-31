@@ -61,6 +61,8 @@ export async function handleConfirmation(args: {
   platformClientParams?: PlatformClientParams;
   traceContext: TraceContext;
   operatorDecision?: {
+    attemptId: string;
+    onPrepared: (undo: (retainedUids: readonly string[]) => Promise<void>) => void;
     enqueueWebhook: (confirmedEvent: {
       bookerUrl: string;
       meetingUrl: string;
@@ -149,11 +151,24 @@ export async function handleConfirmation(args: {
     references: { create: scheduleResult.referencesToCreate },
     metadata: {
       ...(typeof booking.metadata === "object" ? booking.metadata : {}),
+      ...(operatorDecision ? { nexusConfirmationAttempt: operatorDecision.attemptId } : {}),
       videoCallUrl: meetingUrl,
     },
   } satisfies Prisma.BookingUpdateInput;
 
   if (operatorDecision) {
+    const undo = async (retainedUids: readonly string[] = []) => {
+      const createdReferences = scheduleResult.referencesToCreate.filter(
+        (reference) => reference.uid && !retainedUids.includes(reference.uid)
+      );
+      if (createdReferences.length) {
+        await eventManager.deleteEventsAndMeetings({
+          event: evt,
+          bookingReferences: createdReferences,
+          verifyDeletion: true,
+        });
+      }
+    };
     // The caller already claimed the decision in the same transaction.
     // Publish only its scoped outbox event after creating the calendar and meeting.
     try {
@@ -162,14 +177,9 @@ export async function handleConfirmation(args: {
       }
       await prisma.booking.update({ where: { id: bookingId }, data: confirmationData });
       await operatorDecision.enqueueWebhook({ bookerUrl: evt.bookerUrl, meetingUrl, location: evt.location });
+      operatorDecision.onPrepared(undo);
     } catch (error) {
-      // If persistence failed inside the transaction, undo only provider objects from this attempt.
-      const createdReferences = scheduleResult.referencesToCreate.filter((reference) => reference.uid);
-      if (createdReferences.length) {
-        await eventManager
-          .deleteEventsAndMeetings({ event: evt, bookingReferences: createdReferences, verifyDeletion: true })
-          .catch((cleanupError: unknown) => tracingLogger.error(cleanupError));
-      }
+      await undo().catch((cleanupError: unknown) => tracingLogger.error(cleanupError));
       throw error;
     }
     return;

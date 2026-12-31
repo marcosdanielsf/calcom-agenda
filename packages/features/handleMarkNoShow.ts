@@ -78,17 +78,13 @@ type HandleMarkNoShowArgs = {
   platformClientParams?: PlatformClientParams;
 };
 
-const buildResultPayload = async ({
-  attendees,
+const buildResultPayload = ({
+  updatedAttendees,
   t,
-  emailToAttendeeMap,
 }: {
-  attendees: NonNullable<TNoShowInputSchema["attendees"]>;
+  updatedAttendees: NoShowAttendees;
   t: TFunction;
-  emailToAttendeeMap: EmailToAttendeeMap;
-}): Promise<{ message: string; attendees: NoShowAttendees }> => {
-  const updatedAttendees = await updateAttendees({ attendees, emailToAttendeeMap });
-
+}): { message: string; attendees: NoShowAttendees } => {
   if (updatedAttendees.length === 1) {
     const [attendee] = updatedAttendees;
     return {
@@ -164,14 +160,10 @@ const getBookingAttendeesFromEmails = async (
   return emailToAttendeeMap;
 };
 
-const handleMarkNoShow = async ({
-  bookingUid,
-  attendees,
-  noShowHost,
-  userId,
-  locale,
-  platformClientParams,
-}: HandleMarkNoShowArgs): Promise<ResponsePayloadResult> => {
+const handleMarkNoShow = async (
+  { bookingUid, attendees, noShowHost, userId, locale, platformClientParams }: HandleMarkNoShowArgs,
+  saveBooker?: (attendeeId: number) => Promise<NoShowAttendees[number]>
+): Promise<ResponsePayloadResult> => {
   const responsePayload = new ResponsePayload();
   const t = await getTranslation(locale ?? "en", "common");
 
@@ -192,11 +184,14 @@ const handleMarkNoShow = async ({
     if (attendees && attendeeEmails.length > 0) {
       await assertCanAccessBooking(bookingUid, userId);
 
-      const payload = await buildResultPayload({
-        attendees,
-        t,
-        emailToAttendeeMap,
-      });
+      const booker = emailToAttendeeMap[attendeeEmails[0]];
+      if (saveBooker && (!booker || attendees.length !== 1)) {
+        throw new HttpError({ statusCode: 400, message: "Expected one booking attendee" });
+      }
+      const updatedAttendees = saveBooker
+        ? [await saveBooker(booker.id)]
+        : await updateAttendees({ attendees, emailToAttendeeMap });
+      const payload = buildResultPayload({ updatedAttendees, t });
       const { webhooks, bookingId } = await getWebhooksService({
         platformClientId: platformClientParams?.platformClientId,
         booking,
