@@ -2,6 +2,7 @@
 // Atualizado: 2026-12-02 15:16 BRT. Contrato HTTP real do retorno clínico correlacionado.
 
 import type { ClinicalReturnBooking, ClinicalReturnDeps } from "@lib/nexus-sso/clinicalReturn";
+import { TRPCError } from "@trpc/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   } as Record<string, unknown>,
   clinicalDeps: null as ClinicalReturnDeps | null,
   agendaDeps: vi.fn(),
+  commonDeps: vi.fn(),
   decideBooking: vi.fn(),
   consumeJti: vi.fn(),
 }));
@@ -28,7 +30,7 @@ vi.mock("@calcom/lib/logger", () => ({
 vi.mock("@calcom/lib/nexus-booking/server", () => ({ usesNexusBooking: () => false }));
 vi.mock("@lib/nexus-sso/agendaIaDeps", () => ({
   createAgendaIaDeps: mocks.agendaDeps,
-  createCommonAppointmentDeps: vi.fn(),
+  createCommonAppointmentDeps: mocks.commonDeps,
   createClinicalReturnDeps: () => mocks.clinicalDeps,
 }));
 vi.mock("@lib/nexus-sso/provision", () => ({
@@ -117,6 +119,38 @@ beforeEach(() => {
     tenantId: "tenant-1",
     workspaceKey: "location-1",
   };
+});
+
+describe("agenda slots", () => {
+  const { binding, correlationId, timeZone } = input();
+  const personal = { op: "slots", eventTypeId: 11, startTime: START, endTime: END, timeZone };
+  const { serviceRef, practitionerRef, durationMinutes, authorizedDate: date } = binding;
+
+  it.each([
+    personal,
+    { op: "clinical_return_slots", correlationId, date, timeZone, binding },
+    {
+      op: "appointment_slots",
+      date,
+      timeZone,
+      binding: { serviceRef, practitionerRef, durationMinutes, authorizedDate: date },
+    },
+  ])("devolve 404 para calendário indisponível em $op", async (body) => {
+    const slots = vi.fn().mockRejectedValue(new TRPCError({ code: "NOT_FOUND" }));
+    mocks.agendaDeps.mockReturnValue({ eventTypeOwner: async () => 71, slots });
+    mocks.clinicalDeps = { ...deps(), slots };
+    mocks.commonDeps.mockReturnValue(mocks.clinicalDeps);
+    const response = await call(body);
+    expect(slots).toHaveBeenCalledOnce();
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "not_found" });
+  });
+
+  it("preserva falhas inesperadas", async () => {
+    const slots = vi.fn().mockRejectedValue(new TRPCError({ code: "INTERNAL_SERVER_ERROR" }));
+    mocks.agendaDeps.mockReturnValue({ eventTypeOwner: async () => 71, slots });
+    expect((await call(personal)).status).toBe(500);
+  });
 });
 
 describe("POST /api/nexus/agenda-ia, decisão do operador", () => {

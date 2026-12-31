@@ -31,6 +31,7 @@ import {
   resolveNexusUser,
 } from "@lib/nexus-sso/provision";
 import { importNexusPublicKey } from "@lib/nexus-sso/verifyToken";
+import { TRPCError } from "@trpc/server";
 import { type NextRequest, NextResponse } from "next/server";
 
 const log = logger.getSubLogger({ prefix: ["nexus-agenda-ia"] });
@@ -147,6 +148,14 @@ async function handler(req: NextRequest) {
     if (e instanceof NexusAgendaIaError) return reply({ error: e.code }, e.status);
     if (e instanceof ClinicalReturnError) return reply({ error: e.code }, e.status);
     if (e instanceof CommonAppointmentError) return reply({ error: e.code }, e.status);
+    if (
+      e instanceof TRPCError &&
+      e.code === "NOT_FOUND" &&
+      (parsed.data?.op === "slots" ||
+        clinicalParsed.data?.op === "clinical_return_slots" ||
+        commonParsed.data?.op === "appointment_slots")
+    )
+      return reply({ error: "not_found" }, 404);
     // Limite de taxa estourou antes de qualquer escrita: 429 proprio, para o Nexus saber que nada foi gravado.
     if ((e as { statusCode?: unknown })?.statusCode === 429) return reply({ error: "rate_limited" }, 429);
     throw e;
