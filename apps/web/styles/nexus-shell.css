@@ -191,6 +191,27 @@
   }
 }
 
+/* As setas ficam junto do período, inclusive na virada do ano. */
+:root:has([data-nexus-shell="true"]) [data-testid="booking-calendar-toolbar"] {
+  & > [data-testid="booking-period"] { flex-wrap: nowrap; white-space: nowrap; }
+  & [data-testid="pick-date"] { white-space: nowrap; }
+  @media (width >= 850px) {
+    flex-wrap: nowrap;
+    gap: clamp(6px, 1vw, 12px);
+    & > [data-testid="booking-period"] { flex: 0 1 240px; min-width: 218px; }
+    & > div:last-child { flex-wrap: nowrap; min-width: 0; }
+    & [data-testid="booking-manage-view"] { min-width: 124px; line-height: 16px; white-space: normal; }
+    & [data-testid="booking-range-toggle"] { min-width: 90px; }
+    & [data-testid="booking-category"] { flex-shrink: 1; min-width: 105px; }
+  }
+  @media (width < 640px) {
+    gap: 8px;
+    & > [data-testid="booking-period"] { flex: 1 0 calc(100% - 76px); max-width: calc(100% - 76px); }
+    & > div:last-child { width: 100%; flex-wrap: nowrap; gap: 4px; }
+    & [data-testid="booking-manage-view"] { flex: 1; min-width: 0; line-height: 16px; white-space: normal; }
+  }
+}
+
 /* Grade mensal embutida. O contêiner do motor já tem o recuo usado pelas páginas de formulário. */
 @font-face {
   font-family: Inter;
@@ -643,6 +664,13 @@ body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="
   .nexus-booking-list-head, .nexus-booking-list-row { display: grid; align-items: center; width: 100%; min-width: min-content; gap: 0; }
   .nexus-booking-list-head { min-height: 54px; color: var(--cal-text-subtle); font-size: 12px; font-weight: 500; }
   .nexus-booking-list-head > *, .nexus-booking-list-cells > * { box-sizing: border-box; min-width: 0; padding: 12px 16px; }
+  .nexus-booking-table-header th:has(.nexus-booking-list-head) { padding-inline: 0; }
+  .nexus-booking-list-head > *, .nexus-booking-list-cells > * { padding-inline: 8px; }
+  .nexus-booking-list-head > :first-child, .nexus-booking-list-cells > :first-child {
+    white-space: nowrap;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
   .nexus-booking-list-cells { display: contents; }
   .nexus-booking-list-row > :not(.nexus-booking-list-cells):not([data-nexus-time-cell="true"]):not(:last-child) { display: none; }
   .nexus-booking-list-row > [data-nexus-time-cell="true"] { display: block; min-width: 0; padding-inline: 8px; overflow-wrap: anywhere; }
@@ -652,4 +680,14 @@ body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="
   .nexus-booking-list-cells > * { font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
   .nexus-booking-list-cells p { margin: 0; }
 }
-@media (max-width: 767px) { .nexus-booking-table-header { display: none; } }
+@media (max-width: 767px) {
+  .nexus-booking-table-header { display: none; }
+  .nexus-booking-list-cells { display: contents; }
+  .nexus-booking-list-cells > :not([data-testid="booking-row-number"]) { display: none; }
+  .nexus-booking-list-cells > [data-testid="booking-row-number"] {
+    padding: 8px 12px 0;
+    font-variant-numeric: tabular-nums;
+    color: var(--cal-text-subtle);
+    &::before { content: "#"; }
+  }
+}

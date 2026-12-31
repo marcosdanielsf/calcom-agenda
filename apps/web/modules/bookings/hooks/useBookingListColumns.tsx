@@ -31,9 +31,9 @@ export function useBookingListColumns({
     const visibleFields = (["attendees", "status", "time", "calendar", "organizer"] as const)
       .filter((key) => columnVisibility[key] !== false);
     const gridTemplateColumns = [
-      "44px", "minmax(160px, 1fr)",
-      ...visibleFields.map((key) => key === "time" ? "minmax(150px, 1fr)" : "minmax(118px, 0.8fr)"),
-      "minmax(160px, 1fr)",
+      "48px", "minmax(128px, 1.15fr)",
+      ...visibleFields.map((key) => key === "time" ? "minmax(136px, 1.1fr)" : "minmax(94px, 1fr)"),
+      "minmax(76px, 0.65fr)",
     ].join(" ");
 
     return [

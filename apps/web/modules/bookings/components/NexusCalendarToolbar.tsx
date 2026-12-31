@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@calcom/ui/components/dropdown";
 import {
+  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -51,7 +52,7 @@ function Options({
   items,
 }: {
   trigger: ReactNode;
-  items: { label: string; run: () => void; selected?: boolean; icon?: ReactNode; id?: string }[];
+  items: { label: string; run?: () => void; selected?: boolean; disabled?: boolean; icon?: ReactNode; id?: string }[];
 }) {
   return (
     <Dropdown modal={false}>
@@ -65,10 +66,12 @@ function Options({
             <DropdownMenuItem
               key={item.label}
               data-testid={item.id}
+              disabled={item.disabled}
               onSelect={item.run}
               className={`flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 ${item.selected ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200" : ""}`}>
               {item.icon}
               {item.label}
+              {item.selected && <CheckIcon aria-hidden className="ml-auto size-4 shrink-0" />}
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
@@ -108,6 +111,11 @@ export function NexusCategoryPicker() {
           run: () => setService(true),
           selected: isService,
           id: "booking-services",
+        },
+        {
+          label: t("agenda_rentals_unavailable"),
+          disabled: true,
+          id: "booking-rentals",
         },
       ]}
     />
@@ -181,7 +189,7 @@ export function NexusCalendarToolbar({
       <button type="button" className={control + " min-w-[59px]"} onClick={onToday}>
         {t("today")}
       </button>
-      <div className="border-default bg-default flex h-9 w-60 max-w-[calc(100%-4.75rem)] items-center rounded-lg border shadow-sm [&>div]:min-w-0 [&>div]:flex-1 [&_button[data-testid=pick-date]]:h-8 [&_button[data-testid=pick-date]]:min-h-0 [&_button[data-testid=pick-date]]:justify-center [&_button[data-testid=pick-date]]:truncate [&_button[data-testid=pick-date]]:border-0 [&_button[data-testid=pick-date]]:px-1 [&_button[data-testid=pick-date]]:font-medium [&_button[data-testid=pick-date]]:shadow-none [&_button[data-testid=pick-date]_svg]:hidden">
+      <div data-testid="booking-period" className="border-default bg-default flex h-9 w-60 max-w-[calc(100%-4.75rem)] items-center rounded-lg border shadow-sm [&>div]:min-w-0 [&>div]:flex-1 [&_button[data-testid=pick-date]]:h-8 [&_button[data-testid=pick-date]]:min-h-0 [&_button[data-testid=pick-date]]:justify-center [&_button[data-testid=pick-date]]:truncate [&_button[data-testid=pick-date]]:border-0 [&_button[data-testid=pick-date]]:px-1 [&_button[data-testid=pick-date]]:font-medium [&_button[data-testid=pick-date]]:shadow-none [&_button[data-testid=pick-date]_svg]:hidden">
         <button type="button" className={arrow} aria-label={previousLabel} onClick={onPrevious}>
           <ChevronLeftIcon className="size-4" />
         </button>

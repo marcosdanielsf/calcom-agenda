@@ -31,6 +31,10 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
   const search = useSearchParams();
   const preview = useSchedulePreview();
   const hasSchedules = availabilities.schedules.length > 0;
+  const [selectedId, setSelectedId] = useState<number>();
+  const selected = availabilities.schedules.find(({ id }) => id === selectedId)
+    ?? availabilities.schedules.find((item) => item.isDefault)
+    ?? availabilities.schedules[0];
   useEffect(() => {
     if (!preview) return;
     preview.current = availabilities.schedules.length
@@ -62,6 +66,17 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
   return (
     <>
       <nav aria-label={t("availability")} className="nexus-schedules mb-4 flex flex-wrap items-center gap-2">
+        {!showSchedules && availabilities.schedules.length > 1 && (
+          <select
+            aria-label={t("availability")}
+            className="border-default bg-default h-9 max-w-full rounded-lg border px-2 text-sm"
+            value={selected?.id}
+            onChange={(event) => setSelectedId(Number(event.target.value))}>
+            {availabilities.schedules.map(({ id, name }) => (
+              <option key={id} value={id}>{name}</option>
+            ))}
+          </select>
+        )}
         {hasSchedules && (
           <Button
             href={`/availability?${shell}${showSchedules ? "" : "&view=schedules"}`}
@@ -75,7 +90,7 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
         </Button>
       </nav>
       {hasSchedules && !showSchedules ? (
-        <DefaultAvailabilitySchedule />
+        <DefaultAvailabilitySchedule key={selected?.id} scheduleId={selected?.id} />
       ) : (
         <ScheduleList availabilities={availabilities} />
       )}

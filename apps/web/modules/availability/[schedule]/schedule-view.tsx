@@ -21,10 +21,10 @@ type PageProps = {
   travelSchedulesData: RouterOutputs["viewer"]["travelSchedules"]["get"];
 };
 
-export function DefaultAvailabilitySchedule() {
+export function DefaultAvailabilitySchedule({ scheduleId }: { scheduleId?: number } = {}) {
   const { t } = useLocale();
   const router = useRouter();
-  const schedule = trpc.viewer.availability.schedule.get.useQuery({});
+  const schedule = trpc.viewer.availability.schedule.get.useQuery({ scheduleId });
   const travelSchedules = trpc.viewer.travelSchedules.get.useQuery();
 
   if (schedule.data && !schedule.data.isManaged && travelSchedules.data !== undefined) {
