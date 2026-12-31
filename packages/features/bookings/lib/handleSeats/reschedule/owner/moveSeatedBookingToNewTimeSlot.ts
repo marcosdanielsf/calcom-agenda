@@ -122,6 +122,7 @@ const moveSeatedBookingToNewTimeSlot = async (
     await sendRescheduledEmailsAndSMS(
       {
         ...copyEvent,
+        uid: newBooking.uid,
         isWholeBookingChange: true,
         location:
           sharedSeatLocation(newBooking.location, newBooking.metadata) ??

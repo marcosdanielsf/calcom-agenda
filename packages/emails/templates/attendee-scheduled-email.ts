@@ -83,7 +83,8 @@ export default class AttendeeScheduledEmail extends BaseEmail {
         const data = seat?.data as { description?: string; responses?: Record<string, unknown> } | null;
         event.title = booking.eventType?.title ?? event.type;
         event.description = booking.eventType?.description;
-        event.location = sharedSeatLocation(booking.location, booking.metadata, data?.responses);
+        event.location = sharedSeatLocation(booking.location, booking.metadata, data?.responses) ??
+          (event.isWholeBookingChange ? event.location : null);
         event.attendeeSeatId = seat?.referenceUid;
         if (!event.hideCalendarNotes) {
           event.additionalNotes = data?.description;

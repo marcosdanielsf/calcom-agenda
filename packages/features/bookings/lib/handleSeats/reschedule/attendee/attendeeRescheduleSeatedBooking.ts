@@ -121,7 +121,11 @@ const attendeeRescheduleSeatedBooking = async (
       ? CalendarEventBuilder.fromEvent(evt).withVideoCallDataFromReferences(originalBookingReferences).build()
       : evt;
 
-    await sendRescheduledSeatEmailAndSMS(evtWithVideoCallData, seatAttendee as Person, eventType.metadata);
+    await sendRescheduledSeatEmailAndSMS(
+      { ...evtWithVideoCallData, uid: rescheduleSeatedBookingObject.uid },
+      seatAttendee as Person,
+      eventType.metadata
+    );
 
     return null;
   }
