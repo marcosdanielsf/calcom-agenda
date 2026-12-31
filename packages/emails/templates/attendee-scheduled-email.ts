@@ -1,3 +1,5 @@
+import { seatOptionValue, sharedSeatLocation } from "@calcom/features/bookings/lib/get-booking";
+import prisma from "@calcom/prisma";
 import { getRichDescription } from "@calcom/lib/CalEventParser";
 import { getReplyToHeader } from "@calcom/lib/getReplyToHeader";
 import { TimeFormat } from "@calcom/lib/timeFormat";
@@ -14,6 +16,8 @@ export default class AttendeeScheduledEmail extends BaseEmail {
   showAttendees: boolean | undefined;
   t: TFunction;
 
+  private readonly seatFields?: CalendarEvent["userFieldsResponses"];
+
   constructor(calEvent: CalendarEvent, attendee: Person, showAttendees?: boolean | undefined) {
     super();
     let shouldShowAttendees: boolean;
@@ -25,15 +29,71 @@ export default class AttendeeScheduledEmail extends BaseEmail {
       shouldShowAttendees = true;
     }
 
-    if (!shouldShowAttendees && calEvent.seatsPerTimeSlot) {
-      this.calEvent = cloneDeep(calEvent);
-      this.calEvent.attendees = [attendee];
+    if (calEvent.seatsPerTimeSlot) {
+      // The same event can be reused for a whole class, including its first attendee's answers.
+      this.seatFields = calEvent.userFieldsResponses;
+      this.calEvent = {
+        ...calEvent,
+        title: calEvent.type,
+        location: null,
+        description: null,
+        cancellationReason: null,
+        rejectionReason: null,
+        rescheduledBy: undefined,
+        additionalNotes: null,
+        customInputs: null,
+        responses: null,
+        userFieldsResponses: null,
+        attendeeSeatId: undefined,
+        attendees: shouldShowAttendees
+          ? calEvent.attendees.map(({ bookingSeat: _seat, phoneNumber: _phone, ...person }) => person)
+          : [attendee],
+      };
     } else {
       this.calEvent = calEvent;
     }
     this.name = "SEND_BOOKING_CONFIRMATION";
     this.attendee = attendee;
     this.t = attendee.language.translate;
+  }
+
+  public async sendEmail() {
+    const event = this.calEvent;
+    if (event.seatsPerTimeSlot && event.uid) {
+      const booking = await prisma.booking.findUnique({
+        where: { uid: event.uid },
+        select: {
+          responses: true,
+          location: true,
+          eventType: { select: { locations: true, title: true, description: true } },
+          seatsReferences: {
+            where: { attendee: { email: this.attendee.email, booking: { uid: event.uid } } },
+            select: { referenceUid: true, data: true },
+            take: 2,
+          },
+        },
+      });
+      if (booking) {
+        const seat = booking.seatsReferences.length === 1 ? booking.seatsReferences[0] : null;
+        const data = seat?.data as { description?: string; responses?: Record<string, unknown> } | null;
+        event.title = booking.eventType?.title ?? event.type;
+        event.description = booking.eventType?.description;
+        event.location = seatOptionValue(data?.responses) ??
+          sharedSeatLocation(booking.location, booking.responses, booking.eventType?.locations);
+        event.attendeeSeatId = seat?.referenceUid;
+        if (!event.hideCalendarNotes) {
+          event.additionalNotes = data?.description;
+          event.userFieldsResponses = {};
+          for (const [key, field] of Object.entries(this.seatFields ?? {})) {
+            const answer = data?.responses?.[key];
+            if (!field.isHidden && answer !== undefined && field.value === answer) {
+              event.userFieldsResponses[key] = field;
+            }
+          }
+        }
+      }
+    }
+    return super.sendEmail();
   }
 
   protected async getNodeMailerPayload(): Promise<Record<string, unknown>> {

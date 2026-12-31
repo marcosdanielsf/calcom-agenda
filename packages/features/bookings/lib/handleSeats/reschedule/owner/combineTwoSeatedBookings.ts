@@ -136,6 +136,7 @@ const combineTwoSeatedBookings = async (
     await sendRescheduledEmailsAndSMS(
       {
         ...copyEvent,
+        uid: updatedNewBooking.uid,
         additionalNotes, // Resets back to the additionalNote input and not the override value
         cancellationReason: `$RCH$${rescheduleReason ? rescheduleReason : ""}`, // Removable code prefix to differentiate cancellation from rescheduling for email
       },

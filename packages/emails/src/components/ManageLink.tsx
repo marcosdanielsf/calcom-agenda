@@ -30,7 +30,9 @@ export function ManageLink(props: { calEvent: CalendarEvent; attendee: Person })
     attendeeSeatId: props.calEvent.attendeeSeatId,
   });
 
-  const isOriginalAttendee = props.attendee.email === props.calEvent.attendees[0]?.email;
+  const isOriginalAttendee = props.calEvent.seatsPerTimeSlot
+    ? !!props.calEvent.attendeeSeatId
+    : props.attendee.email === props.calEvent.attendees[0]?.email;
   const isOrganizer = props.calEvent.organizer.email === props.attendee.email;
   const hasCancelLink = Boolean(cancelLink) && !props.calEvent.disableCancelling;
   const hasRescheduleLink = Boolean(rescheduleLink) && !props.calEvent.disableRescheduling;
