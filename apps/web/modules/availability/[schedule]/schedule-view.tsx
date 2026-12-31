@@ -7,8 +7,10 @@ import { useLocale } from "@calcom/lib/hooks/useLocale";
 import type { RouterOutputs } from "@calcom/trpc/react";
 import { trpc } from "@calcom/trpc/react";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
+import { Button } from "@calcom/ui/components/button";
+import { SkeletonContainer, SkeletonText } from "@calcom/ui/components/skeleton";
 import { showToast } from "@calcom/ui/components/toast";
-import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
+import { useNexusShell, useNexusTheme } from "@calcom/web/modules/shell/NexusShell";
 import { revalidateAvailabilityList } from "app/(use-page-wrapper)/(main-nav)/availability/actions";
 import { revalidateSchedulePage } from "app/(use-page-wrapper)/availability/[schedule]/actions";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -18,6 +20,54 @@ type PageProps = {
   scheduleData: RouterOutputs["viewer"]["availability"]["schedule"]["get"];
   travelSchedulesData: RouterOutputs["viewer"]["travelSchedules"]["get"];
 };
+
+export function DefaultAvailabilitySchedule() {
+  const { t } = useLocale();
+  const router = useRouter();
+  const schedule = trpc.viewer.availability.schedule.get.useQuery({});
+  const travelSchedules = trpc.viewer.travelSchedules.get.useQuery();
+
+  if (schedule.data && !schedule.data.isManaged && travelSchedules.data !== undefined) {
+    return (
+      <AvailabilitySettingsWebWrapper
+        key={schedule.data.id}
+        scheduleData={schedule.data}
+        travelSchedulesData={travelSchedules.data}
+      />
+    );
+  }
+
+  if (schedule.isError || travelSchedules.isError || schedule.data?.isManaged || schedule.data === null) {
+    return (
+      <div className="rounded-md border border-subtle p-4">
+        <p className="mb-2 text-default text-sm" role="alert">
+          {t("something_went_wrong")}
+        </p>
+        <Button
+          type="button"
+          color="secondary"
+          size="sm"
+          onClick={() => {
+            router.refresh();
+            void schedule.refetch();
+            void travelSchedules.refetch();
+          }}>
+          {t("try_again")}
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <SkeletonContainer>
+      <div aria-busy="true" className="space-y-4 rounded-md border border-subtle p-4">
+        <SkeletonText className="h-6 w-1/3" />
+        <SkeletonText className="h-48 w-full" />
+        <SkeletonText className="h-6 w-1/4" />
+      </div>
+    </SkeletonContainer>
+  );
+}
 
 function PersonalCalendars({ scheduleId, isDefault }: { scheduleId: number; isDefault: boolean }) {
   const utils = trpc.useUtils();
@@ -99,12 +149,16 @@ export const AvailabilitySettingsWebWrapper = ({
   travelSchedulesData: travelSchedules,
 }: PageProps) => {
   const nexus = useNexusShell();
+  const theme = useNexusTheme();
   const searchParams = useSearchParams();
   const { t } = useLocale();
   const router = useRouter();
   const utils = trpc.useUtils();
   const me = useMeQuery();
   const fromEventType = searchParams?.get("fromEventType");
+  const scheduleList = nexus
+    ? `/availability?view=schedules&shell=nexus&theme=${theme ?? "light"}`
+    : "/availability";
   const scheduleId = schedule.id;
   const [version, setVersion] = useState(schedule.version);
   const { timeFormat } = me.data || { timeFormat: null };
@@ -157,6 +211,7 @@ export const AvailabilitySettingsWebWrapper = ({
         }
       }
       utils.viewer.availability.schedule.get.invalidate({ scheduleId: data.schedule.id });
+      void utils.viewer.availability.schedule.get.invalidate({}, { exact: true });
       revalidateSchedulePage(scheduleId);
       void me.refetch();
       void utils.viewer.availability.schedule.personalCalendars.invalidate();
@@ -192,9 +247,10 @@ export const AvailabilitySettingsWebWrapper = ({
       await Promise.allSettled([
         revalidateAvailabilityList(),
         me.refetch(),
+        utils.viewer.availability.schedule.get.invalidate({}, { exact: true }),
         utils.viewer.availability.schedule.personalCalendars.invalidate(),
       ]);
-      router.push("/availability");
+      router.push(scheduleList);
     },
   });
 
@@ -217,7 +273,7 @@ export const AvailabilitySettingsWebWrapper = ({
       enableOverrides={true}
       timeFormat={timeFormat}
       weekStart={me.data?.weekStart || "Sunday"}
-      backPath={fromEventType ? true : "/availability"}
+      backPath={fromEventType ? true : scheduleList}
       handleDelete={() => {
         scheduleId && deleteMutation.mutate({ scheduleId });
       }}

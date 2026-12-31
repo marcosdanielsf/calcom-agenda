@@ -12,12 +12,13 @@ import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 import { Button } from "@calcom/ui/components/button";
 import { EmptyScreen } from "@calcom/ui/components/empty-screen";
 import { showToast } from "@calcom/ui/components/toast";
+import { DefaultAvailabilitySchedule } from "@calcom/web/modules/availability/[schedule]/schedule-view";
 import { NewScheduleButton } from "@calcom/web/modules/schedules/components/NewScheduleButton";
-import { useNexusShell, useSchedulePreview } from "@calcom/web/modules/shell/NexusShell";
+import { useNexusShell, useNexusTheme, useSchedulePreview } from "@calcom/web/modules/shell/NexusShell";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { revalidateAvailabilityList } from "app/(use-page-wrapper)/(main-nav)/availability/actions";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 type AvailabilityListProps = {
@@ -26,12 +27,10 @@ type AvailabilityListProps = {
 export function AvailabilityList({ availabilities }: AvailabilityListProps) {
   const { t } = useLocale();
   const nexus = useNexusShell();
-  const { copyToClipboard } = useCopy();
-  const [bulkUpdateModal, setBulkUpdateModal] = useState(false);
-  const utils = trpc.useUtils();
-  const router = useRouter();
-  const { data: user, refetch: refetchMe } = useMeQuery();
+  const theme = useNexusTheme();
+  const search = useSearchParams();
   const preview = useSchedulePreview();
+  const hasSchedules = availabilities.schedules.length > 0;
   useEffect(() => {
     if (!preview) return;
     preview.current = availabilities.schedules.length
@@ -55,6 +54,43 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
         }
       : null;
   }, [preview, availabilities, t]);
+
+  if (!nexus) return <ScheduleList availabilities={availabilities} />;
+
+  const showSchedules = search?.get("view") === "schedules";
+  const shell = `shell=nexus&theme=${theme ?? "light"}`;
+  return (
+    <>
+      <nav aria-label={t("availability")} className="mb-4 flex flex-wrap items-center gap-2">
+        {hasSchedules && (
+          <Button
+            href={`/availability?${shell}${showSchedules ? "" : "&view=schedules"}`}
+            color="secondary"
+            size="sm">
+            {t(showSchedules ? "availability" : "manage_availability_schedules")}
+          </Button>
+        )}
+        <Button href={`/settings/my-account/general?${shell}`} color="secondary" size="sm">
+          {t("my_settings")}
+        </Button>
+      </nav>
+      {hasSchedules && !showSchedules ? (
+        <DefaultAvailabilitySchedule />
+      ) : (
+        <ScheduleList availabilities={availabilities} />
+      )}
+    </>
+  );
+}
+
+function ScheduleList({ availabilities }: AvailabilityListProps) {
+  const { t } = useLocale();
+  const nexus = useNexusShell();
+  const { copyToClipboard } = useCopy();
+  const [bulkUpdateModal, setBulkUpdateModal] = useState(false);
+  const utils = trpc.useUtils();
+  const router = useRouter();
+  const { data: user, refetch: refetchMe } = useMeQuery();
 
   const deleteMutation = trpc.viewer.availability.schedule.delete.useMutation({
     onMutate: async ({ scheduleId }) => {
@@ -86,6 +122,7 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
       await Promise.allSettled([
         revalidateAvailabilityList(),
         refetchMe(),
+        utils.viewer.availability.schedule.get.invalidate({}, { exact: true }),
         utils.viewer.availability.schedule.personalCalendars.invalidate(),
       ]);
       showToast(t("schedule_deleted_successfully"), "success");
@@ -98,6 +135,7 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
         revalidateAvailabilityList(),
         utils.viewer.availability.list.invalidate(),
         refetchMe(),
+        utils.viewer.availability.schedule.get.invalidate({}, { exact: true }),
         utils.viewer.availability.schedule.personalCalendars.invalidate(),
       ]);
       showToast(
@@ -261,7 +299,11 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
   );
 }
 
-export const AvailabilityCTA = () => {
+export const AvailabilityCTA = ({ hasSchedules = false }: { hasSchedules?: boolean }) => {
+  const nexus = useNexusShell();
+  const search = useSearchParams();
+  if (nexus && hasSchedules && search?.get("view") !== "schedules") return null;
+
   return (
     <div className="flex items-center gap-2">
       <NewScheduleButton />

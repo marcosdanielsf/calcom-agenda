@@ -189,13 +189,18 @@ export function NexusShellProvider({
       if (!route) return;
       const cached = schedules.current;
       setPreview(
-        event.data.dest === "availability" && cached && Date.now() - cached.savedAt < 60_000 ? cached : null
+        event.data.dest === "availability" &&
+          pathname !== route &&
+          cached &&
+          Date.now() - cached.savedAt < 60_000
+          ? cached
+          : null
       );
       routerRef.current.push(`${route}?shell=nexus&theme=${theme}`);
     };
     window.addEventListener("message", handleNavigateMessage);
     return () => window.removeEventListener("message", handleNavigateMessage);
-  }, [active, localThemeMessageOrigin, theme]);
+  }, [active, localThemeMessageOrigin, pathname, theme]);
 
   useEffect(() => {
     if (!active) schedules.current = null;

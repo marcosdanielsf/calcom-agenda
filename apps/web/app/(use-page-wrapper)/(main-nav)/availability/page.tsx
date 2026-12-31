@@ -56,7 +56,7 @@ const Page = async ({ searchParams: _searchParams }: PageProps) => {
     <ShellMainAppDir
       heading={t("availability")}
       subtitle={t("configure_availability")}
-      CTA={<AvailabilityCTA />}>
+      CTA={<AvailabilityCTA hasSchedules={availabilities.schedules.length > 0} />}>
       <AvailabilityList availabilities={availabilities ?? { schedules: [] }} />
     </ShellMainAppDir>
   );
