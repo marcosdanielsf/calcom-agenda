@@ -458,6 +458,25 @@ body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="
   & main:has(.nexus-event-catalog) { background: var(--cal-bg-emphasis); }
   & main > .max-w-full:has(.nexus-event-catalog) { background: var(--cal-bg); border-radius: 8px; margin: 16px; }
   & main:has([data-testid="general-submit-button"]) {
+    & .nexus-general-row {
+      display: grid;
+      grid-template-columns: 155px minmax(0, 266px);
+      gap: 20px;
+      padding-bottom: 20px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--cal-border);
+      & strong { font: 600 14px/21px var(--font-sans); color: var(--cal-text-subtle); }
+      & select {
+        background: var(--cal-bg);
+        color: var(--cal-text);
+        border: 1px solid var(--cal-border-emphasis);
+        padding: 0 12px;
+        border-radius: 6px;
+        height: 36px;
+        width: 100%;
+      }
+      @media (max-width: 620px) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    }
     & .mx-auto:has(form) { max-width: 100%; }
     & header:has(+ div [data-testid="general-submit-button"]) { padding: 18px; }
     & header :is(h1,h2,h3) { font: 500 16px/24px var(--font-sans); }
@@ -486,6 +505,7 @@ body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="
 .nexus-schedules a { min-height: 36px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--cal-border-emphasis); font-size: 14px; font-weight: 500; white-space: normal; }
 .nexus-schedules a:first-child { color: var(--agenda-accent); }
 .nexus-event-actions.nexus-event-actions {
+  margin-bottom: 16px;
   flex-flow: row wrap;
   justify-content: flex-start;
   gap: 8px;
@@ -493,9 +513,35 @@ body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="
   & > div:first-child > div { min-height: 36px; margin-bottom: 0; border-radius: 6px; }
   & :is(input, [data-testid="new-event-type"]) { min-height: 36px; font-size: 14px; border-radius: 6px; }
 }
+.nexus-calendar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  & [data-testid="personal-calendar-groups"] { display: contents; }
+  & [data-testid="personal-calendar-groups"] button { order: 2; }
+  & [data-testid="personal-calendar-groups"] label { margin: 0; max-width: 100%; }
+  & > select { width: 142px; }
+  & > select:last-child { width: 244px; }
+  @media (max-width: 600px) {
+    & > select, & > div > label { flex: 1 1 130px; min-width: 0; }
+  }
+}
+.nexus-calendar-menu.nexus-calendar-menu {
+  width: min(342px, calc(100vw - 32px));
+  max-height: var(--radix-dropdown-menu-content-available-height, 65vh);
+  overflow-y: auto;
+  padding: 6px;
+  & p, & [role="menuitem"] { padding: 8px 10px; font: 500 14px/20px var(--font-sans); }
+  & [role="menuitem"] { display: flex; align-items: flex-start; gap: 10px; white-space: normal; height: auto; }
+  & svg { flex: 0 0 18px; width: 18px; height: 18px; margin-top: 1px; }
+  & small { display: block; font-size: 13px; font-weight: 400; margin-top: 2px; }
+  & p, & small, & svg { color: var(--cal-text-subtle); }
+}
 .nexus-event-catalog {
   & > nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-  & > nav a, & [data-testid="personal-calendar-groups"] :is(select, button) {
+  & > nav a, & .nexus-calendar-filters > select, & [data-testid="personal-calendar-groups"] :is(select, button) {
     margin: 0;
     padding: 0 12px;
     border: 1px solid var(--cal-border-emphasis);
@@ -512,6 +558,15 @@ body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="
   & > nav a:is(:hover,[aria-current="page"]) { color: var(--agenda-accent); border-color: currentColor; }
   & [data-testid="personal-calendar-groups"] label { min-width: 0; }
   & .nexus-event-head { display: none; }
+  & [data-calendar-state] {
+    width: fit-content;
+    max-width: 100%;
+    padding: 4px 10px;
+    border-radius: 20px;
+    background: var(--cal-bg-emphasis);
+    font-size: 12px;
+  }
+  & [data-calendar-state="active"] { background: #ecfdf3; color: #067647; }
   & .nexus-event-row { min-height: 62px; padding: 10px 12px; gap: 8px; }
   & .nexus-event-row .relative.flex-1 { min-width: 0; padding-right: 4px; }
   & .nexus-event-row :is([data-testid^="event-type-title-"], [data-testid^="event-type-slug-"]) {
@@ -528,15 +583,23 @@ body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="
   & .nexus-event-group { max-width: 128px; min-width: 0; }
   & .nexus-event-group label { display: block; margin: 0; }
   & .nexus-event-group select { max-width: 100%; font-size: 13px; }
+  @media (width < 920px) {
+    & .nexus-event-row { flex-wrap: wrap; }
+    & .nexus-event-row dl { order: 5; display: flex; flex: 1 1 100%; flex-wrap: wrap; margin: 0; gap: 8px 14px; }
+    & .nexus-event-row dl > div { width: auto; max-width: 100%; }
+    & .nexus-event-row dl dd { overflow-wrap: anywhere; }
+  }
   @media (width >= 920px) {
     & .nexus-event-head { display: flex; align-items: center; gap: 8px; padding: 0 12px; min-height: 38px; color: var(--agenda-label); background: var(--cal-bg-muted); font: 600 14px/20px var(--font-sans); border-bottom: 1px solid var(--cal-border); }
     & .nexus-event-head > span:first-child { flex: 1; }
+    & .nexus-event-head > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    & .nexus-event-row dl dd { line-height: 18px; overflow-wrap: anywhere; }
     & .nexus-event-head > span:last-child, & .nexus-event-row > div:last-child { width: 205px; justify-content: flex-end; }
     & .nexus-event-head > span:last-child { text-align: center; }
     & .nexus-event-row dl { display: flex; gap: 8px; margin: 0; }
     & .nexus-event-row dl > div, & .nexus-event-head > span:not(:first-child,:last-child) { width: 90px; }
     & .nexus-event-row dl dt { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-    & .nexus-event-group, & .nexus-event-head > span:nth-child(5):not(:last-child) { width: 128px; }
+    & .nexus-event-group, & .nexus-event-head > span:nth-child(2):nth-last-child(6) { width: 128px; }
     & .nexus-event-group label { font-size: 0; line-height: 0; }
     & .nexus-event-group select { line-height: 20px; }
   }
@@ -573,3 +636,20 @@ body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="
   & footer { gap: 16px; padding: 16px 24px; }
   & footer button { height: 40px; min-width: 72px; font-size: 14px; }
 }
+
+/* A02 ECO39/40 · 2026-12-31 01:14 BRT: grade da lista, sem alterar cartões fora do Nexus. */
+.nexus-booking-list-cells { display: none; }
+@media (min-width: 768px) {
+  .nexus-booking-list-head, .nexus-booking-list-row { display: grid; align-items: center; width: 100%; min-width: min-content; gap: 0; }
+  .nexus-booking-list-head { min-height: 54px; color: var(--cal-text-subtle); font-size: 12px; font-weight: 500; }
+  .nexus-booking-list-head > *, .nexus-booking-list-cells > * { box-sizing: border-box; min-width: 0; padding: 12px 16px; }
+  .nexus-booking-list-cells { display: contents; }
+  .nexus-booking-list-row > :not(.nexus-booking-list-cells):not([data-nexus-time-cell="true"]):not(:last-child) { display: none; }
+  .nexus-booking-list-row > [data-nexus-time-cell="true"] { display: block; min-width: 0; padding-inline: 8px; overflow-wrap: anywhere; }
+  .nexus-booking-list-row > [data-nexus-time-cell="true"] > div { flex-wrap: wrap; }
+  .nexus-booking-list-row > [data-nexus-time-cell="false"] { display: none; }
+  .nexus-booking-list-row > :last-child { min-width: 0; max-width: 100%; padding: 12px; flex-wrap: wrap; }
+  .nexus-booking-list-cells > * { font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
+  .nexus-booking-list-cells p { margin: 0; }
+}
+@media (max-width: 767px) { .nexus-booking-table-header { display: none; } }

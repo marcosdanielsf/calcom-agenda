@@ -73,7 +73,7 @@ export function BookingList({
         table={table}
         testId={`${status}-bookings`}
         bodyTestId="bookings"
-        headerClassName="hidden"
+        headerClassName={nexus ? "nexus-booking-table-header" : "hidden"}
         isPending={isPending}
         totalRowCount={totalRowCount}
         variant="compact"

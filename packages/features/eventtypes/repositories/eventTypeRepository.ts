@@ -193,6 +193,7 @@ export class EventTypeRepository implements IEventTypesRepository {
       }
     }
     const select = {
+      updatedAt: true,
       ...eventTypeSelect,
       hashedLink: hashedLinkSelect,
       users: { select: userSelect },
@@ -443,6 +444,7 @@ export class EventTypeRepository implements IEventTypesRepository {
     } satisfies Prisma.UserSelect;
 
     const select = {
+      updatedAt: true,
       ...eventTypeSelect,
       hashedLink: hashedLinkSelect,
       users: { select: userSelect, take: 5 },

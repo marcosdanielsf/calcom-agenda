@@ -23,11 +23,18 @@ export function useBookingListColumns({
   handleBookingClick: (bookingUid: string) => void;
 }) {
   const { t } = useLocale();
-  const { columnVisibility } = useDataTable();
+  const { columnVisibility, offset } = useDataTable();
   const nexus = useNexusShell();
 
   return useMemo(() => {
     const columnHelper = createColumnHelper<RowData>();
+    const visibleFields = (["attendees", "status", "time", "calendar", "organizer"] as const)
+      .filter((key) => columnVisibility[key] !== false);
+    const gridTemplateColumns = [
+      "44px", "minmax(160px, 1fr)",
+      ...visibleFields.map((key) => key === "time" ? "minmax(150px, 1fr)" : "minmax(118px, 0.8fr)"),
+      "minmax(160px, 1fr)",
+    ].join(" ");
 
     return [
       columnHelper.accessor((row) => !isSeparatorRow(row) && row.booking.eventType.id, {
@@ -122,6 +129,14 @@ export function useBookingListColumns({
       }),
       columnHelper.display({
         id: "customView",
+        header: () => nexus ? (
+          <div className="nexus-booking-list-head" style={{ gridTemplateColumns }}>
+            <span>#</span>
+            <span>{t("title")}</span>
+            {visibleFields.map((key) => <span key={key}>{t(key)}</span>)}
+            <span>{t("actions")}</span>
+          </div>
+        ) : null,
         cell: (props) => {
           const row = props.row.original;
 
@@ -146,10 +161,12 @@ export function useBookingListColumns({
               {...(bookingsV3Enabled && { onClick: () => handleBookingClick(booking.uid) })}
               {...booking}
               nexusColumns={nexus ? columnVisibility : undefined}
+              nexusRowNumber={nexus ? offset + props.table.getRowModel().rows.slice(0, props.row.index + 1).filter(item => !isSeparatorRow(item.original)).length : undefined}
+              nexusGridTemplate={nexus ? gridTemplateColumns : undefined}
             />
           );
         },
       }),
     ];
-  }, [user, status, t, bookingsV3Enabled, handleBookingClick, nexus, columnVisibility]);
+  }, [user, status, t, bookingsV3Enabled, handleBookingClick, nexus, columnVisibility, offset]);
 }

@@ -12,6 +12,7 @@ export const NEXUS_THEME_COOKIE = "nexus_agenda_theme";
 const NEXUS_THEME_PARENT_ORIGIN = "https://nexus.socialfy.me";
 const routes = ["/event-types", "/bookings", "/availability", "/apps", "/settings"];
 const NexusShellContext = createContext(false);
+const NexusParentContext = createContext<string | null>(null);
 const NexusWeekStartContext = createContext<0 | 1 | 6 | null>(null);
 export const useNexusWeekStart = () => useContext(NexusWeekStartContext);
 type NexusTheme = "light" | "dark";
@@ -252,6 +253,7 @@ export function NexusShellProvider({
     (contactBookingOrigin === NEXUS_THEME_PARENT_ORIGIN || contactBookingOrigin === localThemeMessageOrigin);
   return (
     <NexusShellContext.Provider value={active}>
+      <NexusParentContext.Provider value={active ? localThemeMessageOrigin ?? NEXUS_THEME_PARENT_ORIGIN : null}>
       <NexusThemeContext.Provider value={active ? theme : null}>
         {active && <span hidden data-nexus-shell="true" data-nexus-theme={theme} />}
         <NexusContactBookingContext.Provider value={canRequestContactBooking ? contactBookingOrigin : null}>
@@ -270,11 +272,18 @@ export function NexusShellProvider({
           </NexusAppointmentContext.Provider>
         </NexusContactBookingContext.Provider>
       </NexusThemeContext.Provider>
+      </NexusParentContext.Provider>
     </NexusShellContext.Provider>
   );
 }
 
 export const useNexusShell = () => useContext(NexusShellContext);
+export function useNexusTeamCalendar() {
+  const origin = useContext(NexusParentContext);
+  return origin ? (kind: "round_robin" | "collective") => {
+    if (window.parent !== window) window.parent.postMessage({ type: "nexus:team-calendar", kind }, origin);
+  } : null;
+}
 export function useNexusAppointment() {
   const origin = useContext(NexusAppointmentContext);
   return origin ? () => window.parent.postMessage({ type: "nexus:appointment-open" }, origin) : null;

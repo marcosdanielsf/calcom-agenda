@@ -128,7 +128,7 @@ const ConditionalLink = ({
   );
 };
 
-function BookingListItem(booking: BookingItemProps & { nexusColumns?: Record<string, boolean> }) {
+function BookingListItem(booking: BookingItemProps & { nexusColumns?: Record<string, boolean>; nexusRowNumber?: number; nexusGridTemplate?: string }) {
   const fields = booking.nexusColumns;
   const nexusStatus = fields && nexusBookingStatusKey(booking);
   const parsedBooking = buildParsedBooking(booking);
@@ -291,8 +291,16 @@ function BookingListItem(booking: BookingItemProps & { nexusColumns?: Record<str
         isSelected &&
           "bg-cal-muted before:bg-brand-default rounded-r-md before:absolute before:left-0 before:top-0 before:h-full before:w-1"
       )}>
-      <div className="flex flex-col sm:flex-row">
-        <div className="sm:min-w-48 hidden align-top ltr:pl-3 rtl:pr-6 sm:table-cell">
+      <div className={classNames("flex flex-col sm:flex-row", fields && "nexus-booking-list-row")} style={fields ? { gridTemplateColumns: booking.nexusGridTemplate } : undefined}>
+        {fields && <div className="nexus-booking-list-cells">
+          <span data-testid="booking-row-number">{booking.nexusRowNumber}</span>
+          <div><ConditionalLink onClick={onClick} bookingLink={bookingLink} className="font-medium"><span className={isCancelled ? 'line-through' : ''}>{title}</span></ConditionalLink>{booking.description && <p className="truncate text-subtle" title={booking.description}>{booking.description}</p>}</div>
+          {fields.attendees !== false && <div><DisplayAttendees attendees={attendeeList} user={null} currentEmail={userEmail} bookingUid={booking.uid} isBookingInPast={isConfirmed && isBookingInPast} hideOrganizerEmail={booking.eventType?.hideOrganizerEmail} organizerEmail={booking.user?.email} eventTypeHosts={booking.eventType?.hosts} /></div>}
+          {fields.status !== false && <span data-nexus-column="status">{t(nexusStatus ?? (isConfirmed ? 'booking_confirmed' : 'awaiting_host'))}</span>}
+          {fields.calendar !== false && <span data-nexus-column="calendar">{booking.eventType?.title || '—'}</span>}
+          {fields.organizer !== false && <span data-nexus-column="organizer">{booking.user ? <FirstAttendee user={booking.user} currentEmail={userEmail} hideOrganizerEmail /> : '—'}</span>}
+        </div>}
+        <div data-nexus-time-cell={fields ? String(fields.time !== false) : undefined} style={fields ? { gridColumn: 3 + (fields.attendees !== false ? 1 : 0) + (fields.status !== false ? 1 : 0), gridRow: 1 } : undefined} className="sm:min-w-48 hidden align-top ltr:pl-3 rtl:pr-6 sm:table-cell">
           <div className="flex h-full items-center">
             {eventTypeColor && <div className="h-[70%] w-0.5" style={{ backgroundColor: eventTypeColor }} />}
             <ConditionalLink onClick={onClick} bookingLink={bookingLink} className="ml-3">

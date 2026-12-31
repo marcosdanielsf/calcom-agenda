@@ -11,6 +11,7 @@ import { DialogClose, DialogContent, DialogFooter } from "@calcom/ui/components/
 import { showToast } from "@calcom/ui/components/toast";
 import { isValidPhoneNumber } from "libphonenumber-js/max";
 import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { z } from "zod";
 import { useCreateEventType } from "~/event-types/hooks/useCreateEventType";
 
@@ -50,6 +51,7 @@ const locationFormSchema = z.array(
 );
 
 const querySchema = z.object({
+  preset: z.string().optional(),
   eventPage: z.string().optional(),
   teamId: z.union([z.string().transform((val) => +val), z.number()]).optional(),
   title: z.string().optional(),
@@ -69,7 +71,7 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
   const orgBranding = null;
 
   const {
-    data: { teamId, eventPage: pageSlug },
+    data: { teamId, eventPage: pageSlug, preset },
   } = useTypedQuery(querySchema);
 
   const teamProfile = profileOptions.find((profile) => profile.teamId === teamId);
@@ -102,17 +104,22 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
   };
 
   const { form, createMutation, isManagedEventType } = useCreateEventType(onSuccessMutation, onErrorMutation);
+  useEffect(() => {
+    if (preset === "personal" || preset === "manual") {
+      form.reset({ length: preset === "personal" ? 30 : 15 });
+    }
+  }, [form, preset]);
 
   const urlPrefix = WEBSITE_URL;
 
   return (
     <Dialog
       name="new"
-      clearQueryParamsOnClose={["eventPage", "type", "description", "title", "length", "slug", "locations"]}>
+      clearQueryParamsOnClose={["eventPage", "type", "description", "title", "length", "slug", "locations", "preset"]}>
       <DialogContent
         type="creation"
         enableOverflow
-        title={teamId ? t("add_new_team_event_type") : t("add_new_event_type")}
+        title={teamId ? t("add_new_team_event_type") : preset === "personal" ? t("agenda_private_booking") : preset === "manual" ? t("agenda_new_calendar") : t("add_new_event_type")}
         description={t("new_event_type_to_book_description")}>
         {teamId ? null : (
           <CreateEventTypeForm

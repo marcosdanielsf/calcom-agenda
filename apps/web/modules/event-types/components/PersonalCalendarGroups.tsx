@@ -48,18 +48,18 @@ export function PersonalCalendarGroups({
   return (
     <div className="mb-4 flex flex-wrap items-center gap-2" data-testid="personal-calendar-groups">
       <label className="text-sm text-default">
-        <span className="mr-2">{t(teamId ? "agenda_team_groups" : "agenda_personal_groups")}</span>
+        <span className="sr-only">{t(teamId ? "agenda_team_groups" : "agenda_personal_groups")}</span>
         <select
           aria-label={t(teamId ? "agenda_team_groups" : "agenda_personal_groups")}
           value={filter}
           disabled={pending || query.isError}
           className="rounded-md border border-default bg-default px-3 py-2 text-sm text-default"
           onChange={(event) => onFilterChange(event.target.value)}>
-          <option value="all">{t("agenda_group_all")}</option>
-          <option value="ungrouped">{t("agenda_group_ungrouped")}</option>
+          <option value="all">{t("agenda_column_group")}: {t("agenda_group_all")}</option>
+          <option value="ungrouped">{t("agenda_column_group")}: {t("agenda_group_ungrouped")}</option>
           {groups.map((group) => (
             <option key={group.id} value={group.id}>
-              {group.name}
+              {t("agenda_column_group")}: {group.name}
             </option>
           ))}
         </select>
