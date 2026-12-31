@@ -560,7 +560,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
         .expect(400);
 
       expect(response.body.error.message).toEqual(
-        `Booking with uid=${createdSeatedBooking.uid} is a seated booking which means you have to provide seatUid in the request body to specify which seat specifically you want to reschedule. First, fetch the booking using the GET /v2/bookings/{uid} endpoint and then within the attendees array you will find the seatUid of the booking you want to reschedule. Second, provide the seatUid in the request body to specify which seat specifically you want to reschedule using the POST /v2/bookings/{uid}/reschedule endpoint.`
+        `Booking with uid=${createdSeatedBooking.uid} requires the seatUid returned when the seat was booked. Provide it in the reschedule request.`
       );
     });
 
@@ -662,7 +662,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
 
       const firstRescheduleBody: RescheduleSeatedBookingInput_2024_08_13 = {
         start: new Date(Date.UTC(2030, 0, 10, 11, 0, 0)).toISOString(),
-        seatUid: testBooking.attendees[0].seatUid,
+        seatUid: testBooking.seatUid,
       };
 
       const firstRescheduleResponse = await request(app.getHttpServer())
@@ -685,7 +685,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
 
       const secondRescheduleBody: RescheduleSeatedBookingInput_2024_08_13 = {
         start: new Date(Date.UTC(2030, 0, 10, 12, 0, 0)).toISOString(),
-        seatUid: testBooking.attendees[0].seatUid,
+        seatUid: testBooking.seatUid,
       };
 
       const secondRescheduleResponse = await request(app.getHttpServer())
@@ -708,7 +708,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
 
       const thirdRescheduleBody: RescheduleSeatedBookingInput_2024_08_13 = {
         start: new Date(Date.UTC(2030, 0, 10, 13, 0, 0)).toISOString(),
-        seatUid: testBooking.attendees[0].seatUid,
+        seatUid: testBooking.seatUid,
       };
 
       const thirdRescheduleResponse = await request(app.getHttpServer())

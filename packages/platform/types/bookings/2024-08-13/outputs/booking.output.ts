@@ -58,10 +58,14 @@ export class BookingAttendee {
 }
 
 export class SeatedAttendee extends BookingAttendee {
-  @ApiProperty({ type: String, example: "3be561a9-31f1-4b8e-aefc-9d9a085f0dd1" })
+  @ApiPropertyOptional({
+    type: String,
+    description: "Only available for the requested seat or an authorized manager.",
+  })
+  @IsOptional()
   @IsString()
   @Expose()
-  seatUid!: string;
+  seatUid?: string;
 
   @ApiProperty({
     type: Object,
