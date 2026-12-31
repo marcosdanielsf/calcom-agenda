@@ -84,6 +84,7 @@ export async function getBookingToDelete(id: number | undefined, uid: string | u
           currency: true,
           length: true,
           seatsPerTimeSlot: true,
+          locations: true,
           disableCancelling: true,
           requiresCancellationReason: true,
           bookingFields: true,

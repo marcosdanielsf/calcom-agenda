@@ -1851,6 +1851,8 @@ export class BookingRepository implements IBookingRepository {
             customReplyToEmail: true,
             bookingFields: true,
             metadata: true,
+            seatsPerTimeSlot: true,
+            locations: true,
             team: {
               select: {
                 id: true,
@@ -1861,6 +1863,7 @@ export class BookingRepository implements IBookingRepository {
           },
         },
         location: true,
+        metadata: true,
         attendees: true,
         references: true,
         customInputs: true,

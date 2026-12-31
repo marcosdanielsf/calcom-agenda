@@ -5,6 +5,7 @@ import {
 } from "@calcom/app-store/delegationCredential";
 import dayjs from "@calcom/dayjs";
 import { sendRequestRescheduleEmailAndSMS } from "@calcom/emails/email-manager";
+import { seatSafeLocation } from "@calcom/features/bookings/lib/get-booking";
 import { getCalEventResponses } from "@calcom/features/bookings/lib/getCalEventResponses";
 import { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import { deleteMeeting } from "@calcom/features/conferencing/lib/videoClient";
@@ -148,7 +149,9 @@ export const requestRescheduleHandler = async ({ ctx, input, source }: RequestRe
 
   const director = new CalendarEventDirector();
   director.setBuilder(builder);
-  director.setExistingBooking(bookingToReschedule);
+  // The attendee notice below is not filtered by its template.
+  const location = await seatSafeLocation(bookingToReschedule);
+  director.setExistingBooking({ ...bookingToReschedule, location });
   if (cancellationReason) {
     director.setCancellationReason(cancellationReason);
   }
@@ -234,7 +237,7 @@ export const requestRescheduleHandler = async ({ ctx, input, source }: RequestRe
       tAttendees
     ),
     uid: bookingToReschedule.uid,
-    location: bookingToReschedule.location,
+    location,
     destinationCalendar: bookingToReschedule.destinationCalendar,
     cancellationReason: [tAttendees("please_reschedule"), cancellationReason]
     .filter(Boolean)
