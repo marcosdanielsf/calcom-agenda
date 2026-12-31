@@ -73,7 +73,11 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
   const services = useMemo<ServiceOption[]>(
     () =>
       (eventTypesQuery.data ?? [])
-        .filter((eventType) => !eventType.team || eventType.gridCollective || eventType.gridHosts.length > 0)
+        .filter(
+          (eventType) =>
+            !eventType.bookingPaused &&
+            (!eventType.team || eventType.gridCollective || eventType.gridHosts.length > 0)
+        )
         .map((eventType) => ({
           value: eventType.id,
           label: eventType.gridCollective

@@ -50,13 +50,15 @@ export async function gridRoundRobinsFor(userId: number, eventTypeId?: number) {
 
 export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
   const userId = ctx.user.id;
-  const query = Prisma.sql`SELECT "public"."EventType"."id", "public"."EventType"."teamId", "public"."EventType"."title", "public"."EventType"."slug", "public"."EventType"."length", "public"."EventType"."recurringEvent", "j1"."name" as "teamName", "u"."username" as "username"
+  const query = Prisma.sql`SELECT "public"."EventType"."id", "public"."EventType"."teamId", "public"."EventType"."title", "public"."EventType"."slug", "public"."EventType"."length", "public"."EventType"."recurringEvent", "j1"."name" as "teamName", "u"."username" as "username",
+      COALESCE("public"."EventType"."metadata"->>'nexusBookingPaused' = 'true', false) AS "bookingPaused"
     FROM "public"."EventType"
     LEFT JOIN "public"."Team" AS "j1" ON ("j1"."id") = ("public"."EventType"."teamId")
     LEFT JOIN "public"."users" AS "u" ON ("u"."id") = ("public"."EventType"."userId")
     WHERE "public"."EventType"."userId" = ${userId}
     UNION
-    SELECT "public"."EventType"."id", "public"."EventType"."teamId", "public"."EventType"."title", "public"."EventType"."slug", "public"."EventType"."length", "public"."EventType"."recurringEvent", "j1"."name" as "teamName", "u"."username" as "username"
+    SELECT "public"."EventType"."id", "public"."EventType"."teamId", "public"."EventType"."title", "public"."EventType"."slug", "public"."EventType"."length", "public"."EventType"."recurringEvent", "j1"."name" as "teamName", "u"."username" as "username",
+      COALESCE("public"."EventType"."metadata"->>'nexusBookingPaused' = 'true', false) AS "bookingPaused"
     FROM "public"."EventType"
     INNER JOIN "public"."Team" AS "j1" ON ("j1"."id") = ("public"."EventType"."teamId")
     INNER JOIN "public"."Membership" AS "t2" ON "t2"."teamId" = "j1"."id"
@@ -72,6 +74,7 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
         slug: string;
         length: number;
         recurringEvent: Prisma.JsonValue;
+        bookingPaused: boolean;
         teamName: string | null;
         username: string | null;
       }[]
@@ -88,6 +91,7 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
     title: row.title,
     slug: row.slug,
     length: row.length,
+    bookingPaused: row.bookingPaused,
     recurringEvent: gridCollectiveIds.has(row.id) ? null : parseRecurringEvent(row.recurringEvent),
     gridCollective: gridCollectiveIds.has(row.id),
     username: row.teamId ? null : row.username,
