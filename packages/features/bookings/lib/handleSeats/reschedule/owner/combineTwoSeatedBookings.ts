@@ -137,6 +137,7 @@ const combineTwoSeatedBookings = async (
       {
         ...copyEvent,
         uid: updatedNewBooking.uid,
+        isWholeBookingChange: true,
         additionalNotes, // Resets back to the additionalNote input and not the override value
         cancellationReason: `$RCH$${rescheduleReason ? rescheduleReason : ""}`, // Removable code prefix to differentiate cancellation from rescheduling for email
       },

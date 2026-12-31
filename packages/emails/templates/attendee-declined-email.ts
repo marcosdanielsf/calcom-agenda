@@ -5,6 +5,11 @@ import renderEmail from "../src/renderEmail";
 import AttendeeScheduledEmail from "./attendee-scheduled-email";
 
 export default class AttendeeDeclinedEmail extends AttendeeScheduledEmail {
+  constructor(calEvent: CalendarEvent, attendee: Person, showAttendees?: boolean) {
+    super(calEvent, attendee, showAttendees);
+    if (calEvent.seatsPerTimeSlot) this.calEvent.rejectionReason = calEvent.rejectionReason;
+  }
+
   protected async getNodeMailerPayload(): Promise<Record<string, unknown>> {
     return {
       to: `${this.attendee.name} <${this.attendee.email}>`,
@@ -17,7 +22,9 @@ export default class AttendeeDeclinedEmail extends AttendeeScheduledEmail {
       html: await this.getHtml(this.calEvent, this.attendee),
       text: this.getTextBody(
         this.calEvent.recurringEvent?.count ? "event_request_declined_recurring" : "event_request_declined"
-      ),
+      ) + (this.calEvent.seatsPerTimeSlot && this.calEvent.rejectionReason
+        ? `\n\n${this.t("rejection_reason")}:\n${this.calEvent.rejectionReason}`
+        : ""),
     };
   }
 

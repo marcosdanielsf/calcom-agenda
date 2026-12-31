@@ -18,11 +18,13 @@ async function updateBooking({
   startTime,
   endTime,
   cancellationReason,
+  metadata,
 }: {
   bookingId: number;
   startTime: string;
   endTime: string;
   cancellationReason: string;
+  metadata: Booking["metadata"];
 }): Promise<Booking & { appsStatus?: AppsStatus[] }> {
   const booking = await prisma.booking.update({
     where: {
@@ -32,6 +34,10 @@ async function updateBooking({
       startTime,
       endTime,
       cancellationReason,
+      metadata: {
+        ...(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {}),
+        nexusSeatReasonSource: "booking",
+      },
     },
     include: {
       user: true,
@@ -66,6 +72,7 @@ const moveSeatedBookingToNewTimeSlot = async (
     startTime: evt.startTime,
     endTime: evt.endTime,
     cancellationReason: rescheduleReason,
+    metadata: rescheduleSeatedBookingObject.originalRescheduledBooking?.metadata ?? null,
   });
 
   evt = CalendarEventBuilder.fromEvent(evt)
@@ -115,6 +122,7 @@ const moveSeatedBookingToNewTimeSlot = async (
     await sendRescheduledEmailsAndSMS(
       {
         ...copyEvent,
+        isWholeBookingChange: true,
         location:
           sharedSeatLocation(newBooking.location, newBooking.metadata) ??
           (rescheduleSeatedBookingObject.responses?.location?.optionValue ? null : copyEvent.location),

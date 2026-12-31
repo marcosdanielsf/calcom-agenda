@@ -766,7 +766,10 @@ async function handler(
   delete requestMetadata.nexusPaymentUnplacedReason;
   delete requestMetadata.nexusRequestedByOperator;
   delete requestMetadata.nexusProcessing;
-  if (eventType.seatsPerTimeSlot) delete requestMetadata.nexusSeatLocationSource;
+  if (eventType.seatsPerTimeSlot) {
+    delete requestMetadata.nexusSeatLocationSource;
+    delete requestMetadata.nexusSeatReasonSource;
+  }
   delete requestMetadata.nexusCollectiveRoster;
   delete requestMetadata.nexusPublicCollectiveRequest;
   delete requestMetadata.nexusPublicCollectivePage;

@@ -206,6 +206,9 @@ export function sharedSeatMetadata(metadata: unknown) {
 
 export function sharedSeatFields(
   booking: {
+    cancellationReason?: string | null;
+    rejectionReason?: string | null;
+    status?: string;
     location?: string | null;
     responses?: Prisma.JsonValue;
     metadata?: unknown;
@@ -221,11 +224,17 @@ export function sharedSeatFields(
     responses: {},
     customInputs: null,
     smsReminderNumber: null,
-    cancellationReason: null,
-    rejectionReason: null,
+    cancellationReason: sharedSeatReason(booking),
+    rejectionReason: booking.status === "REJECTED" ? booking.rejectionReason ?? null : null,
     cancelledBy: null,
     rescheduledBy: null,
   };
+}
+
+export function sharedSeatReason(booking: { metadata?: unknown; cancellationReason?: string | null }) {
+  const metadata = booking.metadata;
+  if (!metadata || typeof metadata !== "object" || !("nexusSeatReasonSource" in metadata)) return null;
+  return metadata.nexusSeatReasonSource === "booking" ? booking.cancellationReason ?? null : null;
 }
 
 export const handleSeatsEventTypeOnBooking = async (

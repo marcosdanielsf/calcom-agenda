@@ -11,7 +11,7 @@ import { plainToClass } from "class-transformer";
 import { DateTime } from "luxon";
 import { z } from "zod";
 
-import { bookingMetadataSchema, seatVisibility, sharedSeatLocation } from "@calcom/platform-libraries";
+import { bookingMetadataSchema, seatVisibility, sharedSeatLocation, sharedSeatReason } from "@calcom/platform-libraries";
 import {
   GetRecurringSeatedBookingOutput_2024_08_13,
   RecurringBookingOutput_2024_08_13,
@@ -100,7 +100,7 @@ function visibleSeats(booking: DatabaseBooking, canManage: boolean, seatUid?: st
     ...booking,
     title: booking.eventType?.title ?? "",
     description: null,
-    cancellationReason: null,
+    cancellationReason: sharedSeatReason(booking) ?? (booking.status === "REJECTED" ? booking.rejectionReason : null),
     rescheduledBy: null,
     location: sharedSeatLocation(booking.location, booking.metadata, answers),
     attendees: booking.attendees

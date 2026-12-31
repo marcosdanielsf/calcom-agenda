@@ -352,6 +352,8 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
   ));
   if (!input.ownerGuard) await notifyCancellation();
 
+  const seated = !!bookingToDelete.eventType?.seatsPerTimeSlot;
+  const bookingMetadata = bookingToDelete.metadata;
   let updatedBookings: {
     id: number;
     uid: string;
@@ -384,7 +386,7 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
       },
       data: {
         status: BookingStatus.CANCELLED,
-        cancellationReason: cancellationReason,
+        cancellationReason: seated && seatReferenceUid ? null : cancellationReason,
         cancelledBy: cancelledBy,
       },
     });
@@ -419,6 +421,14 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
         status: BookingStatus.CANCELLED,
         cancellationReason: cancellationReason,
         cancelledBy: cancelledBy,
+        ...(seated && {
+          metadata: {
+            ...(bookingMetadata && typeof bookingMetadata === "object" && !Array.isArray(bookingMetadata)
+              ? bookingMetadata
+              : {}),
+            nexusSeatReasonSource: seatReferenceUid ? "seat" : "booking",
+          },
+        }),
         // Assume that canceling the booking is the last action
         iCalSequence: evt.iCalSequence || 100,
       },
@@ -537,7 +547,7 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
     // TODO: if emails fail try to requeue them
     if (!platformClientId || (platformClientId && arePlatformEmailsEnabled))
       await sendCancelledEmailsAndSMS(
-        evt,
+        seated ? { ...evt, isWholeBookingChange: !seatReferenceUid } : evt,
         { eventName: bookingToDelete?.eventType?.eventName },
         bookingToDelete?.eventType?.metadata as EventTypeMetadata
       );

@@ -37,7 +37,7 @@ export default class AttendeeScheduledEmail extends BaseEmail {
         title: calEvent.type,
         location: null,
         description: null,
-        cancellationReason: null,
+        cancellationReason: calEvent.isWholeBookingChange ? calEvent.cancellationReason : null,
         rejectionReason: null,
         rescheduledBy: undefined,
         additionalNotes: null,
