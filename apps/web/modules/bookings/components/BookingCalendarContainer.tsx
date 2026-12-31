@@ -329,6 +329,7 @@ function BookingCalendarInner({
       </div>
       <NewBookingSheet
         start={newBookingStart}
+        onBlock={blockQuery.data?.canCreate && personal ? openBlock : undefined}
         contact={contact}
         onClose={() => {
           setNewBookingStart(null);
