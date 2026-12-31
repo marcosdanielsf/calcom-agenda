@@ -33,9 +33,10 @@ type SubmenuItem = {
 
 interface Props {
   shortLabel?: boolean;
+  placeholder?: string;
 }
 
-export function FilterSegmentSelect({ shortLabel }: Props = {}) {
+export function FilterSegmentSelect({ shortLabel, placeholder }: Props = {}) {
   const { t } = useLocale();
   const { segments, selectedSegment, setSegmentId, isSegmentEnabled, clearAll, tableIdentifier } =
     useDataTable();
@@ -138,7 +139,7 @@ export function FilterSegmentSelect({ shortLabel }: Props = {}) {
             StartIcon="list-filter"
             EndIcon={open ? "chevron-up" : "chevron-down"}
             data-testid="filter-segment-select">
-            {selectedSegment?.name || (shortLabel ? t("saved") : t("saved_filters"))}
+            {selectedSegment?.name || placeholder || (shortLabel ? t("saved") : t("saved_filters"))}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuPortal>

@@ -23,7 +23,7 @@ export function useBookingListData({
   userTimeZone,
 }: {
   data?: BookingsGetOutput;
-  status: BookingListingStatus;
+  status: BookingListingStatus | "all";
   descending?: boolean;
   userTimeZone?: string;
 }) {

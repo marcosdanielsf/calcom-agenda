@@ -3,7 +3,7 @@ import { useMemo } from "react";
 
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 
-export function useBookingStatusTab() {
+export function useBookingStatusTab(nexus = false) {
   const { t } = useLocale();
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -44,13 +44,22 @@ export function useBookingStatusTab() {
       },
     ];
 
-    return baseTabConfigs.map((tabConfig) => ({
+    const tabs = baseTabConfigs.map((tabConfig) => ({
       value: tabConfig.value,
       label: t(tabConfig.label),
       dataTestId: tabConfig.dataTestId,
       href: queryString ? `${tabConfig.path}?${queryString}` : tabConfig.path,
     }));
-  }, [searchParams, t]);
+    if (nexus) {
+      tabs.push({
+        value: "all",
+        label: t("all"),
+        dataTestId: "booking-all",
+        href: "",
+      });
+    }
+    return tabs;
+  }, [searchParams, t, nexus]);
 
   const currentTab = useMemo(() => {
     const pathMatch = pathname?.match(/\/bookings\/(\w+)/);

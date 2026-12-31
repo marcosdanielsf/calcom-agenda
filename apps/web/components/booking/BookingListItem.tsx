@@ -41,6 +41,7 @@ import { showToast } from "@calcom/ui/components/toast";
 import { Tooltip } from "@calcom/ui/components/tooltip";
 import assignmentReasonBadgeTitleMap from "@lib/booking/assignmentReasonBadgeTitleMap";
 import { buildBookingLink } from "../../modules/bookings/lib/buildBookingLink";
+import { nexusBookingStatusKey } from "../../modules/bookings/lib/validStatuses";
 import { useBookingDetailsSheetStore } from "../../modules/bookings/store/bookingDetailsSheetStore";
 import type { BookingAttendee } from "../../modules/bookings/types";
 import { WrongAssignmentDialog } from "../dialog/WrongAssignmentDialog";
@@ -129,6 +130,7 @@ const ConditionalLink = ({
 
 function BookingListItem(booking: BookingItemProps & { nexusColumns?: Record<string, boolean> }) {
   const fields = booking.nexusColumns;
+  const nexusStatus = fields && nexusBookingStatusKey(booking);
   const parsedBooking = buildParsedBooking(booking);
   const itemRef = useRef<HTMLDivElement>(null);
 
@@ -422,15 +424,7 @@ function BookingListItem(booking: BookingItemProps & { nexusColumns?: Record<str
                 <div className="text-subtle flex flex-wrap gap-x-3 text-sm">
                   {fields.status !== false && (
                     <span data-testid="booking-row-status">
-                      {isConfirmed
-                        ? t("booking_confirmed")
-                        : isCancelled
-                          ? t("cancelled")
-                          : isRejected
-                            ? t("rejected")
-                            : isPending
-                              ? t("unconfirmed")
-                              : t("awaiting_host")}
+                      {t(nexusStatus ?? (isConfirmed ? "booking_confirmed" : "awaiting_host"))}
                     </span>
                   )}
                   {fields.calendar !== false && booking.eventType?.title && (

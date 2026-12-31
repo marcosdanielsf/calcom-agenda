@@ -7,9 +7,16 @@ import {
 import { useDataTable } from "~/data-table/hooks/useDataTable";
 import { useFilterValue } from "~/data-table/hooks/useFilterValue";
 import type { CalendarKind } from "../components/PersonalTimeBlocks";
+import { validStatuses } from "../lib/validStatuses";
 
 export function useBookingFilters() {
   const { updateFilter, removeFilter } = useDataTable();
+  // Store the tab with the saved list. A clean URL must not turn "All" back into "Upcoming".
+  const tab = useFilterValue("agendaListTab", ZMultiSelectFilterValue)?.data[0];
+  const listTab = tab === "all" ? "all" : validStatuses.find((value) => value === tab);
+  function setListTab(value: string) {
+    updateFilter("agendaListTab", { type: ColumnFilterType.MULTI_SELECT, data: [value] });
+  }
   const category = useFilterValue("agendaCategory", ZMultiSelectFilterValue)?.data[0];
   const isService = category === "services";
   function setService(value: boolean) {
@@ -31,6 +38,8 @@ export function useBookingFilters() {
   const bookingUid = useFilterValue("bookingUid", ZTextFilterValue)?.data?.operand as string | undefined;
 
   return {
+    listTab,
+    setListTab,
     isService,
     setService,
     kind,
@@ -44,5 +53,5 @@ export function useBookingFilters() {
     attendeeName,
     attendeeEmail,
     bookingUid,
-  };
+  } as const;
 }

@@ -19,6 +19,7 @@ const descriptionByStatus: Record<BookingListingStatus, string> = {
 
 type BookingListViewProps = {
   status: BookingListingStatus;
+  showAll?: boolean;
   table: ReactTable<RowData>;
   isPending: boolean;
   totalRowCount?: number;
@@ -28,6 +29,7 @@ type BookingListViewProps = {
 
 export function BookingList({
   status,
+  showAll,
   table,
   isPending,
   totalRowCount,
@@ -98,7 +100,9 @@ export function BookingList({
             <div className="flex items-center justify-center pt-2 xl:pt-0">
               <EmptyScreen
                 Icon="calendar"
-                headline={t("no_status_bookings_yet", { status: t(status).toLowerCase() })}
+                headline={
+                  showAll ? t("no_results") : t("no_status_bookings_yet", { status: t(status).toLowerCase() })
+                }
                 description={t("no_status_bookings_yet_description", {
                   status: t(status).toLowerCase(),
                   description: t(descriptionByStatus[status]),

@@ -25,6 +25,7 @@ import { useDisplayedFilterCount } from "~/data-table/hooks/useDisplayedFilterCo
 import { useNexusShell } from "~/shell/NexusShell";
 import { getZonedRangeWindow } from "../lib/calendarRange";
 import { nextSlotFrom } from "../lib/newBooking";
+import { validStatuses } from "../lib/validStatuses";
 import {
   BookingDetailsSheetStoreProvider,
   useBookingDetailsSheetStore,
@@ -187,7 +188,9 @@ function BookingListInner({
   const [showFilters, setShowFilters] = useState(true);
   const nexus = useNexusShell();
   const [panelOpen, setPanelOpen] = useState(false);
-  const { kind, setKind } = useBookingFilters();
+  const { kind, setKind, listTab, setListTab } = useBookingFilters();
+  const { currentTab: routeTab, tabOptions } = useBookingStatusTab(nexus);
+  const currentTab = nexus && listTab ? listTab : routeTab;
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
 
   // Handle auto-selection for list view
@@ -218,7 +221,7 @@ function BookingListInner({
 
   const finalData = useBookingListData({
     data,
-    status,
+    status: currentTab === "all" ? "all" : status,
     descending: sortStart === "desc",
     userTimeZone: user?.timeZone,
   });
@@ -227,13 +230,14 @@ function BookingListInner({
     canReadOthersBookings: permissions.canReadOthersBookings,
   });
 
-  const displayedFilterCount = useDisplayedFilterCount({ columnIdsToHide: ["agendaKind", "agendaCategory"] });
+  const displayedFilterCount = useDisplayedFilterCount({
+    columnIdsToHide: ["agendaKind", "agendaCategory", "agendaListTab"],
+  });
   const { clearAll } = useDataTable();
   const clearSearch = () => {
     setSearch("");
     applySearch("");
   };
-  const { currentTab, tabOptions } = useBookingStatusTab();
 
   useEffect(() => {
     if (displayedFilterCount === 0) {
@@ -274,6 +278,10 @@ function BookingListInner({
               onValueChange={(value) => {
                 if (!value) return;
                 const selectedTab = tabOptions.find((tab) => tab.value === value);
+                if (nexus && selectedTab) {
+                  setListTab(selectedTab.value);
+                  return;
+                }
                 if (selectedTab?.href) {
                   router.push(selectedTab.href);
                 }
@@ -342,7 +350,7 @@ function BookingListInner({
 
           <div className="hidden grow md:block" />
 
-          <DataTableSegment.Select />
+          <DataTableSegment.Select placeholder={nexus ? t("agenda_smart_lists") : undefined} />
           <DataTableSegment.SaveButton />
           <Button
             color="primary"
@@ -381,7 +389,7 @@ function BookingListInner({
           </Button>
         </div>
       )}
-      {status === "upcoming" && !isEmpty && kind !== "blocks" && (
+      {status === "upcoming" && currentTab !== "all" && !isEmpty && kind !== "blocks" && (
         <WipeMyCalActionButton className="mt-4" bookingStatus={status} bookingsEmpty={isEmpty} />
       )}
       <div
@@ -399,6 +407,7 @@ function BookingListInner({
           {(!nexus || kind !== "blocks") && (
             <BookingList
               status={status}
+              showAll={currentTab === "all"}
               table={table}
               isPending={isPending}
               totalRowCount={totalRowCount}
@@ -444,8 +453,6 @@ export function BookingListContainer(props: BookingListContainerProps) {
   const [search, setSearch] = useState(searchTerm);
   useEffect(() => setSearch(searchTerm), [searchTerm]);
   const savedStartSort = sorting.find((item) => item.id === "startTime");
-  let sortStart: "asc" | "desc" = props.status === "past" || props.status === "cancelled" ? "desc" : "asc";
-  if (savedStartSort) sortStart = savedStartSort.desc ? "desc" : "asc";
   const {
     eventTypeIds,
     teamIds,
@@ -456,7 +463,13 @@ export function BookingListContainer(props: BookingListContainerProps) {
     bookingUid,
     kind,
     isService,
+    listTab,
   } = useBookingFilters();
+  const selected = nexus && listTab ? listTab : props.status;
+  const showAll = selected === "all";
+  const status = selected === "all" ? "upcoming" : selected;
+  let sortStart: "asc" | "desc" = status === "past" || status === "cancelled" ? "desc" : "asc";
+  if (savedStartSort) sortStart = savedStartSort.desc ? "desc" : "asc";
 
   // Build query input once - shared between query and prefetching
   const queryInput = useMemo(
@@ -464,7 +477,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
       limit,
       offset,
       filters: {
-        statuses: [props.status],
+        statuses: showAll ? [...validStatuses] : [status],
         nexusResponsibleOnly: nexus || undefined,
         nexusService: nexus ? isService : undefined,
         eventTypeIds,
@@ -486,7 +499,8 @@ export function BookingListContainer(props: BookingListContainerProps) {
     [
       limit,
       offset,
-      props.status,
+      status,
+      showAll,
       nexus,
       isService,
       eventTypeIds,
@@ -527,6 +541,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
     <BookingDetailsSheetStoreProvider bookings={bookings}>
       <BookingListInner
         {...props}
+        status={status}
         data={query.data}
         isPending={query.isPending}
         hasError={!!query.error}
