@@ -7,6 +7,7 @@ import { getTranslation } from "@calcom/i18n/server";
 import prisma from "@calcom/prisma";
 import type { Person, CalendarEvent } from "@calcom/types/Calendar";
 
+import { moveClassSeat } from "../../../handleNewBooking/createBooking";
 import { findBookingQuery } from "../../../handleNewBooking/findBookingQuery";
 import lastAttendeeDeleteBooking from "../../lib/lastAttendeeDeleteBooking";
 import type { RescheduleSeatedBookingObject, SeatAttendee, NewTimeSlotBooking } from "../../types";
@@ -26,8 +27,32 @@ const attendeeRescheduleSeatedBooking = async (
   // Set attendeeSeatId so that reschedule/cancel links in emails use seatUid instead of bookingUid
   evt.attendeeSeatId = bookingSeat?.referenceUid;
 
-  // Update the original calendar event by removing the attendee that is rescheduling
-  if (originalBookingEvt && originalRescheduledBooking) {
+  const move = rescheduleSeatedBookingObject.classMove;
+  if (move) {
+    const source = originalRescheduledBooking;
+    const syncSource = async () => {
+      if (!source?.references.length) return;
+      const remaining = await prisma.attendee.findMany({
+        where: { bookingId: source.id },
+        select: { email: true, name: true, timeZone: true },
+      });
+      if (!(await lastAttendeeDeleteBooking(source, remaining, originalBookingEvt))) {
+        await eventManager.updateCalendarAttendees(originalBookingEvt, source);
+      }
+    };
+    if (!newTimeSlotBooking) {
+      // The first-seat writer creates the destination and moves the seat in one transaction.
+      move.afterCommit = async (createdEvent) => {
+        await syncSource();
+        if (!rescheduleSeatedBookingObject.noEmail) {
+          await sendRescheduledSeatEmailAndSMS(createdEvent, seatAttendee as Person, eventType.metadata);
+        }
+      };
+      return null;
+    }
+    await prisma.$transaction((tx) => moveClassSeat(tx, move, newTimeSlotBooking.id));
+    await syncSource();
+  } else if (originalBookingEvt && originalRescheduledBooking) {
     // Event would probably be deleted so we first check than instead of updating references
     const filteredAttendees = originalRescheduledBooking?.attendees.filter((attendee) => {
       return attendee.email !== bookerEmail;
@@ -67,7 +92,7 @@ const attendeeRescheduleSeatedBooking = async (
 
   // Need to change the new seat reference and attendee record to remove it from the old booking and add it to the new booking
   // https://stackoverflow.com/questions/4980963/database-insert-new-rows-or-update-existing-ones
-  if (seatAttendee?.id && bookingSeat?.id) {
+  if (!move && seatAttendee?.id && bookingSeat?.id) {
     await prisma.$transaction([
       prisma.attendee.update({
         where: {
@@ -106,7 +131,7 @@ const attendeeRescheduleSeatedBooking = async (
     ? CalendarEventBuilder.fromEvent(copyEvent).withVideoCallDataFromReferences(newTimeSlotBooking.references).build()
     : copyEvent;
 
-  await sendRescheduledSeatEmailAndSMS(
+  if (!rescheduleSeatedBookingObject.noEmail) await sendRescheduledSeatEmailAndSMS(
     copyEventWithVideoCallData,
     seatAttendee as Person,
     eventType.metadata
@@ -114,7 +139,7 @@ const attendeeRescheduleSeatedBooking = async (
   const filteredAttendees = originalRescheduledBooking?.attendees.filter((attendee) => {
     return attendee.email !== bookerEmail;
   });
-  await lastAttendeeDeleteBooking(originalRescheduledBooking, filteredAttendees, originalBookingEvt);
+  if (!move) await lastAttendeeDeleteBooking(originalRescheduledBooking, filteredAttendees, originalBookingEvt);
 
   const foundBooking = await findBookingQuery(newTimeSlotBooking.id);
 

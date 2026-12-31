@@ -674,13 +674,29 @@ async function handler(
     ? await getOriginalRescheduledBooking(rescheduleUid, !!eventType.seatsPerTimeSlot)
     : null;
 
-  // Never release the original seat or emit notices for a disabled transfer.
+  // A class transfer requires a seat link, never just the group link.
   const sourceCalendar = originalRescheduledBooking?.eventType;
   const sourceMetadata = sourceCalendar?.metadata;
   const fromClass = sourceMetadata && typeof sourceMetadata === "object" &&
     !Array.isArray(sourceMetadata) && sourceMetadata.nexusClass === true;
+  const toClass = eventType.metadata && "nexusClass" in eventType.metadata && eventType.metadata.nexusClass === true;
+  const classMove: Parameters<typeof handleSeats>[0]["classMove"] =
+    fromClass && toClass && bookingSeat && sourceCalendar?.id === eventType.id &&
+    sourceCalendar.seatsPerTimeSlot && eventType.seatsPerTimeSlot &&
+    bookingSeat.attendee.email.toLowerCase() === bookerEmail.toLowerCase()
+      ? {
+          referenceUid: bookingSeat.referenceUid,
+          sourceId: bookingSeat.bookingId,
+          attendeeId: bookingSeat.attendeeId,
+          eventTypeId: sourceCalendar.id,
+          email: bookerEmail,
+          startTime: new Date(reqBody.start),
+          endTime: new Date(reqBody.end),
+          afterCommit: undefined,
+        }
+      : undefined;
   if (rescheduleUid && (
-    fromClass || (eventType.metadata && "nexusClass" in eventType.metadata && eventType.metadata.nexusClass === true) ||
+    ((fromClass || toClass) && !classMove) ||
     (eventType.seatsPerTimeSlot && eventType.disableRescheduling) ||
     (sourceCalendar?.seatsPerTimeSlot && sourceCalendar.disableRescheduling)
   )) {
@@ -784,6 +800,11 @@ async function handler(
     : forceUnconfirmed
       ? false
       : confirmationFlags.isConfirmedByDefault || (isOwnerBooking && !(paymentAppData.price > 0));
+
+  if (classMove && (!isConfirmedByDefault || paymentAppData.price > 0 || originalRescheduledBooking?.paid ||
+    isInternalSeries || reqBody.recurringEventId || isDryRun)) {
+    throw new HttpError({ statusCode: 403, message: "rescheduling_is_disabled" });
+  }
 
   // Series recovery is scoped to its own recurringEventId by the caller.
   if (
@@ -1766,6 +1787,7 @@ async function handler(
   // For seats, if the booking already exists then we want to add the new attendee to the existing booking
   const joinSeatGroup = async (retry = false) => {
     const newBooking = await handleSeats({
+      classMove,
       rescheduleUid,
       reqBookingUid: retry ? undefined : reqBody.bookingUid,
       eventType,
@@ -1829,6 +1851,10 @@ async function handler(
   if (eventType.seatsPerTimeSlot) {
     const joined = await joinSeatGroup();
     if (joined) return joined;
+    // A disappearing destination skipped the availability check and cannot be recreated here.
+    if (classMove && (!isFirstSeat || !classMove.afterCommit)) {
+      throw new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
+    }
     // Rescheduling logic for the original seated event was handled in handleSeats
     // We want to use new booking logic for the new time slot
     originalRescheduledBooking = null;
@@ -1902,7 +1928,8 @@ async function handler(
       }
       const firstSeat = eventType.seatsPerTimeSlot
         ? {
-            referenceUid: uuid(),
+            referenceUid: classMove?.referenceUid ?? uuid(),
+            move: classMove,
             email: bookingData.responses.email,
             phoneNumber: bookingData.responses.attendeePhoneNumber,
             data: { description: additionalNotes, responses },
@@ -1986,6 +2013,7 @@ async function handler(
       }
 
       if (firstSeat) evt.attendeeSeatId = firstSeat.referenceUid;
+      if (classMove?.afterCommit) await classMove.afterCommit(evt);
     } else {
       const { booking: dryRunBooking, troubleshooterData: _troubleshooterData } = buildDryRunBooking({
         eventTypeId,

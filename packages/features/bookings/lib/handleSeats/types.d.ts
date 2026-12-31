@@ -24,6 +24,9 @@ export type Invitee = {
 }[];
 
 export type NewSeatedBookingObject = {
+  classMove?: Parameters<typeof import("../handleNewBooking/createBooking").moveClassSeat>[1] & {
+    afterCommit?: (event: CalendarEvent) => Promise<void>;
+  };
   rescheduleUid: string | undefined;
   reqBookingUid: string | undefined;
   eventType: NewBookingEventType;

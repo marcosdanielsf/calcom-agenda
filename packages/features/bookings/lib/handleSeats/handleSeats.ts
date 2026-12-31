@@ -42,16 +42,16 @@ const handleSeats = async (
 
   const seatedBooking: SeatedBooking | null = await prisma.booking.findFirst({
     where: {
-      OR: [
-        {
-          uid: rescheduleUid || reqBookingUid,
-        },
-
-        {
-          eventTypeId: eventType.id,
-          startTime: new Date(evt.startTime),
-        },
-      ],
+      OR: newSeatedBookingObject.classMove
+        ? [{ id: newSeatedBookingObject.classMove.sourceId }]
+        : [
+            ...(rescheduleUid || reqBookingUid
+              ? [{ uid: rescheduleUid || reqBookingUid, ...(!rescheduleUid && {
+                  eventTypeId: eventType.id, startTime: new Date(evt.startTime),
+                }) }]
+              : []),
+            { eventTypeId: eventType.id, startTime: new Date(evt.startTime) },
+          ],
       status: BookingStatus.ACCEPTED,
     },
     select: {

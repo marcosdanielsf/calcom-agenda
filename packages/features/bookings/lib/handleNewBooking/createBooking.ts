@@ -23,7 +23,74 @@ type ReqBodyWithEnd = TgetBookingDataSchema & { end: string };
 // Another request created the first seat while this request was checking availability.
 export class SeatGroupAlreadyCreated extends Error {}
 
+type ClassMove = {
+  referenceUid: string;
+  sourceId: number;
+  attendeeId: number;
+  eventTypeId: number;
+  email: string;
+  startTime: Date;
+  endTime: Date;
+};
+
+export async function moveClassSeat(tx: Prisma.TransactionClient, move: ClassMove, targetId: number) {
+  const conflict = () => new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
+  if (move.sourceId === targetId) throw conflict();
+
+  // All transfers lock the two groups in the same order, including opposite transfers.
+  const [calendar] = await tx.$queryRaw<{ capacity: number; owner: number }[]>`
+    SELECT "seatsPerTimeSlot" AS capacity, "userId" AS owner FROM "EventType"
+    WHERE id = ${move.eventTypeId} AND "teamId" IS NULL AND "seatsPerTimeSlot" >= 2
+      AND "disableRescheduling" = false AND metadata->>'nexusClass' = 'true'
+      AND metadata->>'nexusBookingPaused' IS DISTINCT FROM 'true'
+    FOR SHARE`;
+  if (!calendar) throw conflict();
+  await tx.$queryRaw`SELECT id FROM "Booking"
+    WHERE id IN (${move.sourceId}, ${targetId}) ORDER BY id FOR UPDATE`;
+  const groups = await tx.booking.findMany({
+    where: {
+      id: { in: [move.sourceId, targetId] },
+      userId: calendar.owner,
+      eventTypeId: move.eventTypeId,
+      status: BookingStatus.ACCEPTED,
+      paid: false,
+      recurringEventId: null,
+    },
+    select: { id: true, startTime: true, endTime: true, attendees: {
+      select: { id: true, email: true, bookingSeat: { select: { bookingId: true, referenceUid: true } } },
+    } },
+  });
+  const source = groups.find(({ id }) => id === move.sourceId);
+  const target = groups.find(({ id }) => id === targetId);
+  const person = source?.attendees.find(({ id }) => id === move.attendeeId);
+  if (!source || !target || !person || person.bookingSeat?.referenceUid !== move.referenceUid ||
+      person.bookingSeat.bookingId !== source.id || person.email.toLowerCase() !== move.email.toLowerCase() ||
+      +target.startTime !== +move.startTime || +target.endTime !== +move.endTime ||
+      target.attendees.some(({ email }) => email.toLowerCase() === person.email.toLowerCase())) throw conflict();
+  if (target.attendees.length >= calendar.capacity) {
+    throw new HttpError({ statusCode: 409, message: ErrorCode.BookingSeatsFull });
+  }
+  const moved = await tx.bookingSeat.updateMany({
+    where: { referenceUid: move.referenceUid, attendeeId: person.id, bookingId: source.id },
+    data: { bookingId: target.id },
+  });
+  if (moved.count !== 1) throw conflict();
+  await tx.attendee.update({
+    where: { id: person.id, bookingId: source.id },
+    data: { bookingId: target.id, noShow: false },
+    select: { id: true },
+  });
+  if (source.attendees.length === 1) {
+    await tx.booking.update({
+      where: { id: source.id },
+      data: { status: BookingStatus.CANCELLED },
+      select: { id: true },
+    });
+  }
+}
+
 type FirstSeat = {
+  move?: ClassMove;
   referenceUid: string;
   email: string;
   phoneNumber?: string | null;
@@ -214,6 +281,15 @@ async function saveBooking(
         if (group) throw new SeatGroupAlreadyCreated();
       }
 
+      if (firstSeat?.move) {
+        const booking = await tx.booking.create({
+          ...createBookingObj,
+          data: { ...newBookingData, attendees: undefined },
+        });
+        await moveClassSeat(tx, firstSeat.move, booking.id);
+        booking.attendees = await tx.attendee.findMany({ where: { bookingId: booking.id } });
+        return { ...booking, userUuid: booking.user?.uuid ?? null };
+      }
       const booking = await tx.booking.create(createBookingObj);
       if (firstSeat) {
         const attendee = booking.attendees.find((person) =>
