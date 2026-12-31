@@ -3,6 +3,7 @@ import { getLocationByType, OrganizerDefaultConferencingAppType } from "@calcom/
 import { getAppFromSlug } from "@calcom/app-store/utils";
 import { sendLocationChangeEmailsAndSMS } from "@calcom/emails/email-manager";
 import EventManager from "@calcom/features/bookings/lib/EventManager";
+import { editedSeatLocationMetadata } from "@calcom/features/bookings/lib/get-booking";
 import { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import { CredentialRepository } from "@calcom/features/credentials/repositories/CredentialRepository";
 import { CredentialAccessService } from "@calcom/features/credentials/services/CredentialAccessService";
@@ -91,7 +92,7 @@ async function updateBookingLocationInDb({
   const isSeatedEvent = !!evt.seatsPerTimeSlot;
   const bookingMetadataUpdate = {
     videoCallUrl: getVideoCallUrlFromCalEvent(evt),
-    ...(isSeatedEvent && { nexusSeatLocationSource: "booking" }),
+    ...editedSeatLocationMetadata(evt.seatsPerTimeSlot),
   };
   const referencesToCreate = references.map((reference) => {
     const { credentialId, ...restReference } = reference;

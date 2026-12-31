@@ -1,5 +1,5 @@
 import type { BookingWithUserAndEventDetails, CalendarEvent } from "@calcom/platform-libraries";
-import { BookingReferenceRepository, updateEvent } from "@calcom/platform-libraries";
+import { BookingReferenceRepository, editedSeatLocationMetadata, updateEvent } from "@calcom/platform-libraries";
 import { createMeeting, FAKE_DAILY_CREDENTIAL } from "@calcom/platform-libraries/conferencing";
 import type { Integration_2024_08_13 } from "@calcom/platform-types";
 import type {
@@ -8,7 +8,7 @@ import type {
   GetSeatedBookingOutput_2024_08_13,
   RecurringBookingOutput_2024_08_13,
 } from "@calcom/platform-types/bookings/2024-08-13/outputs/booking.output";
-import type { Booking, Prisma } from "@calcom/prisma/client";
+import type { Prisma } from "@calcom/prisma/client";
 import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { BookingsRepository_2024_08_13 } from "@/platform/bookings/2024-08-13/repositories/bookings.repository";
 import { BookingLocationCalendarSyncService_2024_08_13 } from "@/platform/bookings/2024-08-13/services/booking-location-calendar-sync.service";
@@ -28,8 +28,8 @@ export type BookingLocationResponse =
   | GetRecurringSeatedBookingOutput_2024_08_13[];
 
 export type BookingForLocationUpdate = Pick<
-  Booking,
-  "id" | "uid" | "userId" | "eventTypeId" | "location" | "responses" | "metadata"
+  BookingWithUserAndEventDetails,
+  "id" | "uid" | "userId" | "eventTypeId" | "eventType" | "location" | "responses" | "metadata"
 >;
 
 type BookingWithRequiredUser = Omit<BookingWithUserAndEventDetails, "user"> & {
@@ -298,7 +298,7 @@ export class BookingLocationIntegrationService_2024_08_13 {
 
     const bookingLocation = meetingUrl || ctx.internalLocation;
 
-    const updatedMetadata = this.buildUpdatedMetadata(ctx.existingBooking.metadata, meetingUrl);
+    const updatedMetadata = this.buildUpdatedMetadata(ctx.existingBooking, meetingUrl);
 
     const updatedBooking = await this.bookingsRepository.updateBooking(ctx.existingBooking.uid, {
       location: bookingLocation,
@@ -316,7 +316,7 @@ export class BookingLocationIntegrationService_2024_08_13 {
     bookingLocation: string,
     evt: CalendarEvent
   ): Promise<BookingLocationResponse> {
-    const updatedMetadata = this.buildUpdatedMetadata(ctx.existingBooking.metadata, videoCallUrl);
+    const updatedMetadata = this.buildUpdatedMetadata(ctx.existingBooking, videoCallUrl);
 
     const bookingFieldsLocation = this.inputService.transformLocation(ctx.inputLocation);
     const responses = (ctx.existingBooking.responses || {}) as Record<string, unknown>;
@@ -334,11 +334,12 @@ export class BookingLocationIntegrationService_2024_08_13 {
   }
 
   private buildUpdatedMetadata(
-    existingMetadata: unknown,
+    booking: BookingForLocationUpdate,
     videoCallUrl: string | undefined
   ): Record<string, unknown> {
     return {
-      ...((existingMetadata || {}) as Record<string, unknown>),
+      ...((booking.metadata || {}) as Record<string, unknown>),
+      ...editedSeatLocationMetadata(booking.eventType?.seatsPerTimeSlot),
       videoCallUrl,
     };
   }

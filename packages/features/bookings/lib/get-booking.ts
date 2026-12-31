@@ -130,6 +130,10 @@ export function seatOptionValue(responses: unknown) {
     : null;
 }
 
+export function editedSeatLocationMetadata(seatsPerTimeSlot?: number | null): Record<string, string> {
+  return seatsPerTimeSlot ? { nexusSeatLocationSource: "booking" } : {};
+}
+
 export function hasSeatLocationSource(metadata: unknown): metadata is { nexusSeatLocationSource: unknown } {
   return !!metadata && typeof metadata === "object" && "nexusSeatLocationSource" in metadata;
 }
