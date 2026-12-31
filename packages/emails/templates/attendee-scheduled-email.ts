@@ -63,9 +63,9 @@ export default class AttendeeScheduledEmail extends BaseEmail {
       const booking = await prisma.booking.findUnique({
         where: { uid: event.uid },
         select: {
-          responses: true,
+          metadata: true,
           location: true,
-          eventType: { select: { locations: true, title: true, description: true } },
+          eventType: { select: { title: true, description: true } },
           seatsReferences: {
             where: { attendee: { email: this.attendee.email, booking: { uid: event.uid } } },
             select: { referenceUid: true, data: true },
@@ -79,7 +79,7 @@ export default class AttendeeScheduledEmail extends BaseEmail {
         event.title = booking.eventType?.title ?? event.type;
         event.description = booking.eventType?.description;
         event.location = seatOptionValue(data?.responses) ??
-          sharedSeatLocation(booking.location, booking.responses, booking.eventType?.locations);
+          sharedSeatLocation(booking.location, booking.metadata);
         event.attendeeSeatId = seat?.referenceUid;
         if (!event.hideCalendarNotes) {
           event.additionalNotes = data?.description;

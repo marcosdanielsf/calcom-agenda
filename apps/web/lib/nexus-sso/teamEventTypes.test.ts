@@ -146,10 +146,10 @@ describe("service collective calendar", () => {
   it("seat privacy preserves a host phone and restores only the current seat location", async () => {
     const { sharedSeatLocation } = await import("@calcom/features/bookings/lib/get-booking");
     const phone = "+12025550101";
-    expect(sharedSeatLocation(phone, null)).toBe(phone);
+    expect(sharedSeatLocation(phone, null)).toBeNull();
     expect(sharedSeatLocation("Rua A", { location: { optionValue: "Rua A" } })).toBeNull();
-    expect(sharedSeatLocation(phone, null, [{ type: "phone" }])).toBeNull();
-    expect(sharedSeatLocation(phone, null, [{ type: "userPhone", hostPhoneNumber: phone }])).toBe(phone);
+    expect(sharedSeatLocation(phone, { nexusSeatLocationSource: "seat" })).toBeNull();
+    expect(sharedSeatLocation(phone, { nexusSeatLocationSource: "booking" })).toBe(phone);
     const { handleSeatsEventTypeOnBooking } = await import("../booking");
     db.bookingSeat.findFirst.mockResolvedValue({
       attendee: { email: "b@example.test" },

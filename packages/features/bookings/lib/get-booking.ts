@@ -130,25 +130,10 @@ export function seatOptionValue(responses: unknown) {
     : null;
 }
 
-export function sharedSeatLocation(location: string | null, responses: unknown, locations?: unknown, metadata?: unknown) {
-  if (!location) return null;
-  if (metadata && typeof metadata === "object" && "nexusSeatLocationSource" in metadata) {
-    return metadata.nexusSeatLocationSource === "booking" ? location : null;
-  }
-  // Seated bookings can store responses only on BookingSeat. Prefer an explicit host setting.
-  if (Array.isArray(locations)) {
-    if (
-      locations.some((item) =>
-        [item?.hostPhoneNumber, item?.address, item?.link, item?.type].includes(location)
-      )
-    ) {
-      return location;
-    }
-    if (locations.some((item) => ["attendeeInPerson", "phone", "somewhereElse"].includes(item?.type))) {
-      return null;
-    }
-  }
-  return seatOptionValue(responses) === location ? null : location;
+export function sharedSeatLocation(location: string | null, metadata: unknown) {
+  // An old booking may still contain the first seat's address after that seat has left.
+  return metadata && typeof metadata === "object" && "nexusSeatLocationSource" in metadata &&
+    metadata.nexusSeatLocationSource === "booking" ? location : null;
 }
 
 export async function managedSeatEventIds(client: PrismaClient, userId: number, eventIds?: number[]) {
@@ -228,7 +213,7 @@ export function sharedSeatFields(
   return {
     location:
       seatOptionValue(ownResponses) ??
-      sharedSeatLocation(booking.location ?? null, booking.responses, booking.eventType?.locations, booking.metadata),
+      sharedSeatLocation(booking.location ?? null, booking.metadata),
     title: booking.eventType?.title ?? "",
     metadata: sharedSeatMetadata(booking.metadata),
     description: null,
@@ -338,7 +323,7 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
   // If no booking is found via the uid, it's probably a booking seat
   // that its being rescheduled, which we query next.
   let isSeatHost = false;
-  let seatLocations: Prisma.JsonValue | undefined;
+  let seatMetadata: Prisma.JsonValue | undefined;
   let bookingSeatData: {
     description?: string;
     responses: Prisma.JsonValue;
@@ -356,7 +341,8 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
             uid: true,
             userId: true,
             eventTypeId: true,
-            eventType: { select: { locations: true, hosts: { select: { userId: true } } } },
+            metadata: true,
+            eventType: { select: { hosts: { select: { userId: true } } } },
           },
         },
       },
@@ -366,7 +352,7 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
         description?: string;
         responses: Prisma.JsonValue;
       };
-      seatLocations = bookingSeat.booking.eventType?.locations;
+      seatMetadata = bookingSeat.booking.metadata;
       bookingSeatReferenceUid = bookingSeat.id;
       rescheduleUid = bookingSeat.booking.uid;
       isSeatHost =
@@ -408,7 +394,7 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
       booking.customInputs = null;
       booking.location =
         seatOptionValue(bookingSeatData?.responses) ??
-        sharedSeatLocation(booking.location, booking.responses, seatLocations);
+        sharedSeatLocation(booking.location, seatMetadata);
     }
     booking.description = bookingSeatData?.description ?? null;
     booking.responses = bookingResponsesDbSchema.parse(bookingSeatData?.responses ?? {});

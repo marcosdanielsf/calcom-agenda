@@ -1219,7 +1219,7 @@ export class BookingsService_2024_08_13 {
         responses: responses as Prisma.JsonObject,
         metadata: booking.metadata as Prisma.JsonObject | null,
         location: limited
-          ? seatOptionValue(answers) ?? sharedSeatLocation(booking.location, booking.responses, eventType.locations)
+          ? seatOptionValue(answers) ?? sharedSeatLocation(booking.location, booking.metadata)
           : booking.location,
       },
       eventType: {
