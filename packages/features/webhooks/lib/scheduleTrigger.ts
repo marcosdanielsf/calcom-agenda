@@ -1,6 +1,7 @@
 import { v4 } from "uuid";
 
 import { DailyLocationType, getHumanReadableLocationValue } from "@calcom/app-store/locations";
+import { seatSafeLocation } from "@calcom/features/bookings/lib/get-booking";
 import { selectOOOEntries } from "@calcom/app-store/zapier/api/subscriptions/listOOOEntries";
 import dayjs from "@calcom/dayjs";
 import { getCalEventResponses } from "@calcom/features/bookings/lib/getCalEventResponses";
@@ -236,6 +237,8 @@ export async function listBookings(
             length: true,
             bookingFields: true,
             team: true,
+            seatsPerTimeSlot: true,
+            locations: true,
           },
         },
         attendees: {
@@ -252,7 +255,7 @@ export async function listBookings(
     }
     const t = await getTranslation(bookings[0].user?.locale ?? "en", "common");
 
-    const updatedBookings = bookings.map((booking) => {
+    const updatedBookings = await Promise.all(bookings.map(async (booking) => {
       const parsedMetadata = bookingMetadataSchema.safeParse(booking.metadata || {});
       return {
         ...booking,
@@ -260,12 +263,12 @@ export async function listBookings(
           bookingFields: booking.eventType?.bookingFields ?? null,
           booking,
         }),
-        location: getHumanReadableLocationValue(booking.location || "", t),
+        location: getHumanReadableLocationValue((await seatSafeLocation(booking)) || "", t),
         metadata: {
           videoCallUrl: parsedMetadata.success ? parsedMetadata.data?.videoCallUrl : undefined,
         },
       };
-    });
+    }));
 
     return updatedBookings;
   } catch (err) {
