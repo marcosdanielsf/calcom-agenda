@@ -95,7 +95,7 @@ function BookingCalendarInner({
   const { range, setRange, anchor, setAnchor, window: rangeWindow, userWeekStart } = calendarRange;
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
   const [contact, setContact] = useState<BookingContact | undefined>();
-  const { kind, setKind, includesPersonal } = useBookingFilters(nexus ? "appointments" : "all");
+  const { kind, setKind, includesPersonal } = useBookingFilters();
   const [editing, setEditing] = useState<{ owner: number; value: Date | Block } | null>(null);
   const blockQuery = usePersonalTimeBlocks(
     nexus ? user?.id : undefined,
@@ -190,8 +190,6 @@ function BookingCalendarInner({
           onPrevious={goToPrevious}
           onNext={goToNext}
           onToday={goToToday}
-          kind={kind}
-          setKind={setKind}
           filtersOpen={filtersOpen}
           toggleFilters={() => setFiltersOpen(!filtersOpen)}
           bookingsV3Enabled={bookingsV3Enabled}
@@ -360,7 +358,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
   const nexus = useNexusShell();
   const { canReadOthersBookings } = props.permissions;
   const account = useMeQuery().data;
-  const { userIds, eventTypeIds, teamIds, kind } = useBookingFilters(nexus ? "appointments" : "all");
+  const { userIds, eventTypeIds, teamIds, kind, isService } = useBookingFilters();
   const blocksOnly = nexus && kind === "blocks";
   const calendarRange = useCalendarRange();
   const timezone = account?.timeZone || "UTC";
@@ -380,6 +378,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
       filters: {
         statuses: nexus && calendarRange.range === "month" ? MONTH_STATUSES : STATUSES,
         nexusResponsibleOnly: nexus || undefined,
+        nexusService: nexus ? isService : undefined,
         userIds: nexus || canReadOthersBookings ? userIds : undefined,
         eventTypeIds,
         teamIds: nexus || allowedFilterIds.includes("teamId") ? teamIds : undefined,

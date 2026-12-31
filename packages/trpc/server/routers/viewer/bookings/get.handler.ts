@@ -395,6 +395,17 @@ export async function getBookings({
         THEN to_jsonb("Booking")->>'nexusArchivedBy' IS DISTINCT FROM ${String(user.id)} ELSE TRUE END`
     );
 
+    // Apply the category to each authorized branch before counting and paginating.
+    if (filters.nexusResponsibleOnly && filters.nexusService !== undefined) {
+      const isService = sql<boolean>`EXISTS (
+        SELECT 1 FROM "EventType" AS et
+        WHERE et.id = "Booking"."eventTypeId"
+          AND (NULLIF(et.metadata->>'nexusServiceId', '') IS NOT NULL
+            OR NULLIF(et.metadata->>'nexusCollectiveServiceId', '') IS NOT NULL)
+      )`;
+      fullQuery = fullQuery.where(filters.nexusService ? isService : sql<boolean>`NOT ${isService}`);
+    }
+
     // 2. Filter by Event Type IDs derived from Team IDs (if provided)
     if (filters?.nexusResponsibleOnly && filters.teamIds?.length && !eventTypeIdsFromTeamIdsFilter?.length) {
       fullQuery = fullQuery.where(sql<boolean>`FALSE`);

@@ -11,6 +11,7 @@ type TGetInputSchemaFilters = {
   statuses?: BookingStatus[];
   eventTypeIds?: number[];
   nexusResponsibleOnly?: boolean;
+  nexusService?: boolean;
   attendeeEmail?: string | z.infer<typeof ZTextFilterValue>;
   attendeeName?: string | z.infer<typeof ZTextFilterValue>;
   bookingSearch?: string;
@@ -52,6 +53,7 @@ export const ZGetInputSchema: z.ZodType<TGetInputSchema, z.ZodTypeDef, TGetInput
     statuses: z.enum(["upcoming", "recurring", "past", "cancelled", "unconfirmed"]).array().optional(),
     eventTypeIds: z.number().array().optional(),
     nexusResponsibleOnly: z.boolean().optional(),
+    nexusService: z.boolean().optional(),
     attendeeEmail: z.union([z.string(), ZTextFilterValue]).optional(),
     attendeeName: z.union([z.string(), ZTextFilterValue]).optional(),
     bookingSearch: z.string().trim().max(100).optional(),

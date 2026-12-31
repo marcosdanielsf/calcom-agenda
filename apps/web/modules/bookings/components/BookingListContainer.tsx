@@ -34,6 +34,7 @@ import { BookingCalendarFilters } from "./BookingCalendarFilters";
 import { BookingDetailsSheet } from "./BookingDetailsSheet";
 import { BookingList } from "./BookingList";
 import { NewBookingSheet } from "./NewBookingSheet";
+import { NexusCategoryPicker } from "./NexusCalendarToolbar";
 import { usePersonalTimeBlocks } from "./PersonalTimeBlocks";
 import { ViewToggleButton } from "./ViewToggleButton";
 
@@ -226,7 +227,7 @@ function BookingListInner({
     canReadOthersBookings: permissions.canReadOthersBookings,
   });
 
-  const displayedFilterCount = useDisplayedFilterCount({ columnIdsToHide: ["agendaKind"] });
+  const displayedFilterCount = useDisplayedFilterCount({ columnIdsToHide: ["agendaKind", "agendaCategory"] });
   const { clearAll } = useDataTable();
   const clearSearch = () => {
     setSearch("");
@@ -286,6 +287,7 @@ function BookingListInner({
         <div
           data-testid="booking-list-toolbar"
           className="-mx-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {nexus && <NexusCategoryPicker />}
           {nexus && (
             <Button
               color="secondary"
@@ -444,8 +446,17 @@ export function BookingListContainer(props: BookingListContainerProps) {
   const savedStartSort = sorting.find((item) => item.id === "startTime");
   let sortStart: "asc" | "desc" = props.status === "past" || props.status === "cancelled" ? "desc" : "asc";
   if (savedStartSort) sortStart = savedStartSort.desc ? "desc" : "asc";
-  const { eventTypeIds, teamIds, userIds, dateRange, attendeeName, attendeeEmail, bookingUid, kind } =
-    useBookingFilters();
+  const {
+    eventTypeIds,
+    teamIds,
+    userIds,
+    dateRange,
+    attendeeName,
+    attendeeEmail,
+    bookingUid,
+    kind,
+    isService,
+  } = useBookingFilters();
 
   // Build query input once - shared between query and prefetching
   const queryInput = useMemo(
@@ -455,6 +466,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
       filters: {
         statuses: [props.status],
         nexusResponsibleOnly: nexus || undefined,
+        nexusService: nexus ? isService : undefined,
         eventTypeIds,
         teamIds,
         userIds,
@@ -476,6 +488,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
       offset,
       props.status,
       nexus,
+      isService,
       eventTypeIds,
       teamIds,
       userIds,

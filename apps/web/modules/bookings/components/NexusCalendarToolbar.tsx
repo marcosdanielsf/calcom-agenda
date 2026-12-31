@@ -19,10 +19,10 @@ import {
 } from "@coss/ui/icons";
 import type { ReactNode } from "react";
 import { type BookingContact, useNexusContactBooking } from "~/shell/NexusShell";
+import { useBookingFilters } from "../hooks/useBookingFilters";
 import { useBookingsView } from "../hooks/useBookingsView";
 import type { useCalendarRange } from "../hooks/useCalendarRange";
 import { CALENDAR_RANGES } from "../lib/calendarRange";
-import type { CalendarKind } from "./PersonalTimeBlocks";
 import { WeekPicker } from "./WeekPicker";
 
 type Props = {
@@ -33,8 +33,6 @@ type Props = {
   onPrevious: () => void;
   onNext: () => void;
   onToday: () => void;
-  kind: CalendarKind;
-  setKind: (kind: CalendarKind) => void;
   filtersOpen: boolean;
   toggleFilters: () => void;
   bookingsV3Enabled: boolean;
@@ -76,6 +74,43 @@ function Options({
   );
 }
 
+export function NexusCategoryPicker() {
+  const { t } = useLocale();
+  const { isService, setService } = useBookingFilters();
+  const label = isService ? t("agenda_services") : t("agenda_meetings");
+  return (
+    <Options
+      trigger={
+        <button
+          type="button"
+          data-testid="booking-category"
+          aria-label={t("agenda_view_type") + " · " + label}
+          className={
+            control +
+            " w-[120px] shrink-0 !justify-between !border-blue-300 !text-blue-600 dark:!text-blue-300"
+          }>
+          <span className="truncate">{label}</span>
+          <ChevronDownIcon className="size-4 shrink-0" />
+        </button>
+      }
+      items={[
+        {
+          label: t("agenda_meetings"),
+          run: () => setService(false),
+          selected: !isService,
+          id: "booking-meetings",
+        },
+        {
+          label: t("agenda_services"),
+          run: () => setService(true),
+          selected: isService,
+          id: "booking-services",
+        },
+      ]}
+    />
+  );
+}
+
 export function NexusCalendarToolbar({
   calendarRange,
   previousLabel,
@@ -84,8 +119,6 @@ export function NexusCalendarToolbar({
   onPrevious,
   onNext,
   onToday,
-  kind,
-  setKind,
   filtersOpen,
   toggleFilters,
   bookingsV3Enabled,
@@ -107,7 +140,6 @@ export function NexusCalendarToolbar({
     week: t("agenda_view_weekly"),
     month: t("agenda_view_monthly"),
   };
-  const kinds = { all: t("all"), appointments: t("agenda_meetings"), blocks: t("agenda_blocks") };
   const newButton = (
     <button
       type="button"
@@ -158,24 +190,7 @@ export function NexusCalendarToolbar({
           id: "booking-range-" + value,
         }))}
       />
-      <Options
-        trigger={
-          <button
-            type="button"
-            aria-label={t("agenda_view_type") + " · " + kinds[kind]}
-            className={
-              control + " w-[120px] !justify-between !border-blue-300 !text-blue-600 dark:!text-blue-300"
-            }>
-            <span className="truncate">{kinds[kind]}</span>
-            <ChevronDownIcon className="size-4 shrink-0" />
-          </button>
-        }
-        items={(["all", "appointments", "blocks"] as const).map((value) => ({
-          label: kinds[value],
-          run: () => setKind(value),
-          selected: value === kind,
-        }))}
-      />
+      <NexusCategoryPicker />
       <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 sm:gap-3">
         <button
           type="button"
