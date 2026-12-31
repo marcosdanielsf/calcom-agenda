@@ -31,6 +31,7 @@ import {
   useBookingDetailsSheetStore,
 } from "../store/bookingDetailsSheetStore";
 import type { BookingListingStatus, BookingsGetOutput, RowData } from "../types";
+import { BookingAdvancedFilters } from "./BookingAdvancedFilters";
 import { BookingCalendarFilters } from "./BookingCalendarFilters";
 import { BookingDetailsSheet } from "./BookingDetailsSheet";
 import { BookingList } from "./BookingList";
@@ -188,6 +189,7 @@ function BookingListInner({
   const [showFilters, setShowFilters] = useState(true);
   const nexus = useNexusShell();
   const [panelOpen, setPanelOpen] = useState(false);
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
   const { kind, setKind, listTab, setListTab } = useBookingFilters();
   const { currentTab: routeTab, tabOptions } = useBookingStatusTab(nexus);
   const currentTab = nexus && listTab ? listTab : routeTab;
@@ -310,11 +312,22 @@ function BookingListInner({
                   : t("agenda_appointments")}
             </Button>
           )}
-          <FilterButton
-            table={table}
-            displayedFilterCount={displayedFilterCount}
-            setShowFilters={setShowFilters}
-          />
+          {nexus ? (
+            <Button color="secondary" StartIcon="list-filter" onClick={() => setAdvancedFiltersOpen(true)}>
+              {t("agenda_advanced_filters")}
+              {displayedFilterCount > 0 && (
+                <Badge variant="gray" className="ml-1">
+                  {displayedFilterCount}
+                </Badge>
+              )}
+            </Button>
+          ) : (
+            <FilterButton
+              table={table}
+              displayedFilterCount={displayedFilterCount}
+              setShowFilters={setShowFilters}
+            />
+          )}
 
           <form
             role="search"
@@ -440,6 +453,12 @@ function BookingListInner({
         />
       )}
       <NewBookingSheet start={newBookingStart} onClose={() => setNewBookingStart(null)} />
+      {nexus && advancedFiltersOpen && (
+        <BookingAdvancedFilters
+          canReadOthersBookings={permissions.canReadOthersBookings}
+          onClose={() => setAdvancedFiltersOpen(false)}
+        />
+      )}
     </>
   );
 }
