@@ -118,6 +118,9 @@ const handleSeats = async (
       bookingId: seatedBooking?.id,
       attendeeSeatId: resultBooking?.seatReferenceUid,
       rescheduleUid,
+      ...(eventTrigger === "BOOKING_RESCHEDULED" && newSeatedBookingObject.bookingSeat
+        ? { rescheduleSeatUid: newSeatedBookingObject.bookingSeat.referenceUid }
+        : {}),
       rescheduleStartTime: originalRescheduledBooking?.startTime
         ? dayjs(originalRescheduledBooking?.startTime).utc().format()
         : undefined,

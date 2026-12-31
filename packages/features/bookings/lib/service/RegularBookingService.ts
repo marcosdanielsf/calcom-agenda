@@ -2672,7 +2672,10 @@ async function handler(
     await handleWebhookTrigger({
       subscriberOptions,
       eventTrigger,
-      webhookData,
+      webhookData:
+        eventTrigger === WebhookTriggerEvents.BOOKING_RESCHEDULED && bookingSeat
+          ? { ...webhookData, rescheduleSeatUid: bookingSeat.referenceUid }
+          : webhookData,
       isDryRun,
       traceContext,
     });
