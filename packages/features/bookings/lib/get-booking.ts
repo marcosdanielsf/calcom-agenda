@@ -63,6 +63,7 @@ async function getBooking(prisma: PrismaClient, uid: string, isSeatedEvent?: boo
       userId: true,
       eventType: {
         select: {
+          locations: true,
           disableRescheduling: true,
           minimumRescheduleNotice: true,
         },
@@ -123,12 +124,25 @@ export const getBookingWithResponses = <
 export default getBooking;
 
 // Phone and attendee-address locations can be copied from the first seat's form.
-export function sharedSeatLocation(location: string | null, responses: Prisma.JsonValue) {
+export function seatOptionValue(responses: unknown) {
+  const field = responses && typeof responses === "object" && "location" in responses && responses.location;
+  return field && typeof field === "object" && "optionValue" in field && typeof field.optionValue === "string"
+    ? field.optionValue || null
+    : null;
+}
+
+export function sharedSeatLocation(location: string | null, responses: unknown, locations?: unknown) {
   if (!location) return null;
-  const field = responses && typeof responses === "object" && !Array.isArray(responses) && responses.location;
-  if (field && typeof field === "object" && !Array.isArray(field) && field.optionValue === location)
-    return null;
-  return /^(?:tel:|mailto:|\+?[\d\s().-]{7,}$)|@/i.test(location.trim()) ? null : location;
+  // Seated bookings can store responses only on BookingSeat. Prefer an explicit host setting.
+  if (Array.isArray(locations)) {
+    if (locations.some((item) => [item?.hostPhoneNumber, item?.address, item?.link, item?.type].includes(location))) {
+      return location;
+    }
+    if (locations.some((item) => ["attendeeInPerson", "phone", "somewhereElse"].includes(item?.type))) {
+      return null;
+    }
+  }
+  return seatOptionValue(responses) === location ? null : location;
 }
 
 export function sharedSeatMetadata(metadata: unknown) {
@@ -148,9 +162,10 @@ export function sharedSeatFields(booking: {
   location?: string | null;
   responses?: Prisma.JsonValue;
   metadata?: unknown;
-}) {
+  eventType?: { locations?: unknown } | null;
+}, ownResponses?: unknown) {
   return {
-    location: sharedSeatLocation(booking.location ?? null, booking.responses ?? null),
+    location: seatOptionValue(ownResponses) ?? sharedSeatLocation(booking.location ?? null, booking.responses, booking.eventType?.locations),
     metadata: sharedSeatMetadata(booking.metadata),
     description: null,
     responses: {},
@@ -265,7 +280,9 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
     if (!isSeatHost) {
       booking.smsReminderNumber = null;
       booking.customInputs = null;
-      booking.location = null;
+      booking.location =
+        seatOptionValue(bookingSeatData?.responses) ??
+        sharedSeatLocation(booking.location, booking.responses, booking.eventType?.locations);
     }
     booking.description = bookingSeatData?.description ?? null;
     booking.responses = bookingResponsesDbSchema.parse(bookingSeatData?.responses ?? {});

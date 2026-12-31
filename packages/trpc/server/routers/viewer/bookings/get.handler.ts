@@ -590,6 +590,7 @@ export async function getBookings({
               .selectFrom("EventType")
               .select((eb) => [
                 "EventType.slug",
+                "EventType.locations",
                 "EventType.id",
                 "EventType.title",
                 "EventType.eventName",

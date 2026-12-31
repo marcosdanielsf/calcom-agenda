@@ -836,7 +836,7 @@ async function handler(
       const bookingResponse = {
         ...existingBooking,
         ...(eventType.seatsPerTimeSlot && {
-          ...sharedSeatFields(existingBooking),
+          ...sharedSeatFields({ ...existingBooking, eventType }),
           attendees: [],
         }),
         user: {
@@ -1831,7 +1831,7 @@ async function handler(
     if (newBooking) {
       const bookingResponse = {
         ...newBooking,
-        ...(newBooking.seatReferenceUid && sharedSeatFields(newBooking)),
+        ...(newBooking.seatReferenceUid && sharedSeatFields({ ...newBooking, eventType }, responses)),
         user: {
           ...newBooking.user,
           email: null,

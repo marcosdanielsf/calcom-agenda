@@ -11,7 +11,7 @@ import { plainToClass } from "class-transformer";
 import { DateTime } from "luxon";
 import { z } from "zod";
 
-import { bookingMetadataSchema, sharedSeatLocation } from "@calcom/platform-libraries";
+import { bookingMetadataSchema, seatOptionValue, sharedSeatLocation } from "@calcom/platform-libraries";
 import {
   GetRecurringSeatedBookingOutput_2024_08_13,
   RecurringBookingOutput_2024_08_13,
@@ -70,6 +70,8 @@ type DatabaseBooking = Booking & {
   eventType: {
     id: number;
     slug: string;
+    title?: string;
+    locations?: unknown;
     seatsShowAttendees?: boolean | null;
   } | null;
   attendees: {
@@ -90,10 +92,13 @@ type BookingWithUser = Booking & { user: DatabaseUser | null };
 // A public roster is not permission to read a participant's answers or use their seat link.
 function visibleSeats(booking: DatabaseBooking, canManage: boolean, seatUid?: string): DatabaseBooking {
   if (canManage) return booking;
+  const own = seatUid && booking.attendees.find((person) => person.bookingSeat?.referenceUid === seatUid);
+  const data = own ? own.bookingSeat?.data : null;
+  const ownLocation = seatOptionValue(data && typeof data === "object" && "responses" in data && data.responses);
   return {
     ...booking,
     description: null,
-    location: sharedSeatLocation(booking.location, booking.responses),
+    location: ownLocation ?? sharedSeatLocation(booking.location, booking.responses, booking.eventType?.locations),
     attendees: booking.attendees.map((person) =>
       seatUid && person.bookingSeat?.referenceUid === seatUid
         ? person

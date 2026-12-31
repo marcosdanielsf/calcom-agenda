@@ -1,4 +1,4 @@
-import { sharedSeatFields } from "@calcom/features/bookings/lib/get-booking";
+import { seatOptionValue, sharedSeatFields } from "@calcom/features/bookings/lib/get-booking";
 import { getBookingFieldsWithSystemFields } from "@calcom/features/bookings/lib/getBookingFields";
 import { bookingResponsesDbSchema } from "@calcom/features/bookings/lib/getBookingResponsesSchema";
 import prisma from "@calcom/prisma";
@@ -136,6 +136,7 @@ export const getEventTypesFromDB = async (id: number) => {
 
 export const handleSeatsEventTypeOnBooking = async (
   eventType: {
+    locations?: unknown;
     seatsPerTimeSlot?: number | null;
     seatsShowAttendees: boolean | null;
     seatsShowAvailabilityCount: boolean | null;
@@ -161,7 +162,7 @@ export const handleSeatsEventTypeOnBooking = async (
   seatReferenceUid?: string,
   isHost?: boolean
 ) => {
-  if (!isHost) Object.assign(bookingInfo, sharedSeatFields(bookingInfo));
+  if (!isHost) Object.assign(bookingInfo, sharedSeatFields({ ...bookingInfo, eventType }));
   bookingInfo.responses = {};
   const seat =
     seatReferenceUid && bookingInfo.id
@@ -178,6 +179,7 @@ export const handleSeatsEventTypeOnBooking = async (
     const data = seat.data as { description?: string; responses?: Prisma.JsonValue } | null;
     bookingInfo.description = data?.description ?? null;
     bookingInfo.responses = bookingResponsesDbSchema.parse(data?.responses ?? {});
+    bookingInfo.location = seatOptionValue(bookingInfo.responses) ?? bookingInfo.location ?? null;
   }
 
   if (!isHost) {

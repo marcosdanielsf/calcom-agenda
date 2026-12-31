@@ -106,6 +106,8 @@ export class BookingSeatRepository {
               select: {
                 id: true,
                 slug: true,
+                title: true,
+                locations: true,
                 seatsShowAttendees: true,
                 teamId: true,
                 userId: true,

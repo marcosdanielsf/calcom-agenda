@@ -126,7 +126,7 @@ describe("service collective calendar", () => {
       smsReminderNumber: phone,
       customInputs: { contact: phone },
       location: phone,
-      responses: { smsReminderNumber: phone },
+      responses: { smsReminderNumber: phone, location: { value: "phone", optionValue: phone } },
       description: phone,
       startTime: new Date(),
       endTime: new Date(),
@@ -143,6 +143,27 @@ describe("service collective calendar", () => {
     }
   });
 
+  it("seat privacy preserves a host phone and restores only the current seat location", async () => {
+    const { sharedSeatLocation } = await import("@calcom/features/bookings/lib/get-booking");
+    const phone = "+12025550101";
+    expect(sharedSeatLocation(phone, null)).toBe(phone);
+    expect(sharedSeatLocation("Rua A", { location: { optionValue: "Rua A" } })).toBeNull();
+    expect(sharedSeatLocation(phone, null, [{ type: "phone" }])).toBeNull();
+    expect(sharedSeatLocation(phone, null, [{ type: "userPhone", hostPhoneNumber: phone }])).toBe(phone);
+    const { handleSeatsEventTypeOnBooking } = await import("../booking");
+    db.bookingSeat.findFirst.mockResolvedValue({
+      attendee: { email: "b@example.test" },
+      data: { responses: { location: { value: "attendeeInPerson", optionValue: "Rua B" } } },
+      referenceUid: "own",
+    });
+    const info = await handleSeatsEventTypeOnBooking(
+      { seatsShowAttendees: false, seatsShowAvailabilityCount: false, locations: [{ type: "attendeeInPerson" }] },
+      { id: 7, location: "Rua A" },
+      "own"
+    );
+    expect(info.location).toBe("Rua B");
+  });
+
   it("public seat roster excludes other attendees' phones and seat links", async () => {
     const { handleSeatsEventTypeOnBooking } = await import("../booking");
     const own = { name: "A", email: "a@example.test", phoneNumber: "+12025550101" };
@@ -154,6 +175,7 @@ describe("service collective calendar", () => {
         id: 7,
         attendees: [other, own],
         location: other.phoneNumber,
+        responses: { location: { value: "phone", optionValue: other.phoneNumber } },
         metadata: { phone: other.phoneNumber, videoCallUrl: "https://example.test/room" },
         customInputs: { phone: other.phoneNumber },
         smsReminderNumber: other.phoneNumber,

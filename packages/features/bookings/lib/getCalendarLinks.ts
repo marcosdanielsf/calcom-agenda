@@ -152,6 +152,7 @@ export const getCalendarLinks = ({
     recurringEvent: RecurringEventOrPrismaJsonObject;
     description?: string | null;
     eventName?: string | null;
+    seatsPerTimeSlot?: number | null;
     isDynamic: boolean;
     length: number;
     team?: {
@@ -165,7 +166,8 @@ export const getCalendarLinks = ({
   t: TFunction;
 }) => {
   let evtName = eventType.eventName;
-  const videoCallUrl = bookingMetadataSchema.parse(booking?.metadata || {})?.videoCallUrl ?? null;
+  const videoCallUrl = bookingMetadataSchema.parse(booking?.metadata || {})?.videoCallUrl ??
+    (eventType.seatsPerTimeSlot ? booking.location : null);
 
   if (eventType.isDynamic && booking.responses.title) {
     evtName = booking.responses.title as string;
