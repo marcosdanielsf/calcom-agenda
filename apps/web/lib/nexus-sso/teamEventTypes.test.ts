@@ -164,6 +164,23 @@ describe("service collective calendar", () => {
     expect(info.location).toBe("Rua B");
   });
 
+  it("seat privacy keeps the signed-in attendee's controls when the roster is closed", async () => {
+    const { handleSeatsEventTypeOnBooking } = await import("../booking");
+    const own = { name: "B", email: "b@example.test", phoneNumber: "+12025550102" };
+    const other = { name: "A", email: "a@example.test", phoneNumber: "+12025550101" };
+    const event = { title: "Aula", seatsShowAttendees: false, seatsShowAvailabilityCount: false };
+    const seatsReferences = [{ referenceUid: "other" }, { referenceUid: "own" }];
+    const booking = { id: 7, title: "Aula A", attendees: [other, own], seatsReferences };
+    db.bookingSeat.findFirst.mockResolvedValue({ attendee: own, data: {}, referenceUid: "own" });
+    const info = await handleSeatsEventTypeOnBooking(event, { ...booking }, undefined, false, own.email);
+    expect(info.attendees).toEqual([own]);
+    expect(info.seatsReferences).toEqual([{ referenceUid: "own" }]);
+    expect(info.title).toBe("Aula");
+    const manager = await handleSeatsEventTypeOnBooking(event, { ...booking }, undefined, true);
+    expect(manager.attendees).toEqual([other, own]);
+    expect(manager.seatsReferences).toEqual(seatsReferences);
+  });
+
   it("public seat roster excludes other attendees' phones and seat links", async () => {
     const { handleSeatsEventTypeOnBooking } = await import("../booking");
     const own = { name: "A", email: "a@example.test", phoneNumber: "+12025550101" };
