@@ -36,10 +36,18 @@ const attendeeRescheduleSeatedBooking = async (
       try {
         const remaining = await prisma.attendee.findMany({
           where: { bookingId: source.id },
-          select: { email: true, name: true, timeZone: true },
+          select: { email: true, name: true, timeZone: true, locale: true },
         });
-        if (!(await lastAttendeeDeleteBooking(source, remaining, originalBookingEvt))) {
-          await eventManager.updateCalendarAttendees(originalBookingEvt, source, true);
+        const sourceEvent = {
+          ...originalBookingEvt,
+          uid: source.uid,
+          attendees: remaining.map(({ locale, ...person }) => ({
+            ...person,
+            language: { translate: tAttendees, locale: locale ?? "en" },
+          })),
+        };
+        if (!(await lastAttendeeDeleteBooking(source, remaining, sourceEvent))) {
+          await eventManager.updateCalendarAttendees(sourceEvent, source, true);
         }
       } catch (error) {
         // The seat has already moved. A retry would conflict with the committed destination.

@@ -1189,6 +1189,31 @@ describe("handleSeats", () => {
         expect(notices).toEqual([{ uid: "target-class", seat: "student-seat", url: undefined }]);
       });
 
+      test("class move updates the source with only the remaining students", async () => {
+        const { move } = await prepareClassMove(true);
+        await prismaMock.attendee.update({
+          where: { id: 22 },
+          data: { email: "Student@example.com" },
+          select: { id: true },
+        });
+        await prismaMock.attendee.create({
+          data: { bookingId: 11, name: "Remaining", email: "remaining@example.com", timeZone: "UTC" },
+          select: { id: true },
+        });
+        await prismaMock.bookingReference.create({
+          data: { bookingId: 11, type: "mock_calendar", uid: "source-event" },
+          select: { id: true },
+        });
+        const { default: EventManager } = await import("../../EventManager");
+        const update = vi
+          .spyOn(EventManager.prototype, "updateCalendarAttendees")
+          .mockResolvedValue(undefined);
+        onTestFinished(() => update.mockRestore());
+        await move();
+        const source = update.mock.calls.find(([, booking]) => booking.id === 11);
+        expect(source?.[0].attendees.map(({ email }) => email)).toEqual(["remaining@example.com"]);
+      });
+
       test("When rescheduling to an existing booking, move attendee", async () => {
         const handleNewBooking = getNewBookingHandler();
 

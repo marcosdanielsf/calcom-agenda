@@ -60,8 +60,9 @@ const rescheduleSeatedBooking = async (
 
   const updatedBookingAttendees = originalRescheduledBooking.attendees.reduce(
     (filteredAttendees, attendee) => {
-      if (attendee.email === bookerEmail) {
-        return filteredAttendees; // skip current booker, as we know the language already.
+      // A class transfer rebuilds the roster from the committed seats.
+      if (rescheduleSeatedBookingObject.classMove || attendee.email === bookerEmail) {
+        return filteredAttendees;
       }
       filteredAttendees.push({
         name: attendee.name,
