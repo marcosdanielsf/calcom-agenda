@@ -9,6 +9,7 @@ import { useNexusShell } from "~/shell/NexusShell";
 import { useGoogleBusyEvents } from "../hooks/useGoogleBusyEvents";
 import { buildMonthGrid, groupBookingsByDay } from "../lib/calendarRange";
 import { buildGoogleBusyEvents } from "../lib/googleBusy";
+import { nexusBookingStatusKey } from "../lib/validStatuses";
 import type { BookingOutput } from "../types";
 import type { Block, CalendarKind } from "./PersonalTimeBlocks";
 
@@ -107,18 +108,16 @@ export function BookingMonthView({
                   busy: true,
                   color: undefined,
                 })),
-                ...dayBookings.map((booking) => ({
-                  key: booking.uid,
-                  title:
-                    booking.status === "CANCELLED"
-                      ? `${t("cancelled")} · ${booking.title}`
-                      : booking.status === "PENDING"
-                        ? `${t("unconfirmed")} · ${booking.title}`
-                        : booking.title,
-                  time: booking.startTime,
-                  busy: false,
-                  color: booking.eventType?.eventTypeColor?.[colorKey],
-                })),
+                ...dayBookings.map((booking) => {
+                  const status = nexusBookingStatusKey(booking);
+                  return {
+                    key: booking.uid,
+                    title: status ? `${t(status)} · ${booking.title}` : booking.title,
+                    time: booking.startTime,
+                    busy: false,
+                    color: booking.eventType?.eventTypeColor?.[colorKey],
+                  };
+                }),
               ].sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
               return (
                 <button

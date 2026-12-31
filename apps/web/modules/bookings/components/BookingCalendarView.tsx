@@ -3,14 +3,17 @@
 import dayjs from "@calcom/dayjs";
 import type { CalendarEvent } from "@calcom/features/calendars/weeklyview/types/events";
 import { useIsomorphicLayoutEffect } from "@calcom/lib/hooks/useIsomorphicLayoutEffect";
+import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { useGetTheme } from "@calcom/lib/hooks/useTheme";
 import type { TimeFormat } from "@calcom/lib/timeFormat";
 import { Calendar } from "@calcom/web/modules/calendars/weeklyview/components/Calendar";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNexusShell } from "~/shell/NexusShell";
 import { useGoogleBusyEvents } from "../hooks/useGoogleBusyEvents";
 import { withTimeState } from "../lib/eventTimeState";
 import { buildGoogleBusyEvents } from "../lib/googleBusy";
 import { NEW_BOOKING_GRID_STEP_MINUTES } from "../lib/newBooking";
+import { nexusBookingStatusKey } from "../lib/validStatuses";
 import { useBookingDetailsSheetStore } from "../store/bookingDetailsSheetStore";
 import type { BookingOutput } from "../types";
 import type { Block, CalendarKind } from "./PersonalTimeBlocks";
@@ -49,6 +52,8 @@ export function BookingCalendarView({
   const setSelectedBookingUid = useBookingDetailsSheetStore((state) => state.setSelectedBookingUid);
   const selectedBookingUid = useBookingDetailsSheetStore((state) => state.selectedBookingUid);
   const { resolvedTheme, forcedTheme } = useGetTheme();
+  const { t } = useLocale();
+  const nexus = useNexusShell();
 
   // A grade ocupa a tela até embaixo: altura medida a partir de onde ela começa, não um desconto fixo.
   const gridRef = useRef<HTMLDivElement>(null);
@@ -99,6 +104,7 @@ export function BookingCalendarView({
         return new Date(a.endTime).getTime() - new Date(b.endTime).getTime();
       })
       .map((booking, idx) => {
+        const label = nexus ? nexusBookingStatusKey(booking) : null;
         // Parse eventTypeColor and extract the appropriate color based on theme
         const eventTypeColor =
           booking.eventType?.eventTypeColor &&
@@ -106,7 +112,7 @@ export function BookingCalendarView({
 
         return {
           id: idx,
-          title: booking.title,
+          title: label ? `${t(label)} · ${booking.title}` : booking.title,
           start: new Date(booking.startTime),
           end: new Date(booking.endTime),
           options: {
@@ -147,6 +153,8 @@ export function BookingCalendarView({
     googleBusyEvents,
     rangeStart,
     dayCount,
+    nexus,
+    t,
     resolvedTheme,
     forcedTheme,
     now,
