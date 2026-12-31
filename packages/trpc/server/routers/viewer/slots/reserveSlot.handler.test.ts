@@ -61,7 +61,11 @@ const buildContext = () => {
 };
 
 describe("reserveSlotHandler cookie settings", () => {
-  it("keeps internal service calendars out of public schedule, availability and holds", async () => {
+  it.each([
+    { nexusCollectiveServiceId: "b89a4267-044c-4cc1-99da-6f73d336ffc8" },
+    { nexusHostless: true, nexusBookingPaused: true },
+    { nexusBookingPaused: true },
+  ])("keeps %j out of public schedule, availability and holds", async (metadata) => {
     const { reserveSlotHandler } = await dynamicImportHandler();
     const upsert = vi.fn();
     const record = {
@@ -69,7 +73,7 @@ describe("reserveSlotHandler cookie settings", () => {
       hosts: [],
       users: [],
       rrSegmentQueryValue: null,
-      metadata: { nexusCollectiveServiceId: "b89a4267-044c-4cc1-99da-6f73d336ffc8" },
+      metadata,
     };
     const prisma = {
       eventType: { findUnique: vi.fn().mockResolvedValue(record) },

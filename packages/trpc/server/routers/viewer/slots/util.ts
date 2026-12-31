@@ -2,7 +2,7 @@ import process from "node:process";
 import type { Dayjs } from "@calcom/dayjs";
 import dayjs from "@calcom/dayjs";
 import { getAggregatedAvailability } from "@calcom/features/availability/lib/getAggregatedAvailability/getAggregatedAvailability";
-import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
+import { isUnavailableForPublicSlots } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import type {
   CurrentSeats,
   EventType,
@@ -284,7 +284,7 @@ export class AvailableSlotsService {
       ) {
         throw new TRPCError({ code: "NOT_FOUND" });
       }
-    } else if (isNexusServiceCollective(eventType?.metadata)) {
+    } else if (isUnavailableForPublicSlots(eventType?.metadata)) {
       throw new TRPCError({ code: "NOT_FOUND" });
     }
     return eventType;

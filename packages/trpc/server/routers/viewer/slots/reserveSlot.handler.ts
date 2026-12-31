@@ -3,7 +3,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { v4 as uuid } from "uuid";
 
 import dayjs from "@calcom/dayjs";
-import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
+import { isUnavailableForPublicSlots } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { resolveNexusBinding, usesNexusBooking } from "@calcom/lib/nexus-booking/server";
 import { PrismaSelectedSlotRepository } from "@calcom/features/selectedSlots/repositories/PrismaSelectedSlotRepository";
 import { WEBAPP_URL } from "@calcom/lib/constants";
@@ -39,7 +39,7 @@ export const reserveSlotHandler = async ({ ctx, input }: ReserveSlotOptions) => 
     select: { users: { select: { id: true } }, seatsPerTimeSlot: true, metadata: true },
   });
 
-  if (!eventType || isNexusServiceCollective(eventType.metadata)) {
+  if (!eventType || isUnavailableForPublicSlots(eventType.metadata)) {
     throw new TRPCError({
       message: "Event type not found",
       code: "NOT_FOUND",

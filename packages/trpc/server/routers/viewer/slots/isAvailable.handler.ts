@@ -1,6 +1,6 @@
 import type { NextApiRequest } from "next";
 
-import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
+import { isUnavailableForPublicSlots } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { EventTypeRepository } from "@calcom/features/eventtypes/repositories/eventTypeRepository";
 import { PrismaSelectedSlotRepository } from "@calcom/features/selectedSlots/repositories/PrismaSelectedSlotRepository";
 import { HttpError } from "@calcom/lib/http-error";
@@ -36,7 +36,7 @@ export const isAvailableHandler = async ({
   const eventTypeRepo = new EventTypeRepository(ctx.prisma);
   const eventType = await eventTypeRepo.findByIdMinimal({ id: eventTypeId });
 
-  if (!eventType || isNexusServiceCollective(eventType.metadata)) {
+  if (!eventType || isUnavailableForPublicSlots(eventType.metadata)) {
     throw new HttpError({ statusCode: 404, message: "Event type not found" });
   }
 
