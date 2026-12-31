@@ -212,9 +212,9 @@ export class BookingsRepository_2024_08_13 {
       where: {
         recurringEventId: uid,
       },
-      include: {
-        attendees: true,
-        user: true,
+      select: {
+        id: true,
+        _count: { select: { seatsReferences: true } },
         eventType: true,
       },
     });

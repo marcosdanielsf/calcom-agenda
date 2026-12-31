@@ -560,18 +560,22 @@ export class BookingsService_2024_08_13 {
 
     if (booking) {
       const isRecurring = !!booking.recurringEventId;
-      const isSeated = !!booking.eventType?.seatsPerTimeSlot;
+      const isSeated = !!booking.eventType?.seatsPerTimeSlot || booking.attendees.some((a) => a.bookingSeat);
 
       if (isRecurring && !isSeated) {
         return this.outputService.getOutputRecurringBooking(booking);
       }
       if (isRecurring && isSeated) {
         const showAttendees = userIsEventTypeAdminOrOwner || !!booking.eventType?.seatsShowAttendees;
-        return this.outputService.getOutputRecurringSeatedBooking(booking, showAttendees);
+        return this.outputService.getOutputRecurringSeatedBooking(
+          booking,
+          showAttendees,
+          userIsEventTypeAdminOrOwner
+        );
       }
       if (isSeated) {
         const showAttendees = userIsEventTypeAdminOrOwner || !!booking.eventType?.seatsShowAttendees;
-        return this.outputService.getOutputSeatedBooking(booking, showAttendees);
+        return this.outputService.getOutputSeatedBooking(booking, showAttendees, userIsEventTypeAdminOrOwner);
       }
       return this.outputService.getOutputBooking(booking);
     }
@@ -581,11 +585,18 @@ export class BookingsService_2024_08_13 {
       throw new NotFoundException(`Booking with uid=${uid} was not found in the database`);
     }
     const ids = recurringBooking.map((booking) => booking.id);
-    const isRecurringSeated = !!recurringBooking[0].eventType?.seatsPerTimeSlot;
+    const isRecurringSeated = recurringBooking.some(
+      (row) => row.eventType?.seatsPerTimeSlot || row._count.seatsReferences
+    );
     if (isRecurringSeated) {
-      const showAttendees =
-        userIsEventTypeAdminOrOwner || !!recurringBooking[0].eventType?.seatsShowAttendees;
-      return this.outputService.getOutputRecurringSeatedBookings(ids, showAttendees);
+      const event = recurringBooking[0].eventType;
+      const sameEvent = recurringBooking.every((row) => row.eventType?.id === event?.id);
+      const canManage =
+        authUser && event && sameEvent
+          ? await this.eventTypeAccessService.userIsEventTypeAdminOrOwner(authUser, event)
+          : false;
+      const showAttendees = canManage || (sameEvent && !!event?.seatsShowAttendees);
+      return this.outputService.getOutputRecurringSeatedBookings(ids, showAttendees, canManage);
     }
 
     return this.outputService.getOutputRecurringBookings(ids);
@@ -612,27 +623,15 @@ export class BookingsService_2024_08_13 {
     const seatsShowAttendees = !!booking.eventType?.seatsShowAttendees;
     const showAllAttendees = userIsEventTypeAdminOrOwner || seatsShowAttendees;
 
-    // When user is not admin and seatsShowAttendees is false, show only the attendee for this seatUid
-    if (!showAllAttendees) {
-      const seatAttendee = booking.attendees.find(
-        (attendee) => attendee.bookingSeat?.referenceUid === seatUid
-      );
-      const bookingWithFilteredAttendees = {
-        ...booking,
-        attendees: seatAttendee ? [seatAttendee] : [],
-      };
-
-      if (isRecurring) {
-        return this.outputService.getOutputRecurringSeatedBooking(bookingWithFilteredAttendees, true);
-      }
-      return this.outputService.getOutputSeatedBooking(bookingWithFilteredAttendees, true);
-    }
+    const visible = showAllAttendees
+      ? booking
+      : { ...booking, attendees: booking.attendees.filter((a) => a.bookingSeat?.referenceUid === seatUid) };
 
     if (isRecurring) {
-      return this.outputService.getOutputRecurringSeatedBooking(booking, true);
+      return this.outputService.getOutputRecurringSeatedBooking(visible, true, userIsEventTypeAdminOrOwner, seatUid);
     }
 
-    return this.outputService.getOutputSeatedBooking(booking, true);
+    return this.outputService.getOutputSeatedBooking(visible, true, userIsEventTypeAdminOrOwner, seatUid);
   }
 
   async getBookings(
@@ -691,13 +690,15 @@ export class BookingsService_2024_08_13 {
       };
 
       const isRecurring = !!formatted.recurringEventId;
-      const isSeated = !!formatted.eventType?.seatsPerTimeSlot;
+      const isSeated = !!formatted.eventType?.seatsPerTimeSlot || formatted.attendees.some((a) => a.bookingSeat);
+      const canManage = formatted.userId === user.id || formatted.eventType?.userId === user.id;
+      const showAttendees = canManage || !!formatted.eventType?.seatsShowAttendees;
       if (isRecurring && !isSeated) {
         formattedBookings.push(this.outputService.getOutputRecurringBooking(formatted));
       } else if (isRecurring && isSeated) {
-        formattedBookings.push(this.outputService.getOutputRecurringSeatedBooking(formatted, true));
+        formattedBookings.push(this.outputService.getOutputRecurringSeatedBooking(formatted, showAttendees, canManage));
       } else if (isSeated) {
-        formattedBookings.push(await this.outputService.getOutputSeatedBooking(formatted, true));
+        formattedBookings.push(await this.outputService.getOutputSeatedBooking(formatted, showAttendees, canManage));
       } else {
         formattedBookings.push(await this.outputService.getOutputBooking(formatted));
       }

@@ -162,10 +162,19 @@ export class BookingsController_2024_04_15 {
   }
 
   @Get("/:bookingUid")
-  async getBooking(@Param("bookingUid") bookingUid: string): Promise<GetBookingOutput_2024_04_15> {
+  @UseGuards(OptionalApiAuthGuard)
+  async getBooking(
+    @Param("bookingUid") bookingUid: string,
+    @GetOptionalUser() user: AuthOptionalUser
+  ): Promise<GetBookingOutput_2024_04_15> {
     const { bookingInfo } = await getBookingInfo(bookingUid);
 
-    if (!bookingInfo) {
+    // The legacy response exposes the raw booking and has no public seat projection.
+    if (
+      !bookingInfo ||
+      ((bookingInfo.eventType?.seatsPerTimeSlot || bookingInfo.seatsReferences.length) &&
+        (!user || bookingInfo.user?.id !== user.id))
+    ) {
       throw new NotFoundException(`Booking with UID=${bookingUid} does not exist.`);
     }
 

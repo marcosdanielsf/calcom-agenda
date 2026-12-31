@@ -87,6 +87,22 @@ type DatabaseBooking = Booking & {
 
 type BookingWithUser = Booking & { user: DatabaseUser | null };
 
+// A public roster is not permission to read a participant's answers or use their seat link.
+function visibleSeats(booking: DatabaseBooking, canManage: boolean, seatUid?: string): DatabaseBooking {
+  if (canManage) return booking;
+  const location = booking.location;
+  return {
+    ...booking,
+    description: null,
+    location: location && /^(?:tel:|mailto:|\+?[\d\s().-]{7,}$)|@/i.test(location.trim()) ? null : location,
+    attendees: booking.attendees.map((person) =>
+      seatUid && person.bookingSeat?.referenceUid === seatUid
+        ? person
+        : { ...person, phoneNumber: null, bookingSeat: null }
+    ),
+  };
+}
+
 type DatabaseMetadata = z.infer<typeof bookingMetadataSchema>;
 
 @Injectable()
@@ -327,11 +343,22 @@ export class OutputBookingsService_2024_08_13 {
     userIsEventTypeAdminOrOwner: boolean
   ): Promise<CreateSeatedBookingOutput_2024_08_13> {
     const showAttendees = userIsEventTypeAdminOrOwner || !!databaseBooking.eventType?.seatsShowAttendees;
-    const getSeatedBookingOutput = await this.getOutputSeatedBooking(databaseBooking, showAttendees);
+    const getSeatedBookingOutput = await this.getOutputSeatedBooking(
+      databaseBooking,
+      showAttendees,
+      userIsEventTypeAdminOrOwner,
+      seatUid
+    );
     return { ...getSeatedBookingOutput, seatUid };
   }
 
-  async getOutputSeatedBooking(databaseBooking: DatabaseBooking, showAttendees: boolean) {
+  async getOutputSeatedBooking(
+    bookingData: DatabaseBooking,
+    showAttendees: boolean,
+    canManage = false,
+    seatUid?: string
+  ) {
+    const databaseBooking = visibleSeats(bookingData, canManage, seatUid);
     const dateStart = DateTime.fromISO(databaseBooking.startTime.toISOString());
     const dateEnd = DateTime.fromISO(databaseBooking.endTime.toISOString());
     const duration = dateEnd.diff(dateStart, "minutes").minutes;
@@ -391,6 +418,7 @@ export class OutputBookingsService_2024_08_13 {
             bookingFieldsResponses: {},
           };
           const attendeeParsed = plainToClass(SeatedAttendee, attendeeData, { strategy: "excludeAll" });
+          if (!attendee.bookingSeat) return attendeeParsed;
           attendeeParsed.bookingFieldsResponses = responses || {};
           attendeeParsed.metadata = safeParse(
             seatedBookingMetadataSchema,
@@ -408,7 +436,7 @@ export class OutputBookingsService_2024_08_13 {
     return parsed;
   }
 
-  async getOutputRecurringSeatedBookings(bookingsIds: number[], showAttendees: boolean) {
+  async getOutputRecurringSeatedBookings(bookingsIds: number[], showAttendees: boolean, canManage = false) {
     const databaseBookings = await this.bookingsRepository.getByIdsWithAttendeesWithBookingSeatAndUserAndEvent(bookingsIds);
     
     const bookingsMap = new Map(databaseBookings.map(booking => [booking.id, booking]));
@@ -418,7 +446,7 @@ export class OutputBookingsService_2024_08_13 {
       if (!databaseBooking) {
         throw new Error(`Booking with id=${bookingId} was not found in the database`);
       }
-      return this.getOutputRecurringSeatedBooking(databaseBooking, showAttendees);
+      return this.getOutputRecurringSeatedBooking(databaseBooking, showAttendees, canManage);
     });
 
     return transformed.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
@@ -456,12 +484,20 @@ export class OutputBookingsService_2024_08_13 {
     const showAttendees = userIsEventTypeAdminOrOwner || !!databaseBooking.eventType?.seatsShowAttendees;
     const getRecurringSeatedBookingOutput = this.getOutputRecurringSeatedBooking(
       databaseBooking,
-      showAttendees
+      showAttendees,
+      userIsEventTypeAdminOrOwner,
+      seatUid
     );
     return { ...getRecurringSeatedBookingOutput, seatUid };
   }
 
-  getOutputRecurringSeatedBooking(databaseBooking: DatabaseBooking, showAttendees: boolean) {
+  getOutputRecurringSeatedBooking(
+    bookingData: DatabaseBooking,
+    showAttendees: boolean,
+    canManage = false,
+    seatUid?: string
+  ) {
+    const databaseBooking = visibleSeats(bookingData, canManage, seatUid);
     const dateStart = DateTime.fromISO(databaseBooking.startTime.toISOString());
     const dateEnd = DateTime.fromISO(databaseBooking.endTime.toISOString());
     const duration = dateEnd.diff(dateStart, "minutes").minutes;
@@ -520,6 +556,7 @@ export class OutputBookingsService_2024_08_13 {
             bookingFieldsResponses: {},
           };
           const attendeeParsed = plainToClass(SeatedAttendee, attendeeData, { strategy: "excludeAll" });
+          if (!attendee.bookingSeat) return attendeeParsed;
           attendeeParsed.bookingFieldsResponses = responses || {};
           attendeeParsed.metadata = safeParse(
             seatedBookingMetadataSchema,

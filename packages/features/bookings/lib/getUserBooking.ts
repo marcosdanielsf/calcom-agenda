@@ -51,6 +51,7 @@ const getUserBooking = async (uid: string) => {
       eventType: {
         select: {
           eventName: true,
+          seatsPerTimeSlot: true,
           slug: true,
           timeZone: true,
           schedulingType: true,
