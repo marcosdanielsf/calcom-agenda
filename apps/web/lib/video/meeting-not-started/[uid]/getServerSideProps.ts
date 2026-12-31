@@ -21,14 +21,13 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     return redirect;
   }
 
-  const bookingObj = Object.assign({}, booking, {
-    startTime: booking.startTime.toString(),
-    endTime: booking.endTime.toString(),
-  });
-
   return {
     props: {
-      booking: bookingObj,
+      booking: {
+        title: booking.title,
+        startTime: booking.startTime.toString(),
+        endTime: booking.endTime.toString(),
+      },
     },
   };
 }

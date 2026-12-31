@@ -277,6 +277,9 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     isOrganizer,
   });
 
+  const seatGuest = !isOrganizer && !!(booking.eventType?.seatsPerTimeSlot || booking._count.seatsReferences);
+  const hideOrganizerEmail = !!booking.eventType?.hideOrganizerEmail;
+
   return {
     props: {
       meetingUrl: videoReference.meetingUrl ?? "",
@@ -284,14 +287,20 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
         meetingPassword: videoReference.meetingPassword,
       }),
       booking: {
-        ...bookingObj,
-        ...(bookingObj.description && { description: md.render(bookingObj.description) }),
-        user: bookingObj.user
+        uid: booking.uid,
+        title: booking.title,
+        startTime: bookingObj.startTime,
+        endTime: bookingObj.endTime,
+        eventType: { hideOrganizerEmail },
+        attendees: seatGuest && !booking.eventType?.seatsShowAttendees ? [] : booking.attendees,
+        description: !seatGuest && booking.description ? md.render(booking.description) : null,
+        user: booking.user
           ? {
-              ...bookingObj.user,
-              organization: profile?.organization,
+              name: booking.user.name,
+              timeZone: booking.user.timeZone,
+              email: hideOrganizerEmail ? null : booking.user.email,
             }
-          : bookingObj.user,
+          : null,
       },
       hasTeamPlan: !!hasTeamPlan,
       calVideoLogo,

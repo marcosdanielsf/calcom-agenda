@@ -916,13 +916,18 @@ export class BookingRepository implements IBookingRepository {
         uid: bookingUid,
       },
       select: {
-        ...bookingMinimalSelect,
         uid: true,
+        title: true,
+        startTime: true,
+        endTime: true,
         description: true,
-        isRecorded: true,
+        attendees: { select: { id: true, name: true, email: true } },
+        _count: { select: { seatsReferences: true } },
         eventType: {
           select: {
             id: true,
+            seatsPerTimeSlot: true,
+            seatsShowAttendees: true,
             hideOrganizerEmail: true,
             hosts: {
               select: {
