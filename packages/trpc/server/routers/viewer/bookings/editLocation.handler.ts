@@ -91,6 +91,7 @@ async function updateBookingLocationInDb({
   const isSeatedEvent = !!evt.seatsPerTimeSlot;
   const bookingMetadataUpdate = {
     videoCallUrl: getVideoCallUrlFromCalEvent(evt),
+    ...(isSeatedEvent && { nexusSeatLocationSource: "booking" }),
   };
   const referencesToCreate = references.map((reference) => {
     const { credentialId, ...restReference } = reference;

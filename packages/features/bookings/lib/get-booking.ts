@@ -130,8 +130,11 @@ export function seatOptionValue(responses: unknown) {
     : null;
 }
 
-export function sharedSeatLocation(location: string | null, responses: unknown, locations?: unknown) {
+export function sharedSeatLocation(location: string | null, responses: unknown, locations?: unknown, metadata?: unknown) {
   if (!location) return null;
+  if (metadata && typeof metadata === "object" && "nexusSeatLocationSource" in metadata) {
+    return metadata.nexusSeatLocationSource === "booking" ? location : null;
+  }
   // Seated bookings can store responses only on BookingSeat. Prefer an explicit host setting.
   if (Array.isArray(locations)) {
     if (
@@ -225,7 +228,7 @@ export function sharedSeatFields(
   return {
     location:
       seatOptionValue(ownResponses) ??
-      sharedSeatLocation(booking.location ?? null, booking.responses, booking.eventType?.locations),
+      sharedSeatLocation(booking.location ?? null, booking.responses, booking.eventType?.locations, booking.metadata),
     title: booking.eventType?.title ?? "",
     metadata: sharedSeatMetadata(booking.metadata),
     description: null,

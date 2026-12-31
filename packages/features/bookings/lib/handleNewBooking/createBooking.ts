@@ -462,6 +462,19 @@ function buildNewBookingData(params: CreateBookingParams) {
     }
   }
 
+  if (evt.seatsPerTimeSlot) {
+    // Record provenance before seats move or the host changes the available options.
+    const metadata = newBookingData.metadata;
+    const answer = input.responses?.location;
+    const hostLocation = eventType.eventTypeData.locations?.some(
+      (item) => evt.location && [item.address, item.link, item.hostPhoneNumber, item.type].includes(evt.location)
+    );
+    newBookingData.metadata = {
+      ...(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {}),
+      nexusSeatLocationSource: !answer?.optionValue && (hostLocation || answer?.value) ? "booking" : "seat",
+    };
+  }
+
   return {
     newBookingData,
     originalBookingUpdateDataForCancellation,
