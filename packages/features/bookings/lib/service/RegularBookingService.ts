@@ -2013,7 +2013,6 @@ async function handler(
       }
 
       if (firstSeat) evt.attendeeSeatId = firstSeat.referenceUid;
-      if (classMove?.afterCommit) await classMove.afterCommit(evt);
     } else {
       const { booking: dryRunBooking, troubleshooterData: _troubleshooterData } = buildDryRunBooking({
         eventTypeId,
@@ -2287,6 +2286,7 @@ async function handler(
     referencesToCreate = createManager.referencesToCreate;
     videoCallUrl = evt.videoCallData?.url ? evt.videoCallData.url : null;
 
+    const additionalInformation: AdditionalInformation = {};
     if (results.length > 0 && results.every((res) => !res.success)) {
       const error = {
         errorCode: "BookingCreatingMeetingFailed",
@@ -2298,8 +2298,6 @@ async function handler(
         safeStringify({ error, results })
       );
     } else {
-      const additionalInformation: AdditionalInformation = {};
-
       if (results.length) {
         // Handle Google Meet results
         // We use the original booking location since the evt location changes to daily
@@ -2393,6 +2391,9 @@ async function handler(
           bookingEmailsAndSmsTaskerAction = BookingActionMap.confirmed;
         }
       }
+    }
+    if (classMove?.afterCommit) {
+      await classMove.afterCommit({ ...evt, additionalInformation });
     }
   } else {
     // If isConfirmedByDefault is false, then booking can't be considered ACCEPTED and thus EventManager has no role to play. Booking is created as PENDING

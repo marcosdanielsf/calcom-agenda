@@ -19,7 +19,7 @@ import { getMockRequestDataForBooking } from "@calcom/testing/lib/bookingScenari
 import { getMockRequestDataForCancelBooking } from "@calcom/testing/lib/bookingScenario/getMockRequestDataForCancelBooking";
 import { setupAndTeardown } from "@calcom/testing/lib/bookingScenario/setupAndTeardown";
 
-import { describe, test, vi, expect } from "vitest";
+import { describe, test, vi, expect, onTestFinished } from "vitest";
 
 import { appStoreMetadata } from "@calcom/app-store/apps.metadata.generated";
 import * as emailManager from "@calcom/emails/email-manager";
@@ -1049,6 +1049,92 @@ describe("handleSeats", () => {
     });
 
     describe("Rescheduling a booking", () => {
+      async function prepareClassMove() {
+        const attendee = getMockBookingAttendee({
+          id: 22,
+          name: "Student",
+          email: "student@example.com",
+          locale: "en",
+          timeZone: "UTC",
+          bookingSeat: { referenceUid: "student-seat", data: {} },
+        });
+        const slot = (dateIncrement: number) => {
+          const { dateString } = getDate({ dateIncrement });
+          return { startTime: `${dateString}T04:00:00Z`, endTime: `${dateString}T04:30:00Z` };
+        };
+        const target = slot(2);
+        await createBookingScenario(
+          getScenarioData({
+            organizer: getOrganizer({
+              id: 101,
+              name: "Organizer",
+              email: "organizer@example.com",
+              schedules: [TestData.schedules.IstWorkHours],
+            }),
+            eventTypes: [
+              {
+                id: 1,
+                slug: "class",
+                slotInterval: 30,
+                length: 30,
+                users: [{ id: 101 }],
+                userId: 101,
+                seatsPerTimeSlot: 3,
+                metadata: { nexusClass: true },
+              },
+            ],
+            bookings: [
+              {
+                id: 11,
+                uid: "source-class",
+                userId: 101,
+                eventTypeId: 1,
+                status: BookingStatus.ACCEPTED,
+                ...slot(1),
+                attendees: [attendee],
+              },
+            ],
+          })
+        );
+        // Prismock cannot execute the advisory lock or the SELECT FOR SHARE.
+        const raw = vi.spyOn(prismaMock, "$queryRaw").mockResolvedValue([{ owner: 101, capacity: 3 }]);
+        onTestFinished(() => raw.mockRestore());
+        const url = "https://video.example.com/new-class";
+        mockSuccessfulVideoMeetingCreation({
+          metadataLookupKey: "dailyvideo",
+          videoMeetingData: { id: "new-class", password: "mock", url },
+        });
+        const notices: { uid?: string | null; url?: string | null; seat?: string | null }[] = [];
+        // The manager mutates the same event later. Snapshot it at delivery time.
+        const send = vi
+          .spyOn(emailManager, "sendRescheduledSeatEmailAndSMS")
+          .mockImplementation(async (event) => {
+            notices.push({ uid: event.uid, url: event.videoCallData?.url, seat: event.attendeeSeatId });
+          });
+        onTestFinished(() => send.mockRestore());
+        const bookingData = getMockRequestDataForBooking({
+          data: {
+            eventTypeId: 1,
+            responses: {
+              email: attendee.email,
+              name: attendee.name,
+              location: { optionValue: "", value: BookingLocations.CalVideo },
+            },
+            rescheduleUid: "student-seat",
+            start: target.startTime,
+            end: target.endTime,
+            user: "seatedAttendee",
+          },
+        });
+        return { move: () => getNewBookingHandler()({ bookingData }), notices, url };
+      }
+
+      test("class move to a new slot sends the new room once", async () => {
+        const { move, notices, url } = await prepareClassMove();
+        const booking = await move();
+        expect(notices).toEqual([{ uid: booking.uid, url, seat: "student-seat" }]);
+      });
+
       test("When rescheduling to an existing booking, move attendee", async () => {
         const handleNewBooking = getNewBookingHandler();
 
