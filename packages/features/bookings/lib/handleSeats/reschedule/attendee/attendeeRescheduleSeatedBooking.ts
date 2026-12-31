@@ -4,6 +4,7 @@ import { sendRescheduledSeatEmailAndSMS } from "@calcom/emails/email-manager";
 import { CalendarEventBuilder } from "@calcom/features/CalendarEventBuilder";
 import type EventManager from "@calcom/features/bookings/lib/EventManager";
 import { getTranslation } from "@calcom/i18n/server";
+import logger from "@calcom/lib/logger";
 import prisma from "@calcom/prisma";
 import type { Person, CalendarEvent } from "@calcom/types/Calendar";
 
@@ -32,12 +33,20 @@ const attendeeRescheduleSeatedBooking = async (
     const source = originalRescheduledBooking;
     const syncSource = async () => {
       if (!source?.references.length) return;
-      const remaining = await prisma.attendee.findMany({
-        where: { bookingId: source.id },
-        select: { email: true, name: true, timeZone: true },
-      });
-      if (!(await lastAttendeeDeleteBooking(source, remaining, originalBookingEvt))) {
-        await eventManager.updateCalendarAttendees(originalBookingEvt, source);
+      try {
+        const remaining = await prisma.attendee.findMany({
+          where: { bookingId: source.id },
+          select: { email: true, name: true, timeZone: true },
+        });
+        if (!(await lastAttendeeDeleteBooking(source, remaining, originalBookingEvt))) {
+          await eventManager.updateCalendarAttendees(originalBookingEvt, source, true);
+        }
+      } catch (error) {
+        // The seat has already moved. A retry would conflict with the committed destination.
+        logger.warn("Class source calendar sync failed after seat transfer", {
+          bookingId: source.id,
+          error: error instanceof Error ? error.name : "UnknownError",
+        });
       }
     };
     if (!newTimeSlotBooking) {

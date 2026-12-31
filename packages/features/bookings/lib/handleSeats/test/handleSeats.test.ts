@@ -1049,7 +1049,7 @@ describe("handleSeats", () => {
     });
 
     describe("Rescheduling a booking", () => {
-      async function prepareClassMove() {
+      async function prepareClassMove(existing = false) {
         const attendee = getMockBookingAttendee({
           id: 22,
           name: "Student",
@@ -1096,6 +1096,22 @@ describe("handleSeats", () => {
             ],
           })
         );
+        if (existing) {
+          await prismaMock.booking.create({
+            data: {
+              id: 12,
+              uid: "target-class",
+              title: "Class",
+              userId: 101,
+              eventTypeId: 1,
+              status: BookingStatus.ACCEPTED,
+              startTime: new Date(target.startTime),
+              endTime: new Date(target.endTime),
+              attendees: { create: { name: "Other", email: "other@example.com", timeZone: "UTC" } },
+            },
+            select: { id: true },
+          });
+        }
         // Prismock cannot execute the advisory lock or the SELECT FOR SHARE.
         const raw = vi.spyOn(prismaMock, "$queryRaw").mockResolvedValue([{ owner: 101, capacity: 3 }]);
         onTestFinished(() => raw.mockRestore());
@@ -1133,6 +1149,38 @@ describe("handleSeats", () => {
         const { move, notices, url } = await prepareClassMove();
         const booking = await move();
         expect(notices).toEqual([{ uid: booking.uid, url, seat: "student-seat" }]);
+      });
+
+      test.each([
+        false,
+        true,
+      ])("class move survives failed source deletion (existing=%s)", async (existing) => {
+        const { move, notices, url } = await prepareClassMove(existing);
+        const credential = await prismaMock.credential.create({
+          data: { type: "mock_video", key: {} },
+          select: { id: true },
+        });
+        await prismaMock.bookingReference.create({
+          data: { bookingId: 11, type: "mock_video", uid: "old-room", credentialId: credential.id },
+          select: { id: true },
+        });
+        const video = await import("@calcom/features/conferencing/lib/videoClient");
+        const remove = vi.spyOn(video, "deleteMeeting").mockRejectedValueOnce(new Error("Video API 503"));
+        const { default: EventManager } = await import("../../EventManager");
+        const update = vi
+          .spyOn(EventManager.prototype, "updateCalendarAttendees")
+          .mockResolvedValue(undefined);
+        onTestFinished(() => {
+          remove.mockRestore();
+          update.mockRestore();
+        });
+        await move();
+        expect(remove).toHaveBeenCalledWith(expect.anything(), "old-room");
+        if (existing)
+          expect(update).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 12 }));
+        expect(notices).toHaveLength(1);
+        expect(notices[0].seat).toBe("student-seat");
+        if (!existing) expect(notices[0].url).toBe(url);
       });
 
       test("When rescheduling to an existing booking, move attendee", async () => {
