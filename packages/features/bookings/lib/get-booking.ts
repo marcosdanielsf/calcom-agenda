@@ -145,6 +145,41 @@ export function sharedSeatLocation(location: string | null, responses: unknown, 
   return seatOptionValue(responses) === location ? null : location;
 }
 
+export async function managedSeatEventIds(
+  client: PrismaClient,
+  userId: number,
+  eventIds?: number[]
+) {
+  const members = { some: { userId, accepted: true, role: { in: ["ADMIN", "OWNER"] } } } satisfies Prisma.MembershipListRelationFilter;
+  const team = { OR: [{ members }, { parent: { members } }] };
+  const events = await client.eventType.findMany({
+    where: {
+      ...(eventIds ? { id: { in: eventIds } } : { seatsPerTimeSlot: { gt: 0 } }),
+      OR: [
+        { userId },
+        { hosts: { some: { userId } } },
+        { users: { some: { id: userId } } },
+        { team },
+        { parent: { team } },
+        { teamId: null, owner: { organization: { members } } },
+      ],
+    },
+    select: { id: true },
+  });
+  return new Set(events.map(({ id }) => id));
+}
+
+export async function canManageSeatBooking(
+  organizerId: number | null | undefined,
+  eventTypeId: number | null | undefined,
+  userId?: number | null
+) {
+  if (!userId) return false;
+  const manager = !!eventTypeId && organizerId !== userId &&
+    (await managedSeatEventIds(prisma, userId, [eventTypeId])).has(eventTypeId);
+  return seatVisibility(organizerId, { id: userId }, manager).canManage;
+}
+
 export function seatVisibility(
   organizerId: number | null | undefined,
   user: { id?: number; email?: string | null } | null | undefined,
@@ -191,6 +226,75 @@ export function sharedSeatFields(booking: {
   };
 }
 
+export const handleSeatsEventTypeOnBooking = async (
+  eventType: {
+    locations?: unknown;
+    seatsPerTimeSlot?: number | null;
+    seatsShowAttendees: boolean | null;
+    seatsShowAvailabilityCount: boolean | null;
+    [x: string | number | symbol]: unknown;
+  },
+  bookingInfo: Partial<
+    Prisma.BookingGetPayload<{
+      include: {
+        attendees: { select: { name: true; email: true; phoneNumber: true } };
+        seatsReferences: { select: { referenceUid: true } };
+        user: {
+          select: {
+            id: true;
+            name: true;
+            email: true;
+            username: true;
+            timeZone: true;
+          };
+        };
+      };
+    }>
+  >,
+  seatReferenceUid?: string,
+  isHost?: boolean,
+  viewerEmail?: string | null
+) => {
+  if (!isHost) Object.assign(bookingInfo, sharedSeatFields({ ...bookingInfo, eventType }));
+  bookingInfo.responses ??= {};
+  const seat =
+    (seatReferenceUid || (!isHost && viewerEmail)) && bookingInfo.id
+      ? await prisma.bookingSeat.findFirst({
+          where: {
+            bookingId: bookingInfo.id,
+            ...(seatReferenceUid
+              ? { referenceUid: seatReferenceUid }
+              : { attendee: { email: viewerEmail ?? "", bookingId: bookingInfo.id } }),
+          },
+          select: {
+            data: true,
+            referenceUid: true,
+            attendee: { select: { email: true, phoneNumber: true } },
+          },
+        })
+      : null;
+  if (seat) {
+    const data = seat.data as { description?: string; responses?: Prisma.JsonValue } | null;
+    bookingInfo.description = data?.description ?? null;
+    bookingInfo.responses = bookingResponsesDbSchema.parse(data?.responses ?? {});
+    bookingInfo.location = seatOptionValue(bookingInfo.responses) ?? bookingInfo.location ?? null;
+  }
+
+  if (!isHost) {
+    // A visible roster does not grant access to other seats or their reminder numbers.
+    const access = seatVisibility(null, null, false, eventType.seatsShowAttendees, seat?.referenceUid);
+    bookingInfo.seatsReferences = seat ? [{ referenceUid: seat.referenceUid }] : [];
+    const own = bookingInfo.attendees?.find(
+      (person) =>
+        seat && person.email === seat.attendee.email && person.phoneNumber === seat.attendee.phoneNumber
+    );
+    bookingInfo.attendees = (bookingInfo.attendees ?? [])
+      .filter((person) => access.visible(person.email, person === own ? seat?.referenceUid : undefined))
+      .map((person) => (person === own ? person : { ...person, phoneNumber: null }));
+  }
+  return bookingInfo;
+};
+
 export const getBookingForReschedule = async (uid: string, userId?: number) => {
   let rescheduleUid: string | null = null;
   const theBooking = await prisma.booking.findUnique({
@@ -200,25 +304,10 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
     select: {
       id: true,
       userId: true,
-      user: {
-        select: {
-          organizationId: true,
-        },
-      },
+      eventTypeId: true,
       eventType: {
         select: {
           seatsPerTimeSlot: true,
-          teamId: true,
-          hosts: {
-            select: {
-              userId: true,
-            },
-          },
-          owner: {
-            select: {
-              id: true,
-            },
-          },
         },
       },
     },
@@ -244,6 +333,7 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
           select: {
             uid: true,
             userId: true,
+            eventTypeId: true,
             eventType: { select: { hosts: { select: { userId: true } } } },
           },
         },
@@ -258,8 +348,8 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
       rescheduleUid = bookingSeat.booking.uid;
       isSeatHost =
         userId !== undefined &&
-        (bookingSeat.booking.userId === userId ||
-          !!bookingSeat.booking.eventType?.hosts.some((host) => host.userId === userId));
+        (!!bookingSeat.booking.eventType?.hosts.some((host) => host.userId === userId) ||
+          await canManageSeatBooking(bookingSeat.booking.userId, bookingSeat.booking.eventTypeId, userId));
     }
   }
 
@@ -267,11 +357,7 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
   // Otherwise, we return null here.
   let hasOwnershipOnBooking = false;
   if (theBooking?.eventType?.seatsPerTimeSlot) {
-    const isOwnerOfBooking = theBooking.userId === userId;
-
-    const isHostOfEventType = theBooking?.eventType?.hosts.some((host) => host.userId === userId);
-
-    if (!isOwnerOfBooking && !isHostOfEventType) return null;
+    if (!(await canManageSeatBooking(theBooking.userId, theBooking.eventTypeId, userId))) return null;
     hasOwnershipOnBooking = true;
   }
 
@@ -284,7 +370,7 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
   if (!booking) return null;
 
   if (!bookingSeatReferenceUid && !hasOwnershipOnBooking && booking.attendees.some((a) => a.bookingSeat)) {
-    if (!userId || userId !== booking.userId) return null;
+    if (!(await canManageSeatBooking(booking.userId, booking.eventTypeId, userId))) return null;
     hasOwnershipOnBooking = true;
   }
 

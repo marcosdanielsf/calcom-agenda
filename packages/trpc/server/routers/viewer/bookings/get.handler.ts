@@ -1,5 +1,5 @@
 import dayjs from "@calcom/dayjs";
-import { sharedSeatFields } from "@calcom/features/bookings/lib/get-booking";
+import { managedSeatEventIds, seatVisibility, sharedSeatFields } from "@calcom/features/bookings/lib/get-booking";
 import getAllUserBookings from "@calcom/features/bookings/lib/getAllUserBookings";
 import { isTextFilterValue } from "@calcom/features/data-table/lib/utils";
 import { PermissionCheckService } from "@calcom/features/membership/permissionCheckService";
@@ -119,6 +119,8 @@ export async function getBookings({
     fallbackRoles,
     orgId: user.orgId ?? undefined,
   });
+
+  const managedEvents = await managedSeatEventIds(prisma, user.id);
 
   // Only fetch user IDs from teams if we need to validate userIds filter
   // PERFORMANCE: We no longer need to fetch all emails/IDs for the main query since we use subqueries
@@ -253,6 +255,14 @@ export async function getBookings({
         });
       }
     } else {
+      if (managedEvents.size) {
+        bookingQueries.push({
+          query: kysely.selectFrom("Booking")
+            .select(["Booking.id", "Booking.startTime", "Booking.endTime", "Booking.createdAt", "Booking.updatedAt"])
+            .where("Booking.eventTypeId", "in", [...managedEvents]),
+          tables: ["Booking"],
+        });
+      }
       // 1. Current user created bookings
       bookingQueries.push({
         query: kysely
@@ -809,37 +819,36 @@ export async function getBookings({
     })
   );
 
-  const checkIfUserIsHost = (userId: number, booking: (typeof plainBookings)[number]) => {
-    if (booking.user?.id === userId) {
-      return true;
-    }
-
-    if (!booking.eventType?.hosts || booking.eventType.hosts.length === 0) {
-      return false;
-    }
-
-    const attendeeEmails = new Set(booking.attendees.map((attendee) => attendee.email));
-
-    return booking.eventType.hosts.some(({ user: hostUser }) => {
-      return hostUser?.id === userId && attendeeEmails.has(hostUser.email);
-    });
-  };
+  const seated = plainBookings.filter((b) => b.seatsReferences.length || b.eventType?.seatsPerTimeSlot);
+  const ownSeats = seated.length ? await prisma.bookingSeat.findMany({
+    where: { bookingId: { in: seated.map((b) => b.id) }, attendee: { email: user.email } },
+    select: { bookingId: true, referenceUid: true, data: true },
+  }) : [];
+  const byBooking = new Map(ownSeats.map((seat) => [seat.bookingId, seat]));
 
   const bookings = await Promise.all(
     plainBookings.map(async (booking) => {
-      if (
-        (booking.seatsReferences.length || booking.eventType?.seatsPerTimeSlot) &&
-        !checkIfUserIsHost(user.id, booking)
-      ) {
-        Object.assign(booking, sharedSeatFields(booking));
-        booking.seatsReferences = booking.seatsReferences.filter((seat) => seat.attendee?.email === user.email);
+      const access = seatVisibility(booking.user?.id, user, !!booking.eventType && managedEvents.has(booking.eventType.id),
+        booking.eventType?.seatsShowAttendees);
+      const limited = !!(booking.seatsReferences.length || booking.eventType?.seatsPerTimeSlot) && !access.canManage;
+      if (limited) {
+        const own = byBooking.get(booking.id);
+        const data = own?.data as { description?: string; responses?: Prisma.JsonValue } | null;
+        Object.assign(booking, sharedSeatFields(booking, data?.responses), {
+          description: data?.description ?? null,
+          responses: data?.responses ?? {},
+          report: null,
+          references: [],
+          assignmentReasonSortedByCreatedAt: [],
+        });
+        booking.seatsReferences = booking.seatsReferences.filter((seat) => seat.referenceUid === own?.referenceUid);
         booking.attendees = booking.attendees
-          .filter((attendee) => booking.eventType?.seatsShowAttendees || attendee.email === user.email)
-          .map((attendee) => (attendee.email === user.email ? attendee : { ...attendee, phoneNumber: null }));
+          .filter((attendee) => access.visible(attendee.email))
+          .map((attendee) => (access.owns(attendee.email) ? attendee : { ...attendee, phoneNumber: null }));
       }
 
       let rescheduler = null;
-      if (booking.fromReschedule) {
+      if (!limited && booking.fromReschedule) {
         const rescheduledBooking = await prisma.booking.findUnique({
           where: {
             uid: booking.fromReschedule,
@@ -853,11 +862,12 @@ export async function getBookings({
         }
       }
 
+      const { locations: _locations, ...eventType } = booking.eventType ?? {};
       return {
         ...booking,
         rescheduler,
         eventType: {
-          ...booking.eventType,
+          ...eventType,
           recurringEvent: parseRecurringEvent(booking.eventType?.recurringEvent),
           eventTypeColor: parseEventTypeColor(booking.eventType?.eventTypeColor),
           price: booking.eventType?.price || 0,

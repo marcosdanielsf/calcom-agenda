@@ -1,8 +1,6 @@
-import { seatOptionValue, sharedSeatFields } from "@calcom/features/bookings/lib/get-booking";
+export { handleSeatsEventTypeOnBooking } from "@calcom/features/bookings/lib/get-booking";
 import { getBookingFieldsWithSystemFields } from "@calcom/features/bookings/lib/getBookingFields";
-import { bookingResponsesDbSchema } from "@calcom/features/bookings/lib/getBookingResponsesSchema";
 import prisma from "@calcom/prisma";
-import type { Prisma } from "@calcom/prisma/client";
 import { BookingStatus } from "@calcom/prisma/enums";
 import { EventTypeMetaDataSchema } from "@calcom/prisma/zod-utils";
 
@@ -132,72 +130,6 @@ export const getEventTypesFromDB = async (id: number) => {
     bookingFields: getBookingFieldsWithSystemFields({ ...eventType, isOrgTeamEvent }),
     metadata,
   };
-};
-
-export const handleSeatsEventTypeOnBooking = async (
-  eventType: {
-    locations?: unknown;
-    seatsPerTimeSlot?: number | null;
-    seatsShowAttendees: boolean | null;
-    seatsShowAvailabilityCount: boolean | null;
-    [x: string | number | symbol]: unknown;
-  },
-  bookingInfo: Partial<
-    Prisma.BookingGetPayload<{
-      include: {
-        attendees: { select: { name: true; email: true; phoneNumber: true } };
-        seatsReferences: { select: { referenceUid: true } };
-        user: {
-          select: {
-            id: true;
-            name: true;
-            email: true;
-            username: true;
-            timeZone: true;
-          };
-        };
-      };
-    }>
-  >,
-  seatReferenceUid?: string,
-  isHost?: boolean
-) => {
-  if (!isHost) Object.assign(bookingInfo, sharedSeatFields({ ...bookingInfo, eventType }));
-  bookingInfo.responses = {};
-  const seat =
-    seatReferenceUid && bookingInfo.id
-      ? await prisma.bookingSeat.findFirst({
-          where: { bookingId: bookingInfo.id, referenceUid: seatReferenceUid },
-          select: {
-            data: true,
-            referenceUid: true,
-            attendee: { select: { email: true, phoneNumber: true } },
-          },
-        })
-      : null;
-  if (seat) {
-    const data = seat.data as { description?: string; responses?: Prisma.JsonValue } | null;
-    bookingInfo.description = data?.description ?? null;
-    bookingInfo.responses = bookingResponsesDbSchema.parse(data?.responses ?? {});
-    bookingInfo.location = seatOptionValue(bookingInfo.responses) ?? bookingInfo.location ?? null;
-  }
-
-  if (!isHost) {
-    // A visible roster does not grant access to other seats or their reminder numbers.
-    bookingInfo.seatsReferences = seat ? [{ referenceUid: seat.referenceUid }] : [];
-    const own = bookingInfo.attendees?.find(
-      (person) =>
-        seat && person.email === seat.attendee.email && person.phoneNumber === seat.attendee.phoneNumber
-    );
-    bookingInfo.attendees = eventType.seatsShowAttendees
-      ? (bookingInfo.attendees ?? []).map((person) =>
-          person === own ? person : { ...person, phoneNumber: null }
-        )
-      : own
-        ? [own]
-        : [];
-  }
-  return bookingInfo;
 };
 
 export async function getRecurringBookings(recurringEventId: string | null) {
