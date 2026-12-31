@@ -161,62 +161,41 @@ export const handleSeatsEventTypeOnBooking = async (
   isHost?: boolean
 ) => {
   bookingInfo.responses = {};
-  type seatAttendee = {
-    attendee: {
-      email: string;
-      name: string;
-      phoneNumber: string | null;
-    };
-    id: number;
-    data: Prisma.JsonValue;
-    bookingId: number;
-    attendeeId: number;
-    referenceUid: string;
-  } | null;
-  let seatAttendee: seatAttendee = null;
-  if (seatReferenceUid) {
-    seatAttendee = await prisma.bookingSeat.findUnique({
-      where: {
-        referenceUid: seatReferenceUid,
-      },
-      include: {
-        attendee: {
+  const seat =
+    seatReferenceUid && bookingInfo.id
+      ? await prisma.bookingSeat.findFirst({
+          where: { bookingId: bookingInfo.id, referenceUid: seatReferenceUid },
           select: {
-            name: true,
-            email: true,
-            phoneNumber: true,
+            data: true,
+            referenceUid: true,
+            attendee: { select: { email: true, phoneNumber: true } },
           },
-        },
-      },
-    });
-  }
-  if (seatAttendee) {
-    const seatAttendeeData = seatAttendee.data as unknown as {
-      description?: string;
-      responses: Prisma.JsonValue;
-    };
-    bookingInfo.description = seatAttendeeData.description ?? null;
-    bookingInfo.responses = bookingResponsesDbSchema.parse(seatAttendeeData.responses ?? {});
+        })
+      : null;
+  if (seat) {
+    const data = seat.data as { description?: string; responses?: Prisma.JsonValue } | null;
+    bookingInfo.description = data?.description ?? null;
+    bookingInfo.responses = bookingResponsesDbSchema.parse(data?.responses ?? {});
   }
 
-  if (!eventType.seatsShowAttendees && !isHost) {
-    if (seatAttendee) {
-      const attendee = bookingInfo?.attendees?.find((a) => {
-        return (
-          a.email === seatAttendee?.attendee?.email ||
-          (a.phoneNumber && a.phoneNumber === seatAttendee?.attendee?.phoneNumber)
-        );
-      });
-      bookingInfo.attendees = attendee ? [attendee] : [];
-    } else {
-      bookingInfo.attendees = [];
-    }
+  if (!isHost) {
+    // A visible roster does not grant access to other seats or their reminder numbers.
+    bookingInfo.seatsReferences = seat ? [{ referenceUid: seat.referenceUid }] : [];
+    bookingInfo.smsReminderNumber = null;
+    bookingInfo.customInputs = null;
+    if (!seat) bookingInfo.description = null;
+    const own = bookingInfo.attendees?.find(
+      (person) =>
+        seat && person.email === seat.attendee.email && person.phoneNumber === seat.attendee.phoneNumber
+    );
+    bookingInfo.attendees = eventType.seatsShowAttendees
+      ? (bookingInfo.attendees ?? []).map((person) =>
+          person === own ? person : { ...person, phoneNumber: null }
+        )
+      : own
+        ? [own]
+        : [];
   }
-
-  // // @TODO: If handling teams, we need to do more check ups for this.
-  // if (bookingInfo?.user?.id === userId) {
-  //   return;
-  // }
   return bookingInfo;
 };
 
