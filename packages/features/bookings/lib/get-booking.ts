@@ -223,6 +223,10 @@ export function sharedSeatFields(booking: {
     responses: {},
     customInputs: null,
     smsReminderNumber: null,
+    cancellationReason: null,
+    rejectionReason: null,
+    cancelledBy: null,
+    rescheduledBy: null,
   };
 }
 

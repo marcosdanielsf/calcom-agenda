@@ -430,7 +430,7 @@ function buildNewBookingData(params: CreateBookingParams) {
     };
     newBookingData.paid = originalRescheduledBooking.paid;
     newBookingData.fromReschedule = originalRescheduledBooking.uid;
-    if (originalRescheduledBooking.uid) {
+    if (originalRescheduledBooking.uid && !evt.seatsPerTimeSlot && !eventType.eventTypeData.seatsPerTimeSlot) {
       newBookingData.cancellationReason = input.rescheduleReason;
     }
     // Reschedule logic with booking with seats

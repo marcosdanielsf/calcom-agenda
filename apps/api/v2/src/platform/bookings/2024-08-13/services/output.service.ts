@@ -99,6 +99,8 @@ function visibleSeats(booking: DatabaseBooking, canManage: boolean, seatUid?: st
   return {
     ...booking,
     description: null,
+    cancellationReason: null,
+    rescheduledBy: null,
     location: ownLocation ?? sharedSeatLocation(booking.location, booking.responses, booking.eventType?.locations),
     attendees: booking.attendees.filter((person) => access.visible(person.email, person.bookingSeat?.referenceUid)).map((person) =>
       access.owns(person.email, person.bookingSeat?.referenceUid)
@@ -371,7 +373,7 @@ export class OutputBookingsService_2024_08_13 {
     const metadata = safeParse(bookingMetadataSchema, databaseBooking.metadata, defaultBookingMetadata);
     const location = metadata?.videoCallUrl || databaseBooking.location;
     const rescheduledToUid = await this.getRescheduledToUid(databaseBooking);
-    const rescheduledByEmail = await this.getRescheduledByEmail(databaseBooking);
+    const rescheduledByEmail = canManage ? await this.getRescheduledByEmail(databaseBooking) : undefined;
 
     const booking = {
       id: databaseBooking.id,
