@@ -6,6 +6,12 @@ import renderEmail from "../src/renderEmail";
 import AttendeeScheduledEmail from "./attendee-scheduled-email";
 
 export default class AttendeeRescheduledEmail extends AttendeeScheduledEmail {
+  constructor(calEvent: CalendarEvent, attendee: Person, showAttendees?: boolean) {
+    super(calEvent, attendee, showAttendees);
+    // These notices can precede destination creation. The move supplies the location for this recipient.
+    if (calEvent.seatsPerTimeSlot && !calEvent.uid) this.calEvent.location = calEvent.location;
+  }
+
   protected async getNodeMailerPayload(): Promise<Record<string, unknown>> {
     return {
       icalEvent: generateIcsFile({

@@ -6,6 +6,7 @@ import prisma from "@calcom/prisma";
 import type { AdditionalInformation, AppsStatus } from "@calcom/types/Calendar";
 
 import { CalendarEventBuilder } from "@calcom/features/CalendarEventBuilder";
+import { sharedSeatLocation } from "../../../get-booking";
 import type { Booking } from "../../../handleNewBooking/createBooking";
 import { findBookingQuery } from "../../../handleNewBooking/findBookingQuery";
 import { handleAppsStatus } from "../../../handleNewBooking/handleAppsStatus";
@@ -114,6 +115,9 @@ const moveSeatedBookingToNewTimeSlot = async (
     await sendRescheduledEmailsAndSMS(
       {
         ...copyEvent,
+        location:
+          sharedSeatLocation(newBooking.location, newBooking.metadata) ??
+          (rescheduleSeatedBookingObject.responses?.location?.optionValue ? null : copyEvent.location),
         additionalNotes, // Resets back to the additionalNote input and not the override value
         cancellationReason: `$RCH$${rescheduleReason ? rescheduleReason : ""}`, // Removable code prefix to differentiate cancellation from rescheduling for email
       },
