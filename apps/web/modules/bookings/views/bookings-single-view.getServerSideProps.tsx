@@ -1,6 +1,6 @@
 import { eventTypeMetaDataSchemaWithTypedApps } from "@calcom/app-store/zod-utils";
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
-import { canManageSeatBooking } from "@calcom/features/bookings/lib/get-booking";
+import { canManageSeatBooking, hasSeatLocationSource } from "@calcom/features/bookings/lib/get-booking";
 import getBookingInfo from "@calcom/features/bookings/lib/getBookingInfo";
 import { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import { getDefaultEvent } from "@calcom/features/eventtypes/lib/defaultEvents";
@@ -191,6 +191,18 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
   if (seated) {
     await handleSeatsEventTypeOnBooking(eventType, bookingInfo, seatReferenceUid, isLoggedInUserHost, verifiedSeatEmail);
     if (!isLoggedInUserHost) {
+      const hidden = bookingInfoRaw.location;
+      if (
+        hidden &&
+        hidden !== bookingInfo.location &&
+        !hasSeatLocationSource(bookingInfoRaw.metadata) &&
+        Array.isArray(eventType.locations)
+      ) {
+        // A configured option can repeat the private answer in the page props.
+        eventType.locations = eventType.locations.filter(
+          (option) => !option || typeof option !== "object" || !Object.values(option).includes(hidden)
+        );
+      }
       previousBooking = null;
       requiresLoginToUpdate = !bookingInfo.seatsReferences.length;
     }

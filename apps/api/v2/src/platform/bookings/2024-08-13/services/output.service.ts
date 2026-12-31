@@ -102,7 +102,11 @@ function visibleSeats(booking: DatabaseBooking, canManage: boolean, seatUid?: st
     description: null,
     cancellationReason: sharedSeatReason(booking) ?? (booking.status === "REJECTED" ? booking.rejectionReason : null),
     rescheduledBy: null,
-    location: sharedSeatLocation(booking.location, booking.metadata, answers),
+    location: sharedSeatLocation(booking.location, booking.metadata, answers, {
+      responses: booking.responses,
+      eventType: booking.eventType,
+      seats: booking.attendees.map(({ bookingSeat }) => ({ data: bookingSeat?.data })),
+    }),
     attendees: booking.attendees
       .filter((person) => access.visible(person.email, person.bookingSeat?.referenceUid))
       .map((person) =>

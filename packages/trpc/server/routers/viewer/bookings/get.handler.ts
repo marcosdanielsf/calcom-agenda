@@ -1,5 +1,10 @@
 import dayjs from "@calcom/dayjs";
-import { managedSeatEventIds, seatVisibility, sharedSeatFields } from "@calcom/features/bookings/lib/get-booking";
+import {
+  hasSeatLocationSource,
+  managedSeatEventIds,
+  seatVisibility,
+  sharedSeatFields,
+} from "@calcom/features/bookings/lib/get-booking";
 import getAllUserBookings from "@calcom/features/bookings/lib/getAllUserBookings";
 import { isTextFilterValue } from "@calcom/features/data-table/lib/utils";
 import { PermissionCheckService } from "@calcom/features/membership/permissionCheckService";
@@ -820,6 +825,11 @@ export async function getBookings({
   );
 
   const seated = plainBookings.filter((b) => b.seatsReferences.length || b.eventType?.seatsPerTimeSlot);
+  const legacyIds = seated.filter((b) => b.location && !hasSeatLocationSource(b.metadata)).map((b) => b.id);
+  const legacySeats = legacyIds.length ? await prisma.bookingSeat.findMany({
+    where: { bookingId: { in: legacyIds } },
+    select: { bookingId: true, data: true },
+  }) : [];
   const account = seated.length ? await prisma.user.findUnique({
     where: { id: user.id },
     select: { email: true, emailVerified: true },
@@ -844,7 +854,8 @@ export async function getBookings({
       if (limited) {
         const own = byBooking.get(booking.id);
         const data = own?.data as { description?: string; responses?: Prisma.JsonValue } | null;
-        Object.assign(booking, sharedSeatFields(booking, data?.responses), {
+        const seats = legacySeats.filter((seat) => seat.bookingId === booking.id);
+        Object.assign(booking, sharedSeatFields(booking, data?.responses, seats), {
           description: data?.description ?? null,
           responses: data?.responses ?? {},
           report: null,

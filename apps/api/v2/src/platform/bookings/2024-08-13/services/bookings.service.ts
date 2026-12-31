@@ -1220,7 +1220,11 @@ export class BookingsService_2024_08_13 {
         responses: responses as Prisma.JsonObject,
         metadata: booking.metadata as Prisma.JsonObject | null,
         location: limited
-          ? sharedSeatLocation(booking.location, booking.metadata, answers)
+          ? sharedSeatLocation(booking.location, booking.metadata, answers, {
+              responses: booking.responses,
+              eventType,
+              seats: booking.attendees.map(({ bookingSeat }) => ({ data: bookingSeat?.data })),
+            })
           : booking.location,
       },
       eventType: {

@@ -9,7 +9,7 @@ import prisma from "@calcom/prisma";
 import { BookingStatus } from "@calcom/prisma/enums";
 
 import { CalendarEventBuilder } from "@calcom/features/CalendarEventBuilder";
-import { sharedSeatLocation } from "../../../get-booking";
+import { legacyLocationSeats, sharedSeatLocation } from "../../../get-booking";
 import { findBookingQuery } from "../../../handleNewBooking/findBookingQuery";
 import type { createLoggerWithEventDetails } from "../../../handleNewBooking/logger";
 import type { SeatedBooking, RescheduleSeatedBookingObject, NewTimeSlotBooking } from "../../types";
@@ -138,7 +138,11 @@ const combineTwoSeatedBookings = async (
       {
         ...copyEvent,
         uid: updatedNewBooking.uid,
-        location: sharedSeatLocation(updatedNewBooking.location, updatedNewBooking.metadata),
+        location: sharedSeatLocation(updatedNewBooking.location, updatedNewBooking.metadata, undefined, {
+          responses: updatedNewBooking.responses,
+          eventType,
+          seats: await legacyLocationSeats(updatedNewBooking),
+        }),
         isWholeBookingChange: true,
         additionalNotes, // Resets back to the additionalNote input and not the override value
         cancellationReason: `$RCH$${rescheduleReason ? rescheduleReason : ""}`, // Removable code prefix to differentiate cancellation from rescheduling for email

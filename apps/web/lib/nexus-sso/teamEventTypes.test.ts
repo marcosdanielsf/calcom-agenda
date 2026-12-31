@@ -22,7 +22,7 @@ const { db, resolveNexusUser, listCalendars } = vi.hoisted(() => ({
   listCalendars: vi.fn(),
   db: {
     booking: { findUnique: vi.fn() },
-    bookingSeat: { findFirst: vi.fn() },
+    bookingSeat: { findFirst: vi.fn(), findMany: vi.fn() },
     user: { findUnique: vi.fn(), findFirst: vi.fn() },
     credential: { findFirst: vi.fn() },
     selectedCalendar: { updateMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
@@ -84,6 +84,7 @@ const payload = {
 describe("service collective calendar", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    db.bookingSeat.findMany.mockResolvedValue([]);
     db.webhook.findMany.mockResolvedValue([]);
     vi.stubEnv("NEXUS_AGENDA_MOTOR_WEBHOOK_URL", "http://localhost/api/webhook");
     vi.stubEnv("NEXUS_AGENDA_TEAM_WEBHOOK_SECRET", "test-only");
@@ -169,6 +170,24 @@ describe("service collective calendar", () => {
     );
     expect(updated.location).toBe("Sala nova");
     expect(updated.responses).not.toHaveProperty("location");
+  });
+
+  it("seat privacy checks every legacy seat before sharing a host location", async () => {
+    const { handleSeatsEventTypeOnBooking } = await import("../booking");
+    const event = {
+      seatsShowAttendees: true,
+      seatsShowAvailabilityCount: false,
+      locations: [{ type: "inPerson", address: "Sala" }],
+    };
+    const booking = { id: 7, location: "Sala", responses: { location: { value: "inPerson", optionValue: "" } } };
+    expect((await handleSeatsEventTypeOnBooking(event, { ...booking })).location).toBe("Sala");
+    db.bookingSeat.findMany.mockResolvedValueOnce([
+      { data: { responses: booking.responses } },
+      { data: { responses: { location: { value: "attendeeInPerson", optionValue: "Sala" } } } },
+    ]);
+    expect((await handleSeatsEventTypeOnBooking(event, { ...booking })).location).toBeNull();
+    expect((await handleSeatsEventTypeOnBooking(event, { ...booking, responses: null })).location).toBe("Sala");
+    expect((await handleSeatsEventTypeOnBooking(event, { id: 7, location: "Rua A" })).location).toBeNull();
   });
 
   it("seat privacy keeps the signed-in attendee's controls when the roster is closed", async () => {

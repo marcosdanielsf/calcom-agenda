@@ -1,4 +1,8 @@
-import { sharedSeatLocation } from "@calcom/features/bookings/lib/get-booking";
+import {
+  hasSeatLocationSource,
+  legacyLocationSeats,
+  sharedSeatLocation,
+} from "@calcom/features/bookings/lib/get-booking";
 import { SystemField } from "@calcom/lib/bookings/SystemField";
 import { getRichDescription } from "@calcom/lib/CalEventParser";
 import { dbReadResponseSchema } from "@calcom/lib/dbReadResponseSchema";
@@ -67,8 +71,10 @@ export default class AttendeeScheduledEmail extends BaseEmail {
         where: { uid: event.uid },
         select: {
           metadata: true,
+          id: true,
+          responses: true,
           location: true,
-          eventType: { select: { title: true, description: true, bookingFields: true } },
+          eventType: { select: { title: true, description: true, bookingFields: true, locations: true } },
           seatsReferences: {
             where: { attendee: { email: { equals: this.attendee.email, mode: "insensitive" }, booking: { uid: event.uid } } },
             select: { referenceUid: true, data: true, attendee: { select: { email: true } } },
@@ -83,8 +89,11 @@ export default class AttendeeScheduledEmail extends BaseEmail {
         const data = seat?.data as { description?: string; responses?: Record<string, unknown> } | null;
         event.title = booking.eventType?.title ?? event.type;
         event.description = booking.eventType?.description;
-        event.location = sharedSeatLocation(booking.location, booking.metadata, data?.responses) ??
-          (event.isWholeBookingChange ? event.location : null);
+        event.location =
+          sharedSeatLocation(booking.location, booking.metadata, data?.responses, {
+            ...booking,
+            seats: await legacyLocationSeats(booking),
+          }) ?? (event.isWholeBookingChange && hasSeatLocationSource(booking.metadata) ? event.location : null);
         event.attendeeSeatId = seat?.referenceUid;
         if (!event.hideCalendarNotes) {
           event.additionalNotes = data?.description;
