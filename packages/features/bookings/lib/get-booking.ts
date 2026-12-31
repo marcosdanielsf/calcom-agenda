@@ -296,7 +296,10 @@ export const handleSeatsEventTypeOnBooking = async (
     const data = seat.data as { description?: string; responses?: Prisma.JsonValue } | null;
     bookingInfo.description = data?.description ?? null;
     const responses = bookingResponsesDbSchema.parse(data?.responses ?? {});
-    if (!isHost && bookingInfo.location) delete responses.location;
+    const shared = isHost
+      ? sharedSeatLocation(bookingInfo.location ?? null, bookingInfo.metadata)
+      : bookingInfo.location;
+    if (shared) delete responses.location;
     else bookingInfo.location = seatOptionValue(responses) ?? bookingInfo.location ?? null;
     bookingInfo.responses = responses;
   }
@@ -404,16 +407,14 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
     );
     if (!own) return null;
     booking.attendees = [own];
+    booking.description = bookingSeatData?.description ?? null;
+    booking.responses = bookingResponsesDbSchema.parse(bookingSeatData?.responses ?? {});
+    const shared = sharedSeatLocation(booking.location, seatMetadata);
+    if (shared) delete booking.responses.location;
     if (!isSeatHost) {
       booking.smsReminderNumber = null;
       booking.customInputs = null;
-      booking.location = sharedSeatLocation(booking.location, seatMetadata);
-    }
-    booking.description = bookingSeatData?.description ?? null;
-    booking.responses = bookingResponsesDbSchema.parse(bookingSeatData?.responses ?? {});
-    if (!isSeatHost) {
-      if (booking.location) delete booking.responses.location;
-      else booking.location = seatOptionValue(booking.responses);
+      booking.location = shared ?? seatOptionValue(booking.responses);
     }
   }
   return {
