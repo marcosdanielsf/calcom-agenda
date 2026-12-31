@@ -926,6 +926,7 @@ export class BookingRepository implements IBookingRepository {
         eventType: {
           select: {
             id: true,
+            title: true,
             seatsPerTimeSlot: true,
             seatsShowAttendees: true,
             hideOrganizerEmail: true,
@@ -994,8 +995,11 @@ export class BookingRepository implements IBookingRepository {
         uid: bookingUid,
       },
       select: {
-        ...bookingMinimalSelect,
-        uid: true,
+        title: true,
+        startTime: true,
+        endTime: true,
+        eventType: { select: { title: true, seatsPerTimeSlot: true } },
+        _count: { select: { seatsReferences: true } },
       },
     });
   }

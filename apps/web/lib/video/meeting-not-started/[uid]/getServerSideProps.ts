@@ -6,7 +6,7 @@ import { prisma } from "@calcom/prisma";
 // change the type
 export async function getServerSideProps(context: GetServerSidePropsContext) {
   const bookingRepo = new BookingRepository(prisma);
-  const booking = await bookingRepo.findBookingByUid({
+  const booking = await bookingRepo.findBookingForMeetingEndedPage({
     bookingUid: context.query.uid as string,
   });
 
@@ -24,7 +24,9 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
   return {
     props: {
       booking: {
-        title: booking.title,
+        title: booking.eventType?.seatsPerTimeSlot || booking._count.seatsReferences
+          ? booking.eventType?.title ?? ""
+          : booking.title,
         startTime: booking.startTime.toString(),
         endTime: booking.endTime.toString(),
       },
