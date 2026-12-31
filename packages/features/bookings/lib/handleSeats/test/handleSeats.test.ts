@@ -1226,10 +1226,51 @@ describe("handleSeats", () => {
         expect(source?.[0].attendees.map(({ email }) => email)).toEqual(["remaining@example.com"]);
       });
 
-      test("class move cannot erase attendance after the class has started", async () => {
-        const { move, notices } = await prepareClassMove(true, -1);
+      test.each([
+        true,
+        false,
+      ])("class move after start returns 403 and rolls back (existing=%s)", async (existing) => {
+        const { move, notices } = await prepareClassMove(existing, -1);
+        // Prismock runs the transaction callback without rollback. Track its uncommitted insert
+        // and restore only bookings on rejection, so changes to the seat or attendance stay visible.
+        const db = prismaMock as typeof prismaMock & { getData(): { booking: { id: number }[] } };
+        const transaction = db.$transaction.bind(db);
+        const rolledBack: number[] = [];
+        if (!existing) {
+          Object.defineProperty(db, "$transaction", {
+            configurable: true,
+            value: async (...args: Parameters<typeof transaction>) => {
+              const data = db.getData();
+              const snapshot = structuredClone(data.booking);
+              try {
+                return await transaction(...args);
+              } catch (error) {
+                for (const row of data.booking) {
+                  if (!snapshot.some(({ id }) => id === row.id)) rolledBack.push(row.id);
+                }
+                data.booking = snapshot;
+                throw error;
+              }
+            },
+          });
+          onTestFinished(() => {
+            Reflect.deleteProperty(db, "$transaction");
+          });
+        }
         await prismaMock.attendee.update({ where: { id: 22 }, data: { noShow: true }, select: { id: true } });
         await expect(move()).rejects.toMatchObject({ statusCode: 403 });
+        if (!existing) {
+          expect(rolledBack).toHaveLength(1);
+          expect(await prismaMock.booking.findMany({ select: { id: true, status: true } })).toEqual([
+            { id: 11, status: BookingStatus.ACCEPTED },
+          ]);
+        }
+        expect(
+          await prismaMock.bookingSeat.findUnique({
+            where: { referenceUid: "student-seat" },
+            select: { bookingId: true, attendeeId: true },
+          })
+        ).toEqual({ bookingId: 11, attendeeId: 22 });
         const student = await prismaMock.attendee.findUnique({
           where: { id: 22 },
           select: { bookingId: true, noShow: true },
