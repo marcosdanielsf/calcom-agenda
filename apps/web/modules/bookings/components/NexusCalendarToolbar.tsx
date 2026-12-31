@@ -18,7 +18,7 @@ import {
   PlusIcon,
 } from "@coss/ui/icons";
 import type { ReactNode } from "react";
-import { type BookingContact, useNexusContactBooking } from "~/shell/NexusShell";
+import { type BookingContact, useNexusAppointment, useNexusContactBooking } from "~/shell/NexusShell";
 import { useBookingFilters } from "../hooks/useBookingFilters";
 import { useBookingsView } from "../hooks/useBookingsView";
 import type { useCalendarRange } from "../hooks/useCalendarRange";
@@ -130,6 +130,8 @@ export function NexusCalendarToolbar({
 }: Props) {
   const { t, i18n } = useLocale();
   const createContactBooking = useNexusContactBooking(createBooking);
+  const openAppointment = useNexusAppointment();
+  const newAppointment = openAppointment ?? (() => createBooking());
   const [, setView] = useBookingsView({ bookingsV3Enabled });
   const { anchor, setAnchor, range, setRange } = calendarRange;
   const compactPeriod =
@@ -144,6 +146,9 @@ export function NexusCalendarToolbar({
     month: t("agenda_view_monthly"),
   };
   const shortcuts = [
+    ...(openAppointment
+      ? [{ label: t("agenda_direct_booking"), run: () => createBooking(), id: "booking-create-direct" }]
+      : []),
     ...(createContactBooking
       ? [
           {
@@ -163,7 +168,7 @@ export function NexusCalendarToolbar({
       type="button"
       className={action + " min-w-[86px]"}
       data-testid="new-booking-button"
-      onClick={showNewMenu ? undefined : () => createBooking()}>
+      onClick={showNewMenu ? undefined : newAppointment}>
       <PlusIcon className="size-4" />
       {t("new")}
     </button>
@@ -244,7 +249,7 @@ export function NexusCalendarToolbar({
         {showNewMenu ? (
           <Options
             trigger={newButton}
-            items={[{ label: t("agenda_new_booking"), run: () => createBooking() }, ...shortcuts]}
+            items={[{ label: t("agenda_new_booking"), run: newAppointment }, ...shortcuts]}
           />
         ) : (
           newButton

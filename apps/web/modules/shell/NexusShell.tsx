@@ -19,6 +19,7 @@ type ParentTheme = { theme: NexusTheme; requestSignature: string };
 const NexusThemeContext = createContext<NexusTheme | null>(null);
 export type BookingContact = { name: string; email: string };
 const NexusContactBookingContext = createContext<string | null>(null);
+const NexusAppointmentContext = createContext<string | null>(null);
 type SchedulePreview = { savedAt: number; content: ReactNode };
 const SchedulePreviewContext = createContext<{ current: SchedulePreview | null } | null>(null);
 export const useSchedulePreview = () => useContext(SchedulePreviewContext);
@@ -115,6 +116,7 @@ export function NexusShellProvider({
   const [parentTheme, setParentTheme] = useState<ParentTheme | null>(null);
   const [weekStart, setWeekStart] = useState<0 | 1 | 6 | null>(null);
   const [contactBookingOrigin, setContactBookingOrigin] = useState<string | null>(null);
+  const [appointmentOrigin, setAppointmentOrigin] = useState<string | null>(null);
   // Only noninteractive text, kept inside this SSO document. Never send schedules to the parent.
   const schedules = useRef<SchedulePreview | null>(null);
   const [preview, setPreview] = useState<SchedulePreview | null>(null);
@@ -154,6 +156,7 @@ export function NexusShellProvider({
   useEffect(() => {
     if (!active) {
       setContactBookingOrigin(null);
+      setAppointmentOrigin(null);
       setWeekStart(null);
       return;
     }
@@ -163,6 +166,14 @@ export function NexusShellProvider({
       if (window.parent !== window && event.data?.type === "nexus:week-start") {
         const value = event.data.value;
         if (value === null || value === 0 || value === 1 || value === 6) setWeekStart(value);
+        return;
+      }
+      if (
+        window.parent !== window &&
+        event.data?.type === "nexus:appointment-ready" &&
+        Object.keys(event.data).length === 1
+      ) {
+        setAppointmentOrigin(event.origin);
         return;
       }
       if (window.parent !== window && isContactBookingReady(event.data)) {
@@ -244,12 +255,19 @@ export function NexusShellProvider({
       <NexusThemeContext.Provider value={active ? theme : null}>
         {active && <span hidden data-nexus-shell="true" data-nexus-theme={theme} />}
         <NexusContactBookingContext.Provider value={canRequestContactBooking ? contactBookingOrigin : null}>
-          <SchedulePreviewContext.Provider value={active ? schedules : null}>
-            {active && preview && <div data-nexus-schedules-preview="true">{preview.content}</div>}
-            <NexusWeekStartContext.Provider value={active ? weekStart : null}>
-              <div style={{ display: active && preview ? "none" : "contents" }}>{children}</div>
-            </NexusWeekStartContext.Provider>
-          </SchedulePreviewContext.Provider>
+          <NexusAppointmentContext.Provider
+            value={
+              canRequestContactBooking && appointmentOrigin === contactBookingOrigin
+                ? appointmentOrigin
+                : null
+            }>
+            <SchedulePreviewContext.Provider value={active ? schedules : null}>
+              {active && preview && <div data-nexus-schedules-preview="true">{preview.content}</div>}
+              <NexusWeekStartContext.Provider value={active ? weekStart : null}>
+                <div style={{ display: active && preview ? "none" : "contents" }}>{children}</div>
+              </NexusWeekStartContext.Provider>
+            </SchedulePreviewContext.Provider>
+          </NexusAppointmentContext.Provider>
         </NexusContactBookingContext.Provider>
       </NexusThemeContext.Provider>
     </NexusShellContext.Provider>
@@ -257,6 +275,10 @@ export function NexusShellProvider({
 }
 
 export const useNexusShell = () => useContext(NexusShellContext);
+export function useNexusAppointment() {
+  const origin = useContext(NexusAppointmentContext);
+  return origin ? () => window.parent.postMessage({ type: "nexus:appointment-open" }, origin) : null;
+}
 export const useNexusTheme = () => useContext(NexusThemeContext);
 export function useNexusBookingsView(view: "calendar" | "list") {
   const origin = useContext(NexusContactBookingContext);

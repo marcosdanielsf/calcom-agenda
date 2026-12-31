@@ -22,7 +22,7 @@ import { useListAutoSelector } from "~/bookings/hooks/useListAutoSelector";
 import { DataTableFilters, DataTableSegment } from "~/data-table/components";
 import { useDataTable } from "~/data-table/hooks/useDataTable";
 import { useDisplayedFilterCount } from "~/data-table/hooks/useDisplayedFilterCount";
-import { useNexusShell } from "~/shell/NexusShell";
+import { useNexusAppointment, useNexusShell } from "~/shell/NexusShell";
 import { getZonedRangeWindow } from "../lib/calendarRange";
 import { nextSlotFrom } from "../lib/newBooking";
 import { validStatuses } from "../lib/validStatuses";
@@ -194,6 +194,7 @@ function BookingListInner({
   const { currentTab: routeTab, tabOptions } = useBookingStatusTab(nexus);
   const currentTab = nexus && listTab ? listTab : routeTab;
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
+  const openAppointment = useNexusAppointment();
 
   // Handle auto-selection for list view
   useListAutoSelector(bookings);
@@ -370,7 +371,7 @@ function BookingListInner({
             StartIcon="plus"
             className="shrink-0"
             data-testid="new-booking-button"
-            onClick={() => setNewBookingStart(nextSlotFrom(new Date()))}>
+            onClick={openAppointment ?? (() => setNewBookingStart(nextSlotFrom(new Date())))}>
             {t("agenda_new_booking")}
           </Button>
           {/* <BookingsCsvDownload status={status} /> */}
