@@ -214,10 +214,11 @@ export function sharedSeatFields(booking: {
   location?: string | null;
   responses?: Prisma.JsonValue;
   metadata?: unknown;
-  eventType?: { locations?: unknown } | null;
+  eventType?: { locations?: unknown; title?: string } | null;
 }, ownResponses?: unknown) {
   return {
     location: seatOptionValue(ownResponses) ?? sharedSeatLocation(booking.location ?? null, booking.responses, booking.eventType?.locations),
+    title: booking.eventType?.title ?? "",
     metadata: sharedSeatMetadata(booking.metadata),
     description: null,
     responses: {},
@@ -233,6 +234,7 @@ export function sharedSeatFields(booking: {
 export const handleSeatsEventTypeOnBooking = async (
   eventType: {
     locations?: unknown;
+    title?: string;
     seatsPerTimeSlot?: number | null;
     seatsShowAttendees: boolean | null;
     seatsShowAvailabilityCount: boolean | null;
@@ -259,7 +261,12 @@ export const handleSeatsEventTypeOnBooking = async (
   isHost?: boolean,
   viewerEmail?: string | null
 ) => {
-  if (!isHost) Object.assign(bookingInfo, sharedSeatFields({ ...bookingInfo, eventType }));
+  if (!isHost) {
+    Object.assign(bookingInfo, sharedSeatFields({ ...bookingInfo, eventType }), {
+      tracking: null,
+      assignmentReason: [],
+    });
+  }
   bookingInfo.responses ??= {};
   const seat =
     (seatReferenceUid || (!isHost && viewerEmail)) && bookingInfo.id

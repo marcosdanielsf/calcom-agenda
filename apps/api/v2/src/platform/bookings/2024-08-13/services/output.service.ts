@@ -98,6 +98,7 @@ function visibleSeats(booking: DatabaseBooking, canManage: boolean, seatUid?: st
   const ownLocation = seatOptionValue(data && typeof data === "object" && "responses" in data && data.responses);
   return {
     ...booking,
+    title: booking.eventType?.title ?? "",
     description: null,
     cancellationReason: null,
     rescheduledBy: null,
