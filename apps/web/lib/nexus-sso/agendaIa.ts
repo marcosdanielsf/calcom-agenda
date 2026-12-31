@@ -47,6 +47,12 @@ export const nexusAgendaIaInputSchema = z.discriminatedUnion("op", [
     .strict(),
   z
     .object({
+      op: z.literal("booking_state"),
+      uids: z.array(z.string().trim().min(8).max(64)).min(1).max(50),
+    })
+    .strict(),
+  z
+    .object({
       op: z.literal("reschedule"),
       uid: z.string().min(8).max(64),
       start: isoDate,
@@ -208,6 +214,18 @@ export interface AgendaIaDeps {
     email: string;
     noShow: boolean;
   }): Promise<boolean | null>;
+  bookingStates(
+    ownerId: number,
+    uids: string[]
+  ): Promise<
+    {
+      uid: string;
+      title: string;
+      status: "accepted" | "pending" | "cancelled" | "rejected";
+      attendance?: "showed" | "noshow";
+      attendee: { email: string; phone: string | null };
+    }[]
+  >;
   /** Reservas futuras do dono em que a pessoa participa, por e-mail ou telefone. */
   findBookings(input: {
     ownerId: number;
@@ -383,6 +401,8 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
         return { uid: booking.uid };
       });
     }
+    case "booking_state":
+      return { bookings: await deps.bookingStates(ownerId, Array.from(new Set(input.uids))) };
     case "list":
       if (!input.email && !input.phone) throw new NexusAgendaIaError("failed", 400);
       return { bookings: await deps.findBookings({ ownerId, email: input.email, phone: input.phone, now }) };

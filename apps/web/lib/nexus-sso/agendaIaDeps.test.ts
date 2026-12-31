@@ -698,6 +698,39 @@ describe("decisão interna de compromisso", () => {
     expect(transaction).not.toHaveBeenCalled();
   });
 
+  it("relê o titular sem campos privados ou presença global por vaga", async () => {
+    const booker = { id: 8, email: attendee.email, phoneNumber: null, noShow: false };
+    const row = {
+      ...pending,
+      status: "ACCEPTED",
+      attendees: [booker],
+      metadata: { nexusAttendedBookerId: booker.id },
+    };
+    bookingList.mockResolvedValue([
+      row,
+      { ...row, uid: "shared-seat", eventType: { seatsPerTimeSlot: 3 } },
+    ]);
+    const uids = [row.uid, "shared-seat"];
+    await expect(createAgendaIaDeps().bookingStates(7, uids)).rejects.toMatchObject({ status: 404 });
+    await expect(createAgendaIaDeps(scope).bookingStates(7, uids)).resolves.toEqual([
+      {
+        uid: row.uid,
+        title: row.title,
+        status: "accepted",
+        attendee: { email: attendee.email, phone: null },
+        attendance: "showed",
+      },
+    ]);
+    expect(bookingList).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 7, uid: { in: uids } },
+        select: expect.objectContaining({
+          attendees: expect.objectContaining({ orderBy: { id: "asc" }, take: 1 }),
+        }),
+      })
+    );
+  });
+
   it("expõe canDecide apenas para a pendência elegível", async () => {
     const request = { ownerId: 7, email: attendee.email, now };
     const deps = createAgendaIaDeps(scope);

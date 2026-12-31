@@ -120,6 +120,22 @@ beforeEach(() => {
 });
 
 describe("POST /api/nexus/agenda-ia, decisão do operador", () => {
+  it("relê só os identificadores solicitados, com proprietário e subconta verificados", async () => {
+    const request = { op: "booking_state", uids: ["appointment-1", "appointment-1"] };
+    expect((await call(request)).status).toBe(401);
+    mocks.claims.sub = "nexus-user-1:location-1";
+    expect((await call({ ...request, ownerId: 99 })).status).toBe(400);
+    expect((await call({ ...request, uids: [] })).status).toBe(400);
+    expect((await call({ ...request, uids: Array(51).fill("appointment-1") })).status).toBe(400);
+    expect(mocks.consumeJti).not.toHaveBeenCalled();
+    const bookingStates = vi.fn().mockResolvedValue([]);
+    mocks.agendaDeps.mockReturnValue({ bookingStates });
+    const response = await call(request);
+    expect(response.status).toBe(200);
+    expect(bookingStates).toHaveBeenCalledWith(71, ["appointment-1"]);
+    await expect(response.json()).resolves.toEqual({ bookings: [] });
+  });
+
   const body = { op: "decide", uid: "booking-uid-12345678", decision: "confirm" };
 
   it("resolve proprietário e subconta dos claims verificados", async () => {

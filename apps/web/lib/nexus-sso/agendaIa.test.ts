@@ -43,6 +43,7 @@ function deps(over: Partial<AgendaIaDeps> = {}): AgendaIaDeps {
     decideBooking: vi.fn(async ({ uid }) => ({ uid, status: "accepted" as const })),
     updateBooking: vi.fn(async () => undefined),
     markAttendance: vi.fn(async ({ noShow }) => noShow),
+    bookingStates: vi.fn(async () => []),
     findBookings: vi.fn(async () => [atendido]),
     now: () => NOW,
     ...over,

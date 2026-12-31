@@ -17,6 +17,7 @@ import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
 import type { WebhookTriggerEvents } from "@calcom/prisma/enums";
 import type { EventTypeMetadata } from "@calcom/prisma/zod-utils";
+import { nexusBookingStatusKey } from "../../modules/bookings/lib/validStatuses";
 import type { AgendaIaBooking, AgendaIaDeps } from "./agendaIa";
 import { NexusAgendaIaError, PLACEHOLDER_DOMAIN, requireOwnerFree } from "./agendaIa";
 import type { ClinicalReturnBooking, ClinicalReturnDeps } from "./clinicalReturn";
@@ -629,6 +630,53 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
           )
       );
       return result.attendees?.find((attendee) => attendee.email === input.email)?.noShow ?? null;
+    },
+    async bookingStates(ownerId, uids) {
+      if (!scope) throw new NexusAgendaIaError("not_found", 404);
+      const states = {
+        ACCEPTED: "accepted",
+        PENDING: "pending",
+        CANCELLED: "cancelled",
+        REJECTED: "rejected",
+      } as const;
+      const rows = await prisma.booking.findMany({
+        where: { userId: ownerId, uid: { in: uids } },
+        take: 50,
+        select: {
+          uid: true,
+          title: true,
+          status: true,
+          metadata: true,
+          rescheduled: true,
+          eventType: { select: { seatsPerTimeSlot: true } },
+          attendees: {
+            orderBy: { id: "asc" },
+            take: 1,
+            select: { id: true, email: true, phoneNumber: true, noShow: true },
+          },
+        },
+      });
+      return rows.flatMap((row) => {
+        // A seat is not a booking-wide decision. Keep the per-contact projection for shared slots.
+        const booker = row.attendees[0];
+        if (!booker || row.eventType?.seatsPerTimeSlot || !Object.hasOwn(states, row.status)) return [];
+        const key = nexusBookingStatusKey(row);
+        const attendance =
+          key === "agenda_booking_no_show"
+            ? "noshow"
+            : key === "agenda_booking_attended"
+              ? "showed"
+              : undefined;
+        return [
+          {
+            uid: row.uid,
+            title: row.title,
+            status: states[row.status as keyof typeof states],
+            attendee: { email: booker.email, phone: booker.phoneNumber },
+            attendance,
+          },
+        ];
+      });
     },
     async findBookings(input) {
       const phoneDigits = input.phone?.replace(/^\+/, "");
