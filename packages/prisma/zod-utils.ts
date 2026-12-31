@@ -250,9 +250,10 @@ const buildEventTypeMetaDataSchema = <T extends z.ZodTypeAny>(nexusAppearance: T
     requiresBookingPayment: z.boolean().optional(),
   });
 
+// Read-only marker: the regular editor cannot turn the class transfer guard on or off.
 const _eventTypeMetaDataSchemaWithoutApps = buildEventTypeMetaDataSchema(
   nexusAppearanceReadSchema.optional().catch(undefined)
-);
+).extend({ nexusClass: z.boolean().optional() });
 
 const appsShape = z.object({
   apps: z.record(z.string(), z.any()).optional(),

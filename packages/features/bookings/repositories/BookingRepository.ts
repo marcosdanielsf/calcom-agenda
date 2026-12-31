@@ -1223,6 +1223,8 @@ export class BookingRepository implements IBookingRepository {
             id: true,
             minimumRescheduleNotice: true,
             disableRescheduling: true,
+            seatsPerTimeSlot: true,
+            metadata: true,
             userId: true,
           },
         },

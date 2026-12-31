@@ -50,7 +50,7 @@ import { PersonalCalendarGroups, PersonalCalendarGroupAssignment } from "@calcom
 import { InfiniteSkeletonLoader } from "@calcom/web/modules/event-types/components/SkeletonLoader";
 import { getNexusListColumns } from "@calcom/web/modules/event-types/lib/nexusListColumns";
 import { useNexusShell, useNexusTeamCalendar } from "@calcom/web/modules/shell/NexusShell";
-import { PlusIcon, UserIcon, UsersIcon, RefreshCwIcon, SearchIcon } from "@coss/ui/icons";
+import { CalendarDaysIcon, PlusIcon, UserIcon, UsersIcon, RefreshCwIcon, SearchIcon } from "@coss/ui/icons";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { TRPCClientError } from "@trpc/client";
 import Link from "next/link";
@@ -1080,7 +1080,7 @@ function NewCalendarMenu({ profiles }: { profiles: ProfileOption[] }) {
   const team = useNexusTeamCalendar();
   const personal = profiles.find(profile => !profile.teamId);
   const [open, setOpen] = useState(false);
-  const start = (kind: "personal" | "manual" | "round_robin" | "collective") => {
+  const start = (kind: "personal" | "manual" | "class" | "round_robin" | "collective") => {
     setOpen(false);
     if (kind === "round_robin" || kind === "collective") return team?.(kind);
     if (personal) {
@@ -1099,6 +1099,8 @@ function NewCalendarMenu({ profiles }: { profiles: ProfileOption[] }) {
           <span>{t("agenda_private_booking")}<small>{t("agenda_private_booking_hint")}</small></span></DropdownMenuItem>}
         {team && <DropdownMenuItem onSelect={() => start("round_robin")}><RefreshCwIcon />
           <span>{t("agenda_distribution_round_robin")}<small>{t("agenda_rotation_hint")}</small></span></DropdownMenuItem>}
+        {personal && <DropdownMenuItem onSelect={() => start("class")}><CalendarDaysIcon />
+          <span>{t("agenda_class")}<small>{t("agenda_class_hint")}</small></span></DropdownMenuItem>}
         {team && <DropdownMenuItem onSelect={() => start("collective")}><UsersIcon />
           <span>{t("agenda_collective_booking")}<small>{t("agenda_collective_hint")}</small></span></DropdownMenuItem>}
         {personal && <><DropdownMenuSeparator /><p>{t("agenda_manual")}</p>

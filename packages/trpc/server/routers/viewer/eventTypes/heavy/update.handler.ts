@@ -723,6 +723,18 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
       data.metadata = next;
     }
   }
+  // O participante de uma aula só pode mudar de horário quando a transferência for atômica.
+  const original = eventType.metadata;
+  if (original && typeof original === "object" && !Array.isArray(original) && original.nexusClass === true) {
+    if (rest.disableRescheduling === false) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "rescheduling_is_disabled" });
+    }
+    data.disableRescheduling = true;
+    if (rest.metadata !== undefined) {
+      const next = data.metadata === Prisma.DbNull ? {} : data.metadata as Prisma.InputJsonObject;
+      data.metadata = { ...next, nexusClass: true };
+    }
+  }
   try {
     updatedEventType = await ctx.prisma.eventType.update({
       where: { id, ...(rest.metadata !== undefined && { updatedAt: eventType.updatedAt }) },

@@ -20,7 +20,19 @@ import type { PaymentAppData, Tracking } from "./types";
 
 type ReqBodyWithEnd = TgetBookingDataSchema & { end: string };
 
+// Another request created the first seat while this request was checking availability.
+export class SeatGroupAlreadyCreated extends Error {}
+
+type FirstSeat = {
+  referenceUid: string;
+  email: string;
+  phoneNumber?: string | null;
+  data: Prisma.InputJsonObject;
+  metadata: Prisma.InputJsonObject;
+};
+
 type CreateBookingParams = {
+  firstSeat?: FirstSeat;
   uid: short.SUUID;
   persistedMetadata?: Prisma.InputJsonObject;
   rescheduledBy: string | undefined;
@@ -65,6 +77,7 @@ function updateEventDetails(
 
 // Define the function with underscore prefix
 const _createBooking = async ({
+  firstSeat,
   uid,
   persistedMetadata,
   reqBody,
@@ -98,7 +111,8 @@ const _createBooking = async ({
     eventType.paymentAppData,
     eventType.organizerUser,
     publicCollectiveBookingLink,
-    eventType.id
+    eventType.id,
+    firstSeat
   );
 };
 
@@ -110,7 +124,8 @@ async function saveBooking(
   paymentAppData: PaymentAppData,
   organizerUser: CreateBookingParams["eventType"]["organizerUser"],
   publicLink?: PublicCollectiveBookingLink,
-  collectiveEventTypeId?: EventTypeId
+  collectiveEventTypeId?: EventTypeId,
+  firstSeat?: FirstSeat
 ) {
   const { newBookingData, originalBookingUpdateDataForCancellation } = bookingAndAssociatedData;
   const createBookingObj = {
@@ -187,7 +202,35 @@ async function saveBooking(
         await tx.booking.update(originalBookingUpdateDataForCancellation);
       }
 
+      // Before the first reservation there is no Booking row to lock. Serialize only this slot.
+      if (firstSeat && collectiveEventTypeId && newBookingData.status === BookingStatus.ACCEPTED) {
+        const startTime = new Date(newBookingData.startTime);
+        const key = `agenda:seats:${collectiveEventTypeId}:${startTime.toISOString()}`;
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
+        const group = await tx.booking.findFirst({
+          where: { eventTypeId: collectiveEventTypeId, startTime, status: BookingStatus.ACCEPTED },
+          select: { id: true },
+        });
+        if (group) throw new SeatGroupAlreadyCreated();
+      }
+
       const booking = await tx.booking.create(createBookingObj);
+      if (firstSeat) {
+        const attendee = booking.attendees.find((person) =>
+          person.email === firstSeat.email ||
+          (firstSeat.phoneNumber && person.phoneNumber === firstSeat.phoneNumber)
+        );
+        if (!attendee) throw new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
+        await tx.bookingSeat.create({
+          data: {
+            referenceUid: firstSeat.referenceUid,
+            data: firstSeat.data,
+            metadata: firstSeat.metadata,
+            booking: { connect: { id: booking.id } },
+            attendee: { connect: { id: attendee.id } },
+          },
+        });
+      }
 
       return { ...booking, userUuid: booking.user?.uuid ?? null };
     });

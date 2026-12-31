@@ -90,7 +90,7 @@ import type { LuckyUserService } from "../getLuckyUser";
 import { checkActiveBookingsLimitForBooker } from "../handleNewBooking/checkActiveBookingsLimitForBooker";
 import { checkIfBookerEmailIsBlocked } from "../handleNewBooking/checkIfBookerEmailIsBlocked";
 import type { Booking } from "../handleNewBooking/createBooking";
-import { createBooking } from "../handleNewBooking/createBooking";
+import { createBooking, SeatGroupAlreadyCreated } from "../handleNewBooking/createBooking";
 import { customEventName } from "../handleNewBooking/customEventName";
 import { ensureAvailableUsers } from "../handleNewBooking/ensureAvailableUsers";
 import { getBookingData } from "../handleNewBooking/getBookingData";
@@ -674,6 +674,19 @@ async function handler(
     ? await getOriginalRescheduledBooking(rescheduleUid, !!eventType.seatsPerTimeSlot)
     : null;
 
+  // Never release the original seat or emit notices for a disabled transfer.
+  const sourceCalendar = originalRescheduledBooking?.eventType;
+  const sourceMetadata = sourceCalendar?.metadata;
+  const fromClass = sourceMetadata && typeof sourceMetadata === "object" &&
+    !Array.isArray(sourceMetadata) && sourceMetadata.nexusClass === true;
+  if (rescheduleUid && (
+    fromClass || (eventType.metadata && "nexusClass" in eventType.metadata && eventType.metadata.nexusClass === true) ||
+    (eventType.seatsPerTimeSlot && eventType.disableRescheduling) ||
+    (sourceCalendar?.seatsPerTimeSlot && sourceCalendar.disableRescheduling)
+  )) {
+    throw new HttpError({ statusCode: 403, message: "rescheduling_is_disabled" });
+  }
+
   const paymentAppData = getPaymentAppData({
     ...eventType,
     metadata: eventTypeMetaDataSchemaWithTypedApps.parse(eventType.metadata),
@@ -941,7 +954,7 @@ async function handler(
     });
   }
 
-  let luckyUserResponse;
+  let luckyUserResponse: { luckyUsers: number[] } | undefined;
   let isFirstSeat = true;
   let availableUsers: IsFixedAwareUser[] = [];
 
@@ -1751,10 +1764,10 @@ async function handler(
   }
 
   // For seats, if the booking already exists then we want to add the new attendee to the existing booking
-  if (eventType.seatsPerTimeSlot) {
+  const joinSeatGroup = async (retry = false) => {
     const newBooking = await handleSeats({
       rescheduleUid,
-      reqBookingUid: reqBody.bookingUid,
+      reqBookingUid: retry ? undefined : reqBody.bookingUid,
       eventType,
       evt,
       invitee,
@@ -1811,20 +1824,23 @@ async function handler(
             }
           : null,
       };
-    } else {
-      // Rescheduling logic for the original seated event was handled in handleSeats
-      // We want to use new booking logic for the new time slot
-      originalRescheduledBooking = null;
-      const updatedEvt = CalendarEventBuilder.fromEvent(evt)
-        ?.withIdentifiers({
-          iCalUID: getICalUID({
-            attendeeId: bookingSeat?.attendeeId,
-          }),
-        })
-        .build();
-
-      evt = updatedEvt;
     }
+  };
+  if (eventType.seatsPerTimeSlot) {
+    const joined = await joinSeatGroup();
+    if (joined) return joined;
+    // Rescheduling logic for the original seated event was handled in handleSeats
+    // We want to use new booking logic for the new time slot
+    originalRescheduledBooking = null;
+    const updatedEvt = CalendarEventBuilder.fromEvent(evt)
+      ?.withIdentifiers({
+        iCalUID: getICalUID({
+          attendeeId: bookingSeat?.attendeeId,
+        }),
+      })
+      .build();
+
+    evt = updatedEvt;
   }
 
   const changedOrganizer =
@@ -1884,7 +1900,17 @@ async function handler(
           Date.parse(reqBody.end) - Date.parse(reqBody.start)
         );
       }
+      const firstSeat = eventType.seatsPerTimeSlot
+        ? {
+            referenceUid: uuid(),
+            email: bookingData.responses.email,
+            phoneNumber: bookingData.responses.attendeePhoneNumber,
+            data: { description: additionalNotes, responses },
+            metadata: persistedBookingMetadata,
+          }
+        : undefined;
       booking = await createBooking({
+        firstSeat,
         uid,
         persistedMetadata: persistedBookingMetadata,
         rescheduledBy: reqBody.rescheduledBy,
@@ -1959,38 +1985,7 @@ async function handler(
           .build();
       }
 
-      if (booking?.id && eventType.seatsPerTimeSlot) {
-        const currentAttendee = booking.attendees.find(
-          (attendee) =>
-            attendee.email === bookingData.responses.email ||
-            (bookingData.responses.attendeePhoneNumber &&
-              attendee.phoneNumber === bookingData.responses.attendeePhoneNumber)
-        );
-
-        // Save description to bookingSeat
-        const uniqueAttendeeId = uuid();
-        await deps.prismaClient.bookingSeat.create({
-          data: {
-            referenceUid: uniqueAttendeeId,
-            data: {
-              description: additionalNotes,
-              responses,
-            },
-            metadata: persistedBookingMetadata,
-            booking: {
-              connect: {
-                id: booking.id,
-              },
-            },
-            attendee: {
-              connect: {
-                id: currentAttendee?.id,
-              },
-            },
-          },
-        });
-        evt.attendeeSeatId = uniqueAttendeeId;
-      }
+      if (firstSeat) evt.attendeeSeatId = firstSeat.referenceUid;
     } else {
       const { booking: dryRunBooking, troubleshooterData: _troubleshooterData } = buildDryRunBooking({
         eventTypeId,
@@ -2011,6 +2006,14 @@ async function handler(
       };
     }
   } catch (_err) {
+    if (_err instanceof SeatGroupAlreadyCreated) {
+      // Never replay a reschedule. It may have already moved the original attendee.
+      if (!rescheduleUid) {
+        const joined = await joinSeatGroup(true);
+        if (joined) return joined;
+      }
+      throw new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
+    }
     const err = getServerErrorFromUnknown(_err);
     tracingLogger.error(`Booking ${eventTypeId} failed`, "Error when saving booking to db", err.message);
     if (err.cause && typeof err.cause === "object" && "code" in err.cause && err.cause.code === "P2002") {

@@ -71,13 +71,22 @@ export const createHandler = async ({ ctx, input }: CreateOptions) => {
 
   const locations: EventTypeLocation[] =
     inputLocations && inputLocations.length !== 0 ? inputLocations : await getDefaultLocations(ctx.user);
+  if (input.seatsPerTimeSlot !== undefined && locations.length > 1) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "multilocation_doesnt_support_seats" });
+  }
 
   const isCalVideoLocationActive = locations.some((location) => location.type === DailyLocationType);
 
   const data: Prisma.EventTypeCreateInput = {
     ...rest,
+    // Mesmas restrições do editor de vagas. Nenhum participante vê os dados dos demais.
+    ...(input.seatsPerTimeSlot !== undefined
+      ? { disableGuests: true, disableRescheduling: true, requiresConfirmation: false, seatsShowAttendees: false }
+      : {}),
     owner: teamId ? undefined : { connect: { id: userId } },
-    metadata: (metadata as Prisma.InputJsonObject) ?? undefined,
+    metadata: input.seatsPerTimeSlot !== undefined
+      ? { ...metadata, nexusClass: true } as Prisma.InputJsonObject
+      : (metadata as Prisma.InputJsonObject) ?? undefined,
     // Only connecting the current user for non-managed event types and non team event types
     users: isManagedEventType || schedulingType ? undefined : { connect: { id: userId } },
     locations,

@@ -1,17 +1,19 @@
 import { Dialog } from "@calcom/features/components/controlled-dialog";
 import CreateEventTypeForm from "@calcom/features/eventtypes/components/CreateEventTypeForm";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
+import { MAX_SEATS_PER_TIME_SLOT } from "@calcom/lib/constants";
 import { useTypedQuery } from "@calcom/lib/hooks/useTypedQuery";
 import type { EventType } from "@calcom/prisma/client";
 import type { MembershipRole } from "@calcom/prisma/enums";
 import { SchedulingType } from "@calcom/prisma/enums";
 import { trpc } from "@calcom/trpc/react";
 import { Button } from "@calcom/ui/components/button";
+import { TextField } from "@calcom/ui/components/form";
 import { DialogClose, DialogContent, DialogFooter } from "@calcom/ui/components/dialog";
 import { showToast } from "@calcom/ui/components/toast";
 import { isValidPhoneNumber } from "libphonenumber-js/max";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { useCreateEventType } from "~/event-types/hooks/useCreateEventType";
 
@@ -73,6 +75,10 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
   const {
     data: { teamId, eventPage: pageSlug, preset },
   } = useTypedQuery(querySchema);
+  const isClass = preset === "class" && teamId == null;
+  const [capacity, setCapacity] = useState("2");
+  const seats = Number(capacity);
+  const invalidCapacity = isClass && (!Number.isInteger(seats) || seats < 2 || seats > MAX_SEATS_PER_TIME_SLOT);
 
   const teamProfile = profileOptions.find((profile) => profile.teamId === teamId);
 
@@ -96,7 +102,7 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
     return (
       <DialogFooter showDivider>
         <DialogClose />
-        <Button type="submit" loading={isPending}>
+        <Button type="submit" loading={isPending} disabled={invalidCapacity}>
           {t("continue")}
         </Button>
       </DialogFooter>
@@ -105,8 +111,9 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
 
   const { form, createMutation, isManagedEventType } = useCreateEventType(onSuccessMutation, onErrorMutation);
   useEffect(() => {
-    if (preset === "personal" || preset === "manual") {
-      form.reset({ length: preset === "personal" ? 30 : 15 });
+    if (preset === "personal" || preset === "manual" || preset === "class") {
+      setCapacity("2");
+      form.reset({ length: preset === "class" ? 60 : preset === "personal" ? 30 : 15 });
     }
   }, [form, preset]);
 
@@ -119,16 +126,34 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
       <DialogContent
         type="creation"
         enableOverflow
-        title={teamId ? t("add_new_team_event_type") : preset === "personal" ? t("agenda_private_booking") : preset === "manual" ? t("agenda_new_calendar") : t("add_new_event_type")}
-        description={t("new_event_type_to_book_description")}>
+        title={teamId ? t("add_new_team_event_type") : isClass ? t("agenda_class") : preset === "personal" ? t("agenda_private_booking") : preset === "manual" ? t("agenda_new_calendar") : t("add_new_event_type")}
+        description={t(isClass ? "agenda_class_hint" : "new_event_type_to_book_description")}>
         {teamId ? null : (
           <CreateEventTypeForm
             urlPrefix={urlPrefix}
             isPending={createMutation.isPending}
             form={form}
             isManagedEventType={isManagedEventType}
+            additionalFields={isClass && (
+              <div>
+                <TextField
+                  type="number"
+                  min={2}
+                  max={MAX_SEATS_PER_TIME_SLOT}
+                  required
+                  label={t("agenda_class_capacity")}
+                  value={capacity}
+                  onChange={(e) => setCapacity(e.currentTarget.value)}
+                  aria-invalid={invalidCapacity}
+                />
+                {invalidCapacity && <p role="alert" className="text-sm text-error">
+                  {t("agenda_class_range", { max: MAX_SEATS_PER_TIME_SLOT })}
+                </p>}
+              </div>
+            )}
             handleSubmit={(values) => {
-              createMutation.mutate(values);
+              if (invalidCapacity) return;
+              createMutation.mutate(isClass ? { ...values, seatsPerTimeSlot: seats } : values);
             }}
             SubmitButton={SubmitButton}
             pageSlug={pageSlug}
