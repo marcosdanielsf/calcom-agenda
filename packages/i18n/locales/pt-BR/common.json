@@ -4745,7 +4745,7 @@
   "agenda_meet_connection": "Confira a conexão da sua conta em Conexões para usar o Google Meet.",
   "agenda_save_prefs": "Salvar preferências",
   "agenda_class": "Agendamento de aulas",
-  "agenda_class_hint": "Um anfitrião atende vários participantes no mesmo horário. Aulas não permitem remarcação.",
+  "agenda_class_hint": "Um anfitrião atende vários participantes. Cada participante pode remarcar sua vaga se houver lugar.",
   "agenda_class_capacity": "Vagas por horário",
   "agenda_class_range": "Informe um número inteiro de 2 a {{max}}.",
   "agenda_modified": "Atualização",

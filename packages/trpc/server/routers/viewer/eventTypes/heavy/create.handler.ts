@@ -82,7 +82,7 @@ export const createHandler = async ({ ctx, input }: CreateOptions) => {
     ...rest,
     // Mesmas restrições do editor de vagas. Nenhum participante vê os dados dos demais.
     ...(input.seatsPerTimeSlot !== undefined
-      ? { disableGuests: true, disableRescheduling: true, requiresConfirmation: false, seatsShowAttendees: false }
+      ? { disableGuests: true, disableRescheduling: false, requiresConfirmation: false, seatsShowAttendees: false }
       : {}),
     owner: teamId ? undefined : { connect: { id: userId } },
     ...(hostless && { hidden: true }),

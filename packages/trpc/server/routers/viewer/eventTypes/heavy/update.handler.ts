@@ -723,7 +723,7 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
       data.metadata = next;
     }
   }
-  // O participante de uma aula só pode mudar de horário quando a transferência for atômica.
+  // Keep server-owned markers when the editor submits a partial metadata object.
   const original = eventType.metadata;
   if (original && typeof original === "object" && !Array.isArray(original) && original.nexusHostless === true) {
     if (users?.length || seatsPerTimeSlot) {
@@ -736,10 +736,9 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
     }
   }
   if (original && typeof original === "object" && !Array.isArray(original) && original.nexusClass === true) {
-    if (rest.disableRescheduling === false) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "rescheduling_is_disabled" });
+    if (!(seatsPerTimeSlot === undefined ? eventType.seatsPerTimeSlot : seatsPerTimeSlot)) {
+      data.disableRescheduling = true;
     }
-    data.disableRescheduling = true;
     if (rest.metadata !== undefined) {
       const next = data.metadata === Prisma.DbNull ? {} : data.metadata as Prisma.InputJsonObject;
       data.metadata = { ...next, nexusClass: true };
