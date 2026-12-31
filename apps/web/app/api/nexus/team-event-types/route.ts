@@ -81,14 +81,25 @@ async function handler(req: NextRequest) {
   }
 
   if (parsed.data.op === "calendar_preferences") {
+    let stage = "account_lookup";
     try {
       const user = await findLinkedUser(claims.sub);
       if (!user || user.email.toLowerCase() !== claims.email.toLowerCase())
         return reply({ error: "account_not_linked" }, 404);
+      stage = "calendar_preferences";
       const preferences = await calendarPreferences(user, parsed.data);
       if (!preferences) return reply({ error: "calendar_unavailable" }, 409);
       return reply(preferences, 200);
-    } catch {
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      log.error("falha nas preferências de calendário", {
+        stage,
+        action: parsed.data.change?.kind ?? "read",
+        code:
+          typeof code === "string" && /^(?:P\d{4}|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND)$/.test(code)
+            ? code
+            : "unknown",
+      });
       return reply({ error: "agenda_unavailable" }, 503);
     }
   }
