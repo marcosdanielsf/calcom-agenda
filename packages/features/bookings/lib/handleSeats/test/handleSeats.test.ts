@@ -1183,6 +1183,12 @@ describe("handleSeats", () => {
         if (!existing) expect(notices[0].url).toBe(url);
       });
 
+      test("class move uses the destination UID and keeps the individual seat link", async () => {
+        const { move, notices } = await prepareClassMove(true);
+        await move();
+        expect(notices).toEqual([{ uid: "target-class", seat: "student-seat", url: undefined }]);
+      });
+
       test("When rescheduling to an existing booking, move attendee", async () => {
         const handleNewBooking = getNewBookingHandler();
 

@@ -132,7 +132,7 @@ const attendeeRescheduleSeatedBooking = async (
     });
   }
 
-  const copyEvent = cloneDeep({ ...evt, iCalUID: newTimeSlotBooking.iCalUID });
+  const copyEvent = cloneDeep({ ...evt, uid: newTimeSlotBooking.uid, iCalUID: newTimeSlotBooking.iCalUID });
 
   await eventManager.updateCalendarAttendees(copyEvent, newTimeSlotBooking);
 
