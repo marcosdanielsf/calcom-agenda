@@ -198,9 +198,20 @@ export async function seatSafeLocation(booking: {
   metadata?: unknown;
   responses?: unknown;
   eventType?: { seatsPerTimeSlot?: number | null; locations?: unknown } | null;
+  seatsReferences?: unknown[];
 }) {
   const location = booking.location ?? null;
-  if (!booking.eventType?.seatsPerTimeSlot) return location;
+  if (!location) return location;
+  // The class may have had its seats turned off after this booking was made.
+  const seated =
+    !!booking.eventType?.seatsPerTimeSlot ||
+    (booking.seatsReferences ??
+      (await prisma.bookingSeat.findMany({
+        where: booking.uid ? { booking: { uid: booking.uid } } : { bookingId: booking.id },
+        select: { id: true },
+        take: 1,
+      }))).length > 0;
+  if (!seated) return location;
   return sharedSeatLocation(location, booking.metadata, undefined, {
     eventType: booking.eventType,
     seats: await legacyLocationSeats(booking),

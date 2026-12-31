@@ -65,8 +65,8 @@ export default class AttendeeScheduledEmail extends BaseEmail {
   }
 
   public async sendEmail() {
-    const event = this.calEvent;
-    if (event.seatsPerTimeSlot && event.uid) {
+    let event = this.calEvent;
+    if (event.uid) {
       const booking = await prisma.booking.findUnique({
         where: { uid: event.uid },
         select: {
@@ -74,6 +74,7 @@ export default class AttendeeScheduledEmail extends BaseEmail {
           id: true,
           responses: true,
           location: true,
+          _count: { select: { seatsReferences: true } },
           eventType: { select: { title: true, description: true, bookingFields: true, locations: true } },
           seatsReferences: {
             where: { attendee: { email: { equals: this.attendee.email, mode: "insensitive" }, booking: { uid: event.uid } } },
@@ -82,7 +83,21 @@ export default class AttendeeScheduledEmail extends BaseEmail {
           },
         },
       });
-      if (booking) {
+      // Seats may have been turned off since: the booking's own seats still make it a class.
+      if (booking && (event.seatsPerTimeSlot || booking._count.seatsReferences)) {
+        if (!event.seatsPerTimeSlot) {
+          // The constructor did not strip this one. Copy, because other emails share the object.
+          this.seatFields = event.userFieldsResponses;
+          event = this.calEvent = {
+            ...event,
+            location: null,
+            description: null,
+            additionalNotes: null,
+            customInputs: null,
+            responses: null,
+            userFieldsResponses: null,
+          };
+        }
         const [candidate] = booking.seatsReferences;
         const seat = booking.seatsReferences.length === 1 &&
           candidate.attendee.email.toLowerCase() === this.attendee.email.toLowerCase() ? candidate : null;
