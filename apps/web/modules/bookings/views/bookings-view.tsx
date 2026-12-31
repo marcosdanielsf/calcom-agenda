@@ -89,7 +89,11 @@ function BookingsContent({ status, permissions, bookingsV3Enabled, bookingAuditE
   useNexusBookingsView(view);
 
   return (
-    <div className={classNames(view === "calendar" && "-mb-8")}>
+    <div
+      className={classNames(
+        view === "calendar" && "-mb-8",
+        nexus && view === "calendar" && "nexus-calendar"
+      )}>
       {view === "list" && (
         <BookingListContainer
           status={status}

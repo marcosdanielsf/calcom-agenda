@@ -106,6 +106,7 @@ export function BookingMonthView({
                   title: entry.title,
                   time: entry.startTime,
                   busy: true,
+                  pending: false,
                   color: undefined,
                 })),
                 ...dayBookings.map((booking) => {
@@ -115,6 +116,7 @@ export function BookingMonthView({
                     title: status ? `${t(status)} · ${booking.title}` : booking.title,
                     time: booking.startTime,
                     busy: false,
+                    pending: booking.status === "PENDING",
                     color: booking.eventType?.eventTypeColor?.[colorKey],
                   };
                 }),
@@ -125,6 +127,8 @@ export function BookingMonthView({
                   key={key}
                   data-testid={`booking-month-day-${key}`}
                   data-count={count}
+                  aria-current={isToday ? "date" : undefined}
+                  data-outside-month={!inMonth || undefined}
                   onClick={() => onDayClick(day)}
                   className="border-subtle hover:bg-subtle flex min-h-16 min-w-0 flex-col gap-1 border-r px-0.5 py-1 text-left last:border-r-0 sm:min-h-24">
                   <span className="flex flex-col-reverse items-center justify-between gap-1 px-1 sm:flex-row">
@@ -135,25 +139,15 @@ export function BookingMonthView({
                         {count}
                       </span>
                     )}
-                    <span
-                      className={classNames(
-                        "grid size-6 place-items-center rounded-full text-sm sm:ml-auto",
-                        isToday ? "bg-blue-600 text-white" : inMonth ? "text-default" : "text-muted"
-                      )}>
-                      {day.date()}
-                    </span>
+                    <span className="nexus-month-date">{day.date()}</span>
                   </span>
                   {items.slice(0, visible).map((item) => (
                     <span
                       key={item.key}
                       title={item.title}
                       data-testid={item.busy ? undefined : "booking-month-title"}
-                      className={classNames(
-                        "hidden h-5 w-full truncate rounded-[4px] border-l-[5px] px-1.5 text-xs font-medium leading-5 sm:block",
-                        item.busy
-                          ? "border-[#c8828a] bg-[#e3e3e3] text-[#475467] dark:bg-slate-700 dark:text-slate-100"
-                          : "border-[#c8828a] bg-[#007fbb] text-white"
-                      )}
+                      className="nexus-month-event hidden truncate sm:block"
+                      data-state={item.busy ? "busy" : item.pending ? "pending" : "booking"}
                       style={item.color ? { borderLeftColor: item.color } : undefined}>
                       {item.title}
                     </span>

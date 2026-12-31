@@ -316,7 +316,7 @@ function BookingCalendarInner({
           )}
         </div>
         {nexus && filtersOpen && (
-          <div className="order-first min-w-0 self-start md:order-last">
+          <div className="order-first min-h-0 min-w-0 md:order-last">
             <BookingCalendarFilters
               kind={kind}
               setKind={setKind}

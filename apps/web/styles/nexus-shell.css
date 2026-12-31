@@ -190,3 +190,253 @@
     min-width: 0;
   }
 }
+
+/* Grade mensal embutida. O contêiner do motor já tem o recuo usado pelas páginas de formulário. */
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/Inter-roman.var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+main > .max-w-full:has(.nexus-calendar > [data-range="month"]) { padding: 0; }
+.nexus-calendar:has(> [data-range="month"]) {
+  --month-ink: #344054;
+  --month-grid: #ddd;
+  --month-muted: #607179;
+  --month-day: #98a2b3;
+  --month-accent: #004eeb;
+  --month-tint: #f5f8ff;
+  --month-outline: #84adff;
+  --month-shadow: 0 1px 2px rgb(16 24 40 / 5%);
+  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  height: 100dvh;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-sans);
+}
+
+:root:has([data-nexus-theme="dark"]) .nexus-calendar {
+  --month-ink: #eaecf0;
+  --month-grid: #344054;
+  --month-muted: #d0d5dd;
+  --month-day: #b5bfd0;
+  --month-accent: #84adff;
+  --month-tint: #172b4d;
+  --month-outline: #528bff;
+}
+
+.nexus-calendar > [data-range="month"] {
+  flex: none;
+  padding: 24px 16px 8px;
+  color: var(--month-ink);
+
+  & button {
+    color: inherit;
+    font-weight: 600;
+    font-size: 14px;
+    line-height: 20px;
+    border-color: var(--cal-border-emphasis);
+    box-shadow: none;
+  }
+  & button:hover { background: var(--cal-bg-muted); }
+  & button:focus-visible { outline: 2px solid var(--month-accent); outline-offset: 2px; }
+  & > button:first-child {
+    width: 59px;
+    padding-inline: 0;
+    box-shadow: var(--month-shadow);
+  }
+  & > div:nth-child(2) {
+    height: 37px;
+    border-color: var(--cal-border-emphasis);
+    box-shadow: none;
+  }
+  & [data-testid="pick-date"] {
+    height: 36px;
+    min-height: 36px;
+    padding: 8px 0;
+    background: transparent;
+    border-radius: 0;
+    font-weight: 600;
+  }
+  & :is([data-testid="booking-range-toggle"], [data-testid="booking-category"]) {
+    height: 37px;
+    padding-inline: 11px 9px;
+    gap: 1px;
+    justify-content: space-between;
+    line-height: 21px;
+    box-shadow: var(--month-shadow);
+    text-align: left;
+  }
+  & :is([data-testid="booking-range-toggle"], [data-testid="booking-category"]) svg {
+    color: var(--cal-text-subtle);
+    stroke-width: 1.5;
+  }
+  & [data-testid="booking-category"], & [data-testid="booking-manage-view"][aria-expanded="true"] {
+    background: var(--month-tint);
+    border-color: var(--month-outline) !important;
+    color: var(--month-accent) !important;
+  }
+  & [data-testid="booking-manage-view"] {
+    height: 37px;
+    white-space: normal;
+  }
+  & [data-testid="booking-manage-view"] svg { flex-shrink: 0; }
+  & > div:last-child > button:not([data-testid]) { width: 37px; height: 37px; }
+  & [data-testid="new-booking-button"] {
+    color: white;
+    font-weight: 500;
+    line-height: 14px;
+    box-shadow: inset 0 0 0 1px #004eeb, var(--month-shadow);
+  }
+  & [data-testid="new-booking-button"]:hover { background: #004eeb; }
+}
+
+body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="menuitem"] {
+  min-height: 36px;
+  font: 500 14px/20px ui-sans-serif, system-ui, sans-serif;
+}
+
+.nexus-calendar:has(> [data-range="month"]) #calendar-filters {
+  border: 0;
+  border-radius: 0;
+  box-shadow: -2px 0 10px rgb(16 24 40 / 6%);
+  height: 100%;
+  max-height: none;
+  font: 400 14px/20px var(--font-sans);
+  & header { padding-inline: 8px 4px; }
+  & header + div { padding-top: 8px; }
+  & h2 { font: 600 16px/24px var(--font-sans); }
+  & header button { color: var(--cal-text-subtle); }
+  & [role="radiogroup"] {
+    background: var(--month-tint);
+    display: grid;
+    gap: 4px;
+  }
+  & [role="radiogroup"] > div { margin-bottom: 4px; }
+  & [role="radiogroup"] label { min-height: 22.4px; }
+  & input[type="radio"] { width: 18px; height: 18px; accent-color: var(--month-accent); }
+  & label:has(input[type="search"]) { height: 34px; box-shadow: var(--month-shadow); }
+  & label { color: var(--month-ink); }
+  & section { padding-block: 2px; }
+  & section:has(button[aria-expanded="true"]) { padding-bottom: 6px; }
+  & section button { gap: 4px; }
+  & section button[aria-expanded="true"] { padding-block: 8px 4px; }
+  & section label { gap: 4px; font-size: 13px; }
+  & section input { flex: none; border-radius: 4px; }
+  & input[type="checkbox"] {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border: 1px solid var(--cal-text-muted);
+    cursor: pointer;
+    display: grid;
+    place-content: center;
+  }
+  & input[type="checkbox"]:checked {
+    border-color: #c3888d;
+    background: rgb(195 136 141 / 10%);
+  }
+  & input[type="checkbox"]:checked::after {
+    content: "";
+    width: 6px;
+    height: 10px;
+    border: solid #c3888d;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+}
+
+@media (width < 768px) {
+  .nexus-calendar:has(> [data-range="month"]) #calendar-filters {
+    height: auto;
+    max-height: 55dvh;
+    border-bottom: 1px solid var(--cal-border);
+  }
+}
+
+.nexus-calendar [data-testid="booking-month-grid"] {
+  --font-sans: Inter, sans-serif;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-sans);
+  border-color: var(--month-grid);
+  & > div:first-child { flex: none; }
+  & > div:not(:first-child) { flex: 1 0 auto; }
+  & > div, & > div > * { border-color: var(--month-grid); }
+  & > div:first-child > div {
+    color: var(--month-muted);
+    font: 600 18px/27px Inter, sans-serif;
+    padding: 6px 2px;
+  }
+  & button {
+    min-height: 96px;
+    padding: 0 2px;
+    gap: 5px;
+    color: var(--month-day);
+  }
+  & button:hover { background: var(--cal-bg-muted); }
+  & button:focus-visible { outline: 2px solid var(--month-accent); outline-offset: -2px; }
+  & button > span:first-child { padding: 0 2px; margin-bottom: -3px; }
+  & [data-outside-month] .nexus-month-date { opacity: 0.3; }
+  & [aria-current="date"] .nexus-month-date { color: var(--month-accent); }
+}
+
+.nexus-month-date {
+  margin-inline-start: auto;
+  padding-block: 4px;
+  font: 400 14px/21px Inter, sans-serif;
+}
+.nexus-month-event {
+  --event-fill: #039be5;
+  --event-edge: #c3888d;
+  width: 100%;
+  flex: none;
+  height: 20px;
+  padding-inline: 6px;
+  font: 600 12px/16px Inter, sans-serif;
+  color: white;
+  border: 2px solid var(--event-fill);
+  border-left: 5px solid var(--event-edge);
+  border-radius: 4px;
+  background: var(--event-fill);
+}
+.nexus-month-event[data-state="busy"] {
+  --event-fill: #e1e1e1;
+  color: #667085;
+}
+.nexus-month-event[data-state="pending"] {
+  --event-fill: var(--event-edge);
+  background: var(--cal-bg);
+  color: var(--event-edge);
+}
+:root:has([data-nexus-theme="dark"]) .nexus-month-event[data-state="busy"] {
+  --event-fill: #344054;
+  color: #eaecf0;
+}
+@media (width < 640px) {
+  .nexus-calendar:has(> [data-range="month"]) {
+    height: auto;
+    min-height: 100dvh;
+    & [data-testid="booking-month-grid"] { flex: 1 0 auto; }
+  }
+  :root:has([data-nexus-shell="true"]) .nexus-calendar > [data-range="month"] {
+    padding: 12px;
+    gap: 8px;
+    & > div:last-child { margin-inline: 0; width: 100%; justify-content: space-between; gap: 4px; }
+    & > div:nth-child(2) { flex: 1 0 calc(100% - 67px); max-width: calc(100% - 67px); }
+    & [data-testid="booking-range-toggle"] { width: auto; flex: 1; min-width: 0; }
+    & [data-testid="booking-category"] { width: 38%; }
+    & [data-testid="booking-manage-view"] { flex: 1; min-width: 0; }
+  }
+  .nexus-calendar [data-testid="booking-month-grid"] {
+    & > div:first-child > div { font-size: 12px; line-height: 18px; }
+    & button { min-height: 68px; }
+    & button > span:first-child { flex-direction: column-reverse; gap: 0; }
+    & .nexus-month-date { margin-inline: auto; }
+  }
+}
+@media (width < 360px) {
+  .nexus-calendar > [data-range="month"] [data-testid="pick-date"] { font-size: 12px; }
+}

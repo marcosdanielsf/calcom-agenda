@@ -2,7 +2,7 @@
 
 import { ColumnFilterType } from "@calcom/features/data-table";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
-import { ChevronDownIcon, ChevronRightIcon, SearchIcon, XIcon } from "@coss/ui/icons";
+import { ChevronDownIcon, ChevronUpIcon, SearchIcon, XIcon } from "@coss/ui/icons";
 import { useState } from "react";
 import { useBookingFilterOptions } from "~/bookings/hooks/useBookingFilterOptions";
 import { useBookingFilters } from "~/bookings/hooks/useBookingFilters";
@@ -22,7 +22,7 @@ function FilterSection({ section, query }: { section: Section; query: string }) 
   const matches = options.filter(({ label }) => label.toLocaleLowerCase().includes(query));
   if (query && !matches.length) return null;
   const expanded = Boolean(query) || open;
-  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
+  const Chevron = expanded ? ChevronUpIcon : ChevronDownIcon;
   function toggle(value: number) {
     const available = selected.filter((id) => options.some((option) => option.value === id));
     const next = available.includes(value) ? available.filter((id) => id !== value) : [...available, value];

@@ -57,7 +57,10 @@ function Options({
     <Dropdown modal={false}>
       <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
       <DropdownMenuPortal>
-        <DropdownMenuContent sideOffset={5} className="max-w-[calc(100vw-1rem)]">
+        <DropdownMenuContent
+          sideOffset={4}
+          align="start"
+          className="nexus-calendar-options max-w-[calc(100vw-1rem)]">
           {items.map((item) => (
             <DropdownMenuItem
               key={item.label}
@@ -140,12 +143,27 @@ export function NexusCalendarToolbar({
     week: t("agenda_view_weekly"),
     month: t("agenda_view_monthly"),
   };
+  const shortcuts = [
+    ...(createContactBooking
+      ? [
+          {
+            label: t("agenda_new_booking_existing_contact"),
+            run: createContactBooking,
+            id: "new-booking-existing-contact",
+          },
+        ]
+      : []),
+    ...(createBlock
+      ? [{ label: t("agenda_block_title"), run: createBlock, id: "booking-create-block" }]
+      : []),
+  ];
+  const showNewMenu = range !== "month" && shortcuts.length > 0;
   const newButton = (
     <button
       type="button"
       className={action + " min-w-[86px]"}
       data-testid="new-booking-button"
-      onClick={createBlock || createContactBooking ? undefined : () => createBooking()}>
+      onClick={showNewMenu ? undefined : () => createBooking()}>
       <PlusIcon className="size-4" />
       {t("new")}
     </button>
@@ -153,6 +171,7 @@ export function NexusCalendarToolbar({
   return (
     <div
       data-testid="booking-calendar-toolbar"
+      data-range={range}
       className="border-subtle flex flex-wrap items-center gap-3 border-b px-4 pb-2 pt-2 text-sm">
       <button type="button" className={control + " min-w-[59px]"} onClick={onToday}>
         {t("today")}
@@ -173,12 +192,12 @@ export function NexusCalendarToolbar({
             data-testid="booking-range-toggle"
             aria-label={labels[range]}
             className={control + " w-[120px]"}>
-            <span className="truncate">
-              {
-                { day: t("agenda_range_day"), week: t("agenda_range_week"), month: t("agenda_range_month") }[
-                  range
-                ]
-              }
+            <span className="truncate" title={labels[range]}>
+              {range === "month"
+                ? labels.month
+                : range === "week"
+                  ? t("agenda_range_week")
+                  : t("agenda_range_day")}
             </span>
             <ChevronDownIcon className="size-4 shrink-0" />
           </button>
@@ -195,11 +214,16 @@ export function NexusCalendarToolbar({
         <button
           type="button"
           aria-expanded={filtersOpen}
+          data-testid="booking-manage-view"
           aria-controls={filtersOpen ? "calendar-filters" : undefined}
           onClick={toggleFilters}
-          className={control + " !border-blue-300 !px-2 !text-blue-600 dark:!text-blue-300"}>
+          className={
+            control +
+            " !px-2" +
+            (filtersOpen || range !== "month" ? " !border-blue-300 !text-blue-600 dark:!text-blue-300" : "")
+          }>
           <FilterIcon className="size-4" />
-          {t("agenda_manage_view")}
+          <span>{t("agenda_manage_view")}</span>
         </button>
         <Options
           trigger={
@@ -214,24 +238,13 @@ export function NexusCalendarToolbar({
               icon: <MenuIcon className="size-4" />,
               id: "booking-view-list",
             },
+            ...(range === "month" ? shortcuts : []),
           ]}
         />
-        {createBlock || createContactBooking ? (
+        {showNewMenu ? (
           <Options
             trigger={newButton}
-            items={[
-              { label: t("agenda_new_booking"), run: () => createBooking() },
-              ...(createContactBooking
-                ? [
-                    {
-                      label: t("agenda_new_booking_existing_contact"),
-                      run: createContactBooking,
-                      id: "new-booking-existing-contact",
-                    },
-                  ]
-                : []),
-              ...(createBlock ? [{ label: t("agenda_block_title"), run: createBlock }] : []),
-            ]}
+            items={[{ label: t("agenda_new_booking"), run: () => createBooking() }, ...shortcuts]}
           />
         ) : (
           newButton
