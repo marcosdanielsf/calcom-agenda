@@ -8,8 +8,10 @@ import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
 import type { CreationSource } from "@calcom/prisma/enums";
 import { BookingStatus } from "@calcom/prisma/enums";
+import { userMetadata } from "@calcom/prisma/zod-utils";
 import type { CalendarEvent } from "@calcom/types/Calendar";
 import type short from "short-uuid";
+import { sharedSeatLocation } from "../get-booking";
 import type { TgetBookingDataSchema } from "../getBookingDataSchema";
 import type { PublicCollectiveBookingLink } from "../nexusServiceCollective";
 import type { AwaitedBookingData, EventTypeId } from "./getBookingData";
@@ -465,10 +467,18 @@ function buildNewBookingData(params: CreateBookingParams) {
   if (evt.seatsPerTimeSlot) {
     // Record provenance before seats move or the host changes the available options.
     const metadata = newBookingData.metadata;
-    const participantLocation = input.responses?.location?.optionValue;
+    // Only a value proven to come from the event type or the default video counts as collective.
+    const fromHost =
+      !!evt.location &&
+      (evt.location === userMetadata.safeParse(eventType.organizerUser.metadata).data?.defaultConferencingApp
+        ?.appLink ||
+        sharedSeatLocation(evt.location, null, undefined, {
+          eventType: { locations: eventType.eventTypeData.locations },
+          seats: [],
+        }) === evt.location);
     newBookingData.metadata = {
       ...(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {}),
-      nexusSeatLocationSource: participantLocation && participantLocation === evt.location ? "seat" : "booking",
+      nexusSeatLocationSource: fromHost ? "booking" : "seat",
     };
   }
 

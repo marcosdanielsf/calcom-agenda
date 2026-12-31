@@ -175,17 +175,8 @@ export function sharedSeatLocation(
   }
   if (!location || !legacy) return own;
 
-  // A later seat may be the only remaining record of who supplied the location.
-  const responses = [
-    legacy.responses,
-    ...legacy.seats.map(({ data }) =>
-      data && typeof data === "object" && "responses" in data ? data.responses : null
-    ),
-  ];
-  if (responses.some((answer) => seatOptionValue(answer) === location)) return own;
-  if (responses.some((answer) => answer && typeof answer === "object" && !Array.isArray(answer) && Object.keys(answer).length)) {
-    return location;
-  }
+  // Unmarked bookings predate the class rule, so the stored value may be a participant's.
+  if (location.startsWith("integrations:")) return location;
 
   const options = legacy.eventType?.locations;
   const configured = Array.isArray(options) && options.some((option) => {
@@ -197,6 +188,23 @@ export function sharedSeatLocation(
       [option.type, option.link, option.hostDefault].includes(location);
   });
   return configured ? location : own;
+}
+
+/** Location that may leave the server for a booking, for payloads built from the stored row. */
+export async function seatSafeLocation(booking: {
+  id?: number;
+  uid?: string;
+  location?: string | null;
+  metadata?: unknown;
+  responses?: unknown;
+  eventType?: { seatsPerTimeSlot?: number | null; locations?: unknown } | null;
+}) {
+  const location = booking.location ?? null;
+  if (!booking.eventType?.seatsPerTimeSlot) return location;
+  return sharedSeatLocation(location, booking.metadata, undefined, {
+    eventType: booking.eventType,
+    seats: await legacyLocationSeats(booking),
+  });
 }
 
 export async function managedSeatEventIds(client: PrismaClient, userId: number, eventIds?: number[]) {

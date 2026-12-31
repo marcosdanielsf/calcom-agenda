@@ -185,9 +185,21 @@ describe("service collective calendar", () => {
       { data: { responses: booking.responses } },
       { data: { responses: { location: { value: "attendeeInPerson", optionValue: "Sala" } } } },
     ]);
-    expect((await handleSeatsEventTypeOnBooking(event, { ...booking })).location).toBeNull();
-    expect((await handleSeatsEventTypeOnBooking(event, { ...booking, responses: null })).location).toBe("Sala");
+    // The value matches what the host configured, so it is safe even if a seat repeats it.
+    expect((await handleSeatsEventTypeOnBooking(event, { ...booking })).location).toBe("Sala");
+    // Unmarked and not configured: hidden even after whoever typed it left the class.
+    db.bookingSeat.findMany.mockResolvedValueOnce([
+      { data: { responses: { location: { value: "attendeeInPerson", optionValue: "Rua B" } } } },
+    ]);
     expect((await handleSeatsEventTypeOnBooking(event, { id: 7, location: "Rua A" })).location).toBeNull();
+    const { sharedSeatLocation } = await import("@calcom/features/bookings/lib/get-booking");
+    expect(sharedSeatLocation("integrations:daily", null, undefined, { seats: [] })).toBe("integrations:daily");
+
+    const { seatAllowedLocations, seatLocationType } = await import("@calcom/app-store/locations");
+    const stored = [{ type: "attendeeInPerson" }, { type: "somewhereElse" }, { type: "phone" }, { type: "link" }];
+    expect(seatAllowedLocations(stored)).toEqual([{ type: "link" }]);
+    expect(seatLocationType(stored, "attendeeInPerson")).toBe("link");
+    expect(seatLocationType(stored.slice(0, 3), "Rua A")).toBe("conferencing");
   });
 
   it("seat privacy keeps the signed-in attendee's controls when the roster is closed", async () => {

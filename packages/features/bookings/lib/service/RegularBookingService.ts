@@ -500,7 +500,7 @@ async function handler(
     platformCancelUrl,
     platformBookingUrl,
     platformRescheduleUrl,
-    platformBookingLocation,
+    platformBookingLocation: requestedPlatformLocation,
     hostname,
     forcedSlug,
     areCalendarEventsEnabled = true,
@@ -550,6 +550,9 @@ async function handler(
         }
       : null,
   });
+
+  // On reschedule this carries the stored booking location, which old classes may have copied from a participant.
+  const platformBookingLocation = eventType.seatsPerTimeSlot ? undefined : requestedPlatformLocation;
 
   const bookingDataSchema = bookingDataSchemaGetter({
     view: rawBookingData.rescheduleUid ? "reschedule" : "booking",
