@@ -21,6 +21,7 @@ import {
 const { db, resolveNexusUser, listCalendars } = vi.hoisted(() => ({
   listCalendars: vi.fn(),
   db: {
+    booking: { findUnique: vi.fn() },
     bookingSeat: { findFirst: vi.fn() },
     user: { findUnique: vi.fn(), findFirst: vi.fn() },
     credential: { findFirst: vi.fn() },
@@ -108,6 +109,40 @@ describe("service collective calendar", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([undefined, 42, 10, 11])("seat reschedule isolates the exact seat for user %s", async (userId) => {
+    const { getBookingForReschedule } = await import("@calcom/features/bookings/lib/get-booking");
+    const phone = "+12025550101";
+    const own = { name: "B", email: "same@example.test", bookingSeat: { id: 2, referenceUid: "own" } };
+    const other = { ...own, name: "A", bookingSeat: { id: 1, referenceUid: "other" } };
+    const booking = { uid: "group", userId: 10, eventType: { hosts: [{ userId: 11 }] } };
+    db.bookingSeat.findFirst.mockResolvedValue({
+      id: 2,
+      booking,
+      data: { description: "B", responses: { attendeePhoneNumber: "+12025550102" } },
+    });
+    db.booking.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      ...booking,
+      attendees: [other, own],
+      smsReminderNumber: phone,
+      customInputs: { contact: phone },
+      location: phone,
+      responses: { smsReminderNumber: phone },
+      description: phone,
+      startTime: new Date(),
+      endTime: new Date(),
+    });
+    const result = await getBookingForReschedule("own", userId);
+    expect(result?.attendees).toEqual([own]);
+    expect(result?.responses).toEqual({ attendeePhoneNumber: "+12025550102" });
+    expect(result?.description).toBe("B");
+    if (userId === 10 || userId === 11) {
+      expect(result?.smsReminderNumber).toBe(phone);
+    } else {
+      expect(result?.smsReminderNumber).toBeNull();
+      expect(JSON.stringify(result)).not.toContain(phone);
+    }
+  });
+
   it("public seat roster excludes other attendees' phones and seat links", async () => {
     const { handleSeatsEventTypeOnBooking } = await import("../booking");
     const own = { name: "A", email: "a@example.test", phoneNumber: "+12025550101" };
@@ -118,6 +153,9 @@ describe("service collective calendar", () => {
       {
         id: 7,
         attendees: [other, own],
+        location: other.phoneNumber,
+        metadata: { phone: other.phoneNumber, videoCallUrl: "https://example.test/room" },
+        customInputs: { phone: other.phoneNumber },
         smsReminderNumber: other.phoneNumber,
         seatsReferences: [{ referenceUid: "other" }, { referenceUid: "own" }],
       },
@@ -128,6 +166,7 @@ describe("service collective calendar", () => {
       expect.objectContaining({ where: { bookingId: 7, referenceUid: "own" } })
     );
     expect(info.seatsReferences).toEqual([{ referenceUid: "own" }]);
+    expect(info.metadata).toEqual({ videoCallUrl: "https://example.test/room" });
     expect(info.attendees).toHaveLength(2);
     expect(JSON.stringify(info)).toContain(own.phoneNumber);
     expect(JSON.stringify(info)).not.toContain(other.phoneNumber);

@@ -1,4 +1,5 @@
 import dayjs from "@calcom/dayjs";
+import { sharedSeatFields } from "@calcom/features/bookings/lib/get-booking";
 import getAllUserBookings from "@calcom/features/bookings/lib/getAllUserBookings";
 import { isTextFilterValue } from "@calcom/features/data-table/lib/utils";
 import { PermissionCheckService } from "@calcom/features/membership/permissionCheckService";
@@ -825,13 +826,15 @@ export async function getBookings({
 
   const bookings = await Promise.all(
     plainBookings.map(async (booking) => {
-      // If seats are enabled, the event is not set to show attendees, and the current user is not the host, filter out attendees who are not the current user
       if (
-        booking.seatsReferences.length &&
-        !booking.eventType?.seatsShowAttendees &&
+        (booking.seatsReferences.length || booking.eventType?.seatsPerTimeSlot) &&
         !checkIfUserIsHost(user.id, booking)
       ) {
-        booking.attendees = booking.attendees.filter((attendee) => attendee.email === user.email);
+        Object.assign(booking, sharedSeatFields(booking));
+        booking.seatsReferences = booking.seatsReferences.filter((seat) => seat.attendee?.email === user.email);
+        booking.attendees = booking.attendees
+          .filter((attendee) => booking.eventType?.seatsShowAttendees || attendee.email === user.email)
+          .map((attendee) => (attendee.email === user.email ? attendee : { ...attendee, phoneNumber: null }));
       }
 
       let rescheduler = null;

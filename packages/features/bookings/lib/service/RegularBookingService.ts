@@ -85,6 +85,7 @@ import type { BookingRepository } from "../../repositories/BookingRepository";
 import { BookingActionMap, type BookingActionType, BookingEmailSmsHandler } from "../BookingEmailSmsHandler";
 import { getAllCredentialsIncludeServiceAccountKey } from "../getAllCredentialsForUsersOnEvent/getAllCredentials";
 import { refreshCredentials } from "../getAllCredentialsForUsersOnEvent/refreshCredentials";
+import { sharedSeatFields } from "../get-booking";
 import getBookingDataSchema from "../getBookingDataSchema";
 import type { LuckyUserService } from "../getLuckyUser";
 import { checkActiveBookingsLimitForBooker } from "../handleNewBooking/checkActiveBookingsLimitForBooker";
@@ -834,6 +835,10 @@ async function handler(
 
       const bookingResponse = {
         ...existingBooking,
+        ...(eventType.seatsPerTimeSlot && {
+          ...sharedSeatFields(existingBooking),
+          attendees: [],
+        }),
         user: {
           ...existingBooking.user,
           email: null,
@@ -1826,6 +1831,7 @@ async function handler(
     if (newBooking) {
       const bookingResponse = {
         ...newBooking,
+        ...(newBooking.seatReferenceUid && sharedSeatFields(newBooking)),
         user: {
           ...newBooking.user,
           email: null,

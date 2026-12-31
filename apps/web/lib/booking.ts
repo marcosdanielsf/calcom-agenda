@@ -1,3 +1,4 @@
+import { sharedSeatFields } from "@calcom/features/bookings/lib/get-booking";
 import { getBookingFieldsWithSystemFields } from "@calcom/features/bookings/lib/getBookingFields";
 import { bookingResponsesDbSchema } from "@calcom/features/bookings/lib/getBookingResponsesSchema";
 import prisma from "@calcom/prisma";
@@ -160,6 +161,7 @@ export const handleSeatsEventTypeOnBooking = async (
   seatReferenceUid?: string,
   isHost?: boolean
 ) => {
+  if (!isHost) Object.assign(bookingInfo, sharedSeatFields(bookingInfo));
   bookingInfo.responses = {};
   const seat =
     seatReferenceUid && bookingInfo.id
@@ -181,9 +183,6 @@ export const handleSeatsEventTypeOnBooking = async (
   if (!isHost) {
     // A visible roster does not grant access to other seats or their reminder numbers.
     bookingInfo.seatsReferences = seat ? [{ referenceUid: seat.referenceUid }] : [];
-    bookingInfo.smsReminderNumber = null;
-    bookingInfo.customInputs = null;
-    if (!seat) bookingInfo.description = null;
     const own = bookingInfo.attendees?.find(
       (person) =>
         seat && person.email === seat.attendee.email && person.phoneNumber === seat.attendee.phoneNumber

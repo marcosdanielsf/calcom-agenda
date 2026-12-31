@@ -185,7 +185,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
 
   const canViewHiddenData = isLoggedInUserHost || isLoggedInUserTeamMember;
 
-  if (bookingInfo !== null && eventType.seatsPerTimeSlot) {
+  if (bookingInfo !== null && (eventType.seatsPerTimeSlot || bookingInfo.seatsReferences.length)) {
     await handleSeatsEventTypeOnBooking(eventType, bookingInfo, seatReferenceUid, isLoggedInUserHost);
   }
 

@@ -126,7 +126,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
       status: booking.status,
       startTime: booking.startTime,
       endTime: booking.endTime,
-      responses: booking.responses,
+      responses: booking.eventType?.seatsPerTimeSlot ? null : booking.responses,
       userId: booking.userId,
       eventType: {
         disableRescheduling: !!eventType?.disableRescheduling,

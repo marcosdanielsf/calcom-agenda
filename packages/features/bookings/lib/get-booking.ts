@@ -3,7 +3,6 @@ import slugify from "@calcom/lib/slugify";
 import type { PrismaClient } from "@calcom/prisma";
 import prisma from "@calcom/prisma";
 import type { Prisma } from "@calcom/prisma/client";
-import { MembershipRole } from "@calcom/prisma/enums";
 
 type BookingSelect = {
   description: true;
@@ -72,7 +71,7 @@ async function getBooking(prisma: PrismaClient, uid: string, isSeatedEvent?: boo
         select: {
           email: true,
           name: true,
-          bookingSeat: true,
+          bookingSeat: { select: { id: true, referenceUid: true } },
         },
         orderBy: {
           id: "asc",
@@ -123,6 +122,43 @@ export const getBookingWithResponses = <
 
 export default getBooking;
 
+// Phone and attendee-address locations can be copied from the first seat's form.
+export function sharedSeatLocation(location: string | null, responses: Prisma.JsonValue) {
+  if (!location) return null;
+  const field = responses && typeof responses === "object" && !Array.isArray(responses) && responses.location;
+  if (field && typeof field === "object" && !Array.isArray(field) && field.optionValue === location)
+    return null;
+  return /^(?:tel:|mailto:|\+?[\d\s().-]{7,}$)|@/i.test(location.trim()) ? null : location;
+}
+
+export function sharedSeatMetadata(metadata: unknown) {
+  if (
+    metadata &&
+    typeof metadata === "object" &&
+    "videoCallUrl" in metadata &&
+    typeof metadata.videoCallUrl === "string" &&
+    /^https?:\/\//i.test(metadata.videoCallUrl)
+  ) {
+    return { videoCallUrl: metadata.videoCallUrl };
+  }
+  return null;
+}
+
+export function sharedSeatFields(booking: {
+  location?: string | null;
+  responses?: Prisma.JsonValue;
+  metadata?: unknown;
+}) {
+  return {
+    location: sharedSeatLocation(booking.location ?? null, booking.responses ?? null),
+    metadata: sharedSeatMetadata(booking.metadata),
+    description: null,
+    responses: {},
+    customInputs: null,
+    smsReminderNumber: null,
+  };
+}
+
 export const getBookingForReschedule = async (uid: string, userId?: number) => {
   let rescheduleUid: string | null = null;
   const theBooking = await prisma.booking.findUnique({
@@ -159,7 +195,7 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
 
   // If no booking is found via the uid, it's probably a booking seat
   // that its being rescheduled, which we query next.
-  let attendeeEmail: string | null = null;
+  let isSeatHost = false;
   let bookingSeatData: {
     description?: string;
     responses: Prisma.JsonValue;
@@ -171,16 +207,12 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
       },
       select: {
         id: true,
-        attendee: {
-          select: {
-            name: true,
-            email: true,
-          },
-        },
         data: true,
         booking: {
           select: {
             uid: true,
+            userId: true,
+            eventType: { select: { hosts: { select: { userId: true } } } },
           },
         },
       },
@@ -192,21 +224,22 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
       };
       bookingSeatReferenceUid = bookingSeat.id;
       rescheduleUid = bookingSeat.booking.uid;
-      attendeeEmail = bookingSeat.attendee.email;
+      isSeatHost =
+        userId !== undefined &&
+        (bookingSeat.booking.userId === userId ||
+          !!bookingSeat.booking.eventType?.hosts.some((host) => host.userId === userId));
     }
   }
 
   // If we have the booking and not bookingSeat, we need to make sure the booking belongs to the userLoggedIn
   // Otherwise, we return null here.
   let hasOwnershipOnBooking = false;
-  if (theBooking?.eventType?.seatsPerTimeSlot && bookingSeatReferenceUid === null) {
+  if (theBooking?.eventType?.seatsPerTimeSlot) {
     const isOwnerOfBooking = theBooking.userId === userId;
 
     const isHostOfEventType = theBooking?.eventType?.hosts.some((host) => host.userId === userId);
 
-    const isUserIdInBooking = theBooking.userId === userId;
-
-    if (!isOwnerOfBooking && !isHostOfEventType && !isUserIdInBooking) return null;
+    if (!isOwnerOfBooking && !isHostOfEventType) return null;
     hasOwnershipOnBooking = true;
   }
 
@@ -218,17 +251,28 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
 
   if (!booking) return null;
 
+  if (!bookingSeatReferenceUid && !hasOwnershipOnBooking && booking.attendees.some((a) => a.bookingSeat)) {
+    if (!userId || userId !== booking.userId) return null;
+    hasOwnershipOnBooking = true;
+  }
+
   if (bookingSeatReferenceUid) {
+    const own = booking.attendees.find(
+      ({ bookingSeat }) => bookingSeat?.id === bookingSeatReferenceUid && bookingSeat.referenceUid === uid
+    );
+    if (!own) return null;
+    booking.attendees = [own];
+    if (!isSeatHost) {
+      booking.smsReminderNumber = null;
+      booking.customInputs = null;
+      booking.location = null;
+    }
     booking.description = bookingSeatData?.description ?? null;
     booking.responses = bookingResponsesDbSchema.parse(bookingSeatData?.responses ?? {});
   }
   return {
     ...booking,
-    attendees: rescheduleUid
-      ? booking.attendees.filter((attendee) => attendee.email === attendeeEmail)
-      : hasOwnershipOnBooking
-        ? []
-        : booking.attendees,
+    attendees: hasOwnershipOnBooking ? [] : booking.attendees,
   };
 };
 
