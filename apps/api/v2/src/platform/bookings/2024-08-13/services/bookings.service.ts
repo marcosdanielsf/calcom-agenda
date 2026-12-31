@@ -5,6 +5,8 @@ import {
   getCalendarLinks,
   getTranslation,
   seatVisibility,
+  sharedSeatLocation,
+  seatOptionValue,
   handleCancelBooking,
   handleMarkNoShow,
   roundRobinManualReassignment,
@@ -27,7 +29,7 @@ import {
   RescheduleBookingInput,
 } from "@calcom/platform-types";
 import type { PrismaClient } from "@calcom/prisma";
-import type { EventType, Team, User } from "@calcom/prisma/client";
+import type { EventType, Prisma, Team, User } from "@calcom/prisma/client";
 import {
   BadRequestException,
   ConflictException,
@@ -1197,8 +1199,8 @@ export class BookingsService_2024_08_13 {
     return this.getBooking(bookingUid, requestUser);
   }
 
-  async getCalendarLinks(bookingUid: string): Promise<CalendarLink[]> {
-    const booking = await this.bookingsRepository.getByUidWithAttendeesAndUserAndEvent(bookingUid);
+  async getCalendarLinks(bookingUid: string, user: ApiAuthGuardUser): Promise<CalendarLink[]> {
+    const booking = await this.bookingsRepository.getByUidWithAttendeesWithBookingSeatAndUserAndEvent(bookingUid);
 
     if (!booking) {
       throw new NotFoundException(`Booking with uid ${bookingUid} not found`);
@@ -1214,9 +1216,21 @@ export class BookingsService_2024_08_13 {
     if (!eventType) {
       throw new BadRequestException(`Booking with uid ${bookingUid} has no event type`);
     }
-    // TODO: Maybe we should get locale from query params?
+    const seated = !!eventType.seatsPerTimeSlot || booking.attendees.some((person) => person.bookingSeat);
+    const limited = seated && !(await this.canManageSeats(booking, user));
+    const access = seatVisibility(booking.userId, user, false);
+    const data = limited ? booking.attendees.find((person) => access.owns(person.email))?.bookingSeat?.data : null;
+    const answers = data && typeof data === "object" && "responses" in data ? data.responses : null;
+    const responses = (limited ? answers : booking.responses) ?? {};
     return getCalendarLinks({
-      booking,
+      booking: {
+        ...booking,
+        responses: responses as Prisma.JsonObject,
+        metadata: booking.metadata as Prisma.JsonObject | null,
+        location: limited
+          ? seatOptionValue(answers) ?? sharedSeatLocation(booking.location, booking.responses, eventType.locations)
+          : booking.location,
+      },
       eventType: {
         ...eventType,
         // TODO: Support dynamic event bookings later. It would require a slug input it seems
