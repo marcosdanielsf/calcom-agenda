@@ -227,15 +227,20 @@ describe("service collective calendar", () => {
   });
 
   it("signs a calendar draft for the authenticated user's scope and rejects malformed output", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_999);
     vi.stubEnv("NEXUS_AGENDA_MOTOR_WEBHOOK_URL", "https://example.test/webhook");
     const target = webhookFor(payload);
     db.webhook.findMany.mockResolvedValue([target]);
     const draft = { title: "Reunião", length: 45, description: "Conversa inicial" };
     const send = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(draft));
     vi.stubGlobal("fetch", send);
-    await expect(requestCalendarDraft(10, " Exemplo ")).resolves.toEqual({
-      draft: { ...draft, slug: "reuniao" },
-    });
+    try {
+      await expect(requestCalendarDraft(10, " Exemplo ")).resolves.toEqual({
+        draft: { ...draft, slug: "reuniao" },
+      });
+    } finally {
+      now.mockRestore();
+    }
     expect(db.webhook.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ userId: 10, eventTypeId: null, active: true }),
@@ -246,7 +251,7 @@ describe("service collective calendar", () => {
       `https://example.test/api/nexus/agenda/motor/calendario/rascunho?tenant=${payload.tenantId}&workspace=${payload.workspaceKey}`
     );
     const body = String(options?.body);
-    expect(JSON.parse(body)).toEqual({ request: "Exemplo", expiresAt: expect.any(Number) });
+    expect(JSON.parse(body)).toEqual({ request: "Exemplo", expiresAt: 1_800_000_025 });
     expect(options?.headers).toMatchObject({
       "x-cal-signature-256": createHmac("sha256", target.secret)
         .update(`agenda-calendar-draft:v1:${body}`)

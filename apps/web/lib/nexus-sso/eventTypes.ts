@@ -181,7 +181,7 @@ export async function requestCalendarDraft(userId: number, input: string) {
     if (expected.subscriberUrl !== stored.href || expected.secret !== hooks[0].secret) return reopen;
     const endpoint = new URL("/api/nexus/agenda/motor/calendario/rascunho", base.origin);
     endpoint.search = stored.search;
-    const body = JSON.stringify({ request: request.data, expiresAt: Math.floor(Date.now() / 1000) + 30 });
+    const body = JSON.stringify({ request: request.data, expiresAt: Math.floor(Date.now() / 1000) + 25 });
     const signature = createHmac("sha256", expected.secret)
       .update(`agenda-calendar-draft:v1:${body}`)
       .digest("hex");
