@@ -11,6 +11,8 @@ import {
   getAllUserBookings,
   getBookingForReschedule,
   getBookingInfo,
+  canManageSeatBooking,
+  handleSeatsEventTypeOnBooking,
   handleCancelBooking,
   handleMarkNoShow,
 } from "@calcom/platform-libraries";
@@ -169,13 +171,30 @@ export class BookingsController_2024_04_15 {
   ): Promise<GetBookingOutput_2024_04_15> {
     const { bookingInfo } = await getBookingInfo(bookingUid);
 
-    // The legacy response exposes the raw booking and has no public seat projection.
-    if (
-      !bookingInfo ||
-      ((bookingInfo.eventType?.seatsPerTimeSlot || bookingInfo.seatsReferences.length) &&
-        (!user || bookingInfo.user?.id !== user.id))
-    ) {
+    if (!bookingInfo) {
       throw new NotFoundException(`Booking with UID=${bookingUid} does not exist.`);
+    }
+
+    if (bookingInfo.eventType?.seatsPerTimeSlot || bookingInfo.seatsReferences.length) {
+      const canManage = await canManageSeatBooking(bookingInfo.user?.id, bookingInfo.eventTypeId, user?.id);
+      if (!canManage) {
+        const event = bookingInfo.eventTypeId
+          ? await this.prismaReadService.prisma.eventType.findUnique({
+              where: { id: bookingInfo.eventTypeId },
+              select: { title: true, locations: true, seatsShowAttendees: true, seatsShowAvailabilityCount: true },
+            })
+          : null;
+        await handleSeatsEventTypeOnBooking(
+          event ?? { seatsShowAttendees: false, seatsShowAvailabilityCount: false },
+          bookingInfo,
+          undefined,
+          false,
+          user?.email
+        );
+        if (!event?.seatsShowAttendees && !bookingInfo.seatsReferences.length) {
+          throw new NotFoundException(`Booking with UID=${bookingUid} does not exist.`);
+        }
+      }
     }
 
     return {
