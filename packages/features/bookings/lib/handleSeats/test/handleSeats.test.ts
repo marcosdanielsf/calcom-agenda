@@ -28,6 +28,7 @@ import { SchedulingType } from "@calcom/prisma/enums";
 import { BookingStatus } from "@calcom/prisma/enums";
 
 import { getNewBookingHandler } from "../../handleNewBooking/test/getNewBookingHandler";
+import * as webhookModule from "../../handleWebhookTrigger";
 import * as handleSeatsModule from "../handleSeats";
 
 describe("handleSeats", () => {
@@ -2388,6 +2389,12 @@ describe("handleSeats", () => {
     describe("Rescheduling a booking", () => {
       test("When rescheduling to new timeslot, ensure all attendees are moved", async () => {
         const handleNewBooking = getNewBookingHandler();
+        const webhook = vi.spyOn(webhookModule, "handleWebhookTrigger").mockResolvedValue(undefined);
+        const emails = vi.spyOn(emailManager, "sendRescheduledEmailsAndSMS").mockResolvedValue(undefined);
+        onTestFinished(() => {
+          webhook.mockRestore();
+          emails.mockRestore();
+        });
 
         const booker = getBooker({
           email: "booker@example.com",
@@ -2455,6 +2462,7 @@ describe("handleSeats", () => {
                     id: 1,
                     name: "Seat 1",
                     email: "seat1@test.com",
+                    phoneNumber: "+12025550101",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2466,6 +2474,7 @@ describe("handleSeats", () => {
                     id: 2,
                     name: "Seat 2",
                     email: "seat2@test.com",
+                    phoneNumber: "+12025550102",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2477,6 +2486,7 @@ describe("handleSeats", () => {
                     id: 3,
                     name: "Seat 3",
                     email: "seat3@test.com",
+                    phoneNumber: "+12025550103",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2522,6 +2532,24 @@ describe("handleSeats", () => {
           userId: organizer.id,
         });
 
+        expect(webhook).toHaveBeenCalledWith(
+          expect.objectContaining({
+            webhookData: expect.objectContaining({
+              attendees: expect.arrayContaining(
+                Array.from({ length: 3 }, (_, i) =>
+                  expect.objectContaining({
+                    email: `seat${i + 1}@test.com`,
+                    phoneNumber: `+1202555010${i + 1}`,
+                  })
+                )
+              ),
+            }),
+          })
+        );
+        expect(JSON.stringify(rescheduledBooking)).not.toContain("+1202555010");
+        expect(emails).toHaveBeenCalled();
+        expect(JSON.stringify(emails.mock.calls)).not.toContain("+1202555010");
+
         // Ensure that the booking has been moved
         expect(rescheduledBooking?.startTime).toEqual(secondBookingStartTime);
         expect(rescheduledBooking?.endTime).toEqual(secondBookingEndTime);
@@ -2547,6 +2575,12 @@ describe("handleSeats", () => {
 
       test("When rescheduling to existing booking, merge attendees ", async () => {
         const handleNewBooking = getNewBookingHandler();
+        const webhook = vi.spyOn(webhookModule, "handleWebhookTrigger").mockResolvedValue(undefined);
+        const emails = vi.spyOn(emailManager, "sendRescheduledEmailsAndSMS").mockResolvedValue(undefined);
+        onTestFinished(() => {
+          webhook.mockRestore();
+          emails.mockRestore();
+        });
 
         const booker = getBooker({
           email: "booker@example.com",
@@ -2616,6 +2650,7 @@ describe("handleSeats", () => {
                     id: 1,
                     name: "Seat 1",
                     email: "seat1@test.com",
+                    phoneNumber: "+12025550101",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2627,6 +2662,7 @@ describe("handleSeats", () => {
                     id: 2,
                     name: "Seat 2",
                     email: "seat2@test.com",
+                    phoneNumber: "+12025550102",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2661,6 +2697,7 @@ describe("handleSeats", () => {
                     id: 3,
                     name: "Seat 3",
                     email: "seat3@test.com",
+                    phoneNumber: "+12025550103",
                     locale: "en",
 
                     timeZone: "America/Toronto",
@@ -2673,6 +2710,7 @@ describe("handleSeats", () => {
                     id: 4,
                     name: "Seat 4",
                     email: "seat4@test.com",
+                    phoneNumber: "+12025550104",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2717,6 +2755,24 @@ describe("handleSeats", () => {
           bookingData: mockBookingData,
           userId: organizer.id,
         });
+
+        expect(webhook).toHaveBeenCalledWith(
+          expect.objectContaining({
+            webhookData: expect.objectContaining({
+              attendees: expect.arrayContaining(
+                Array.from({ length: 4 }, (_, i) =>
+                  expect.objectContaining({
+                    email: `seat${i + 1}@test.com`,
+                    phoneNumber: `+1202555010${i + 1}`,
+                  })
+                )
+              ),
+            }),
+          })
+        );
+        expect(JSON.stringify(rescheduledBooking)).not.toContain("+1202555010");
+        expect(emails).toHaveBeenCalled();
+        expect(JSON.stringify(emails.mock.calls)).not.toContain("+1202555010");
 
         // Ensure that the booking has been moved
         expect(rescheduledBooking?.startTime).toEqual(new Date(secondBookingStartTime));

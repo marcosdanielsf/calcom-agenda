@@ -107,16 +107,12 @@ const combineTwoSeatedBookings = async (
     throw new HttpError({ statusCode: 404, message: "Updated booking not found" });
   }
 
-  // Update the evt object with the new attendees
-  const updatedBookingAttendees = updatedNewBooking.attendees.map((attendee) => {
-    const evtAttendee = {
-      ...attendee,
-      language: { translate: tAttendees, locale: attendeeLanguage ?? "en" },
-    };
-    return evtAttendee;
-  });
-
-  evt.attendees = updatedBookingAttendees;
+  const webhookAttendees = updatedNewBooking.attendees.map((attendee) => ({
+    ...attendee,
+    phoneNumber: attendee.phoneNumber ?? undefined,
+    language: { translate: tAttendees, locale: attendeeLanguage ?? "en" },
+  }));
+  evt.attendees = webhookAttendees.map(({ phoneNumber: _phone, ...person }) => person);
 
   evt = CalendarEventBuilder.fromEvent(evt)
     .withVideoCallDataFromReferences(updatedNewBooking.references)
@@ -159,7 +155,7 @@ const combineTwoSeatedBookings = async (
 
   const foundBooking = await findBookingQuery(newTimeSlotBooking.id);
 
-  return { ...foundBooking };
+  return { resultBooking: foundBooking, webhookAttendees };
 };
 
 export default combineTwoSeatedBookings;

@@ -88,14 +88,17 @@ const handleSeats = async (
   }
 
   // There are two paths here, reschedule a booking with seats and booking seats without reschedule
+  let webhookAttendees: typeof evt.attendees | undefined;
   if (rescheduleUid) {
-    resultBooking = await rescheduleSeatedBooking(
+    const rescheduled = await rescheduleSeatedBooking(
       // Assert that the rescheduleUid is defined
       { ...newSeatedBookingObject, rescheduleUid },
       seatedBooking,
       resultBooking,
       loggerWithEventDetails
     );
+    resultBooking = rescheduled.resultBooking;
+    webhookAttendees = rescheduled.webhookAttendees;
   } else {
     resultBooking = await createNewSeat(newSeatedBookingObject, seatedBooking, reqBodyMetadata);
   }
@@ -110,6 +113,7 @@ const handleSeats = async (
     const webhookData: EventPayloadType = {
       ...evt,
       ...eventTypeInfo,
+      attendees: webhookAttendees ?? evt.attendees,
       uid: resultBooking?.uid || uid,
       bookingId: seatedBooking?.id,
       attendeeSeatId: resultBooking?.seatReferenceUid,
