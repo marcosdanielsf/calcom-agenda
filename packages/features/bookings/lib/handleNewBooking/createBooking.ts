@@ -1,3 +1,4 @@
+import type { LocationObject } from "@calcom/app-store/locations";
 import dayjs from "@calcom/dayjs";
 import { ErrorCode } from "@calcom/lib/errorCodes";
 import { ErrorWithCode } from "@calcom/lib/errors";
@@ -466,7 +467,8 @@ function buildNewBookingData(params: CreateBookingParams) {
     // Record provenance before seats move or the host changes the available options.
     const metadata = newBookingData.metadata;
     const answer = input.responses?.location;
-    const hostLocation = eventType.eventTypeData.locations?.some(
+    const locations: LocationObject[] = eventType.eventTypeData.locations ?? [];
+    const hostLocation = locations.some(
       (item) => evt.location && [item.address, item.link, item.hostPhoneNumber, item.type].includes(evt.location)
     );
     newBookingData.metadata = {
