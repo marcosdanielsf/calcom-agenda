@@ -49,6 +49,7 @@ export const createHandler = async ({ ctx, input }: CreateOptions) => {
     locations: inputLocations,
     scheduleId,
     calVideoSettings,
+    hostless,
     ...rest
   } = input;
 
@@ -69,7 +70,7 @@ export const createHandler = async ({ ctx, input }: CreateOptions) => {
     });
   }
 
-  const locations: EventTypeLocation[] =
+  const locations: EventTypeLocation[] = hostless ? [] :
     inputLocations && inputLocations.length !== 0 ? inputLocations : await getDefaultLocations(ctx.user);
   if (input.seatsPerTimeSlot !== undefined && locations.length > 1) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "multilocation_doesnt_support_seats" });
@@ -84,11 +85,14 @@ export const createHandler = async ({ ctx, input }: CreateOptions) => {
       ? { disableGuests: true, disableRescheduling: true, requiresConfirmation: false, seatsShowAttendees: false }
       : {}),
     owner: teamId ? undefined : { connect: { id: userId } },
-    metadata: input.seatsPerTimeSlot !== undefined
+    ...(hostless && { hidden: true }),
+    metadata: hostless
+      ? { nexusHostless: true, nexusBookingPaused: true }
+      : input.seatsPerTimeSlot !== undefined
       ? { ...metadata, nexusClass: true } as Prisma.InputJsonObject
       : (metadata as Prisma.InputJsonObject) ?? undefined,
     // Only connecting the current user for non-managed event types and non team event types
-    users: isManagedEventType || schedulingType ? undefined : { connect: { id: userId } },
+    users: hostless || isManagedEventType || schedulingType ? undefined : { connect: { id: userId } },
     locations,
     schedule: scheduleId ? { connect: { id: scheduleId } } : undefined,
   };

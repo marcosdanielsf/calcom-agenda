@@ -725,6 +725,16 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
   }
   // O participante de uma aula só pode mudar de horário quando a transferência for atômica.
   const original = eventType.metadata;
+  if (original && typeof original === "object" && !Array.isArray(original) && original.nexusHostless === true) {
+    if (users?.length || seatsPerTimeSlot) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "agenda_hostless_hint" });
+    }
+    data.hidden = true;
+    if (rest.metadata !== undefined) {
+      const next = data.metadata === Prisma.DbNull ? {} : data.metadata as Prisma.InputJsonObject;
+      data.metadata = { ...next, nexusHostless: true, nexusBookingPaused: true };
+    }
+  }
   if (original && typeof original === "object" && !Array.isArray(original) && original.nexusClass === true) {
     if (rest.disableRescheduling === false) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "rescheduling_is_disabled" });

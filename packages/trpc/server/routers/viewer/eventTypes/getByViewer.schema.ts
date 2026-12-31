@@ -52,7 +52,7 @@ export type TGetEventTypesFromGroupSchema = CalendarFilters & {
 
 export const ZGetEventTypesFromGroupSchema: z.ZodType<TGetEventTypesFromGroupSchema, z.ZodTypeDef, TGetEventTypesFromGroupSchemaInput> = z.object({
   calendarStatus: z.enum(["active", "hidden", "paused"]).optional(),
-  calendarCategory: z.enum(["personal", "class", "ROUND_ROBIN", "COLLECTIVE", "MANAGED"]).optional(),
+  calendarCategory: z.enum(["personal", "hostless", "class", "ROUND_ROBIN", "COLLECTIVE", "MANAGED"]).optional(),
   searchGroupNames: z.boolean().optional(),
   personalCalendarGroup: z.union([z.literal("all"), z.literal("ungrouped"), z.string().uuid()]).optional(),
   filters: filterQuerySchemaStrict.optional(),

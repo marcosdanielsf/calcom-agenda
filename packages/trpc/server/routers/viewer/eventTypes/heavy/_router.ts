@@ -35,6 +35,8 @@ export const eventTypesRouter = router({
       const metadata = type.metadata ?? {};
       if (typeof metadata !== "object" || Array.isArray(metadata))
         throw new TRPCError({ code: "PRECONDITION_FAILED" });
+      if (metadata.nexusHostless === true && !input.paused)
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "agenda_hostless_hint" });
       if ((metadata.nexusBookingPaused === true) === input.paused) return { paused: input.paused };
       const result = await ctx.prisma.eventType.updateMany({
         where: { id: input.eventTypeId, userId: type.userId, teamId: type.teamId, updatedAt: type.updatedAt },

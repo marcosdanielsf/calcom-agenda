@@ -81,7 +81,17 @@ export const getEventTypesFromGroup = async ({
     ],
   });
   const category = input.calendarCategory;
-  if (category === "class") conditions.push({ seatsPerTimeSlot: { gt: 0 } });
+  if (category === "personal") {
+    conditions.push({
+      OR: [
+        { metadata: { equals: Prisma.AnyNull } },
+        { metadata: { path: ["nexusHostless"], equals: Prisma.AnyNull } },
+        { metadata: { path: ["nexusHostless"], equals: false } },
+      ],
+    });
+  }
+  if (category === "hostless") conditions.push({ metadata: { path: ["nexusHostless"], equals: true } });
+  else if (category === "class") conditions.push({ seatsPerTimeSlot: { gt: 0 } });
   else if (category) conditions.push({
     seatsPerTimeSlot: null,
     schedulingType: category === "personal" ? null : category === "ROUND_ROBIN" ? "ROUND_ROBIN" : category === "COLLECTIVE" ? "COLLECTIVE" : "MANAGED",
