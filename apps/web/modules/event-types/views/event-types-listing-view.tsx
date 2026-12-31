@@ -50,7 +50,7 @@ import { PersonalCalendarGroups, PersonalCalendarGroupAssignment } from "@calcom
 import { InfiniteSkeletonLoader } from "@calcom/web/modules/event-types/components/SkeletonLoader";
 import { getNexusListColumns } from "@calcom/web/modules/event-types/lib/nexusListColumns";
 import { useNexusShell, useNexusTeamCalendar } from "@calcom/web/modules/shell/NexusShell";
-import { CalendarDaysIcon, PlusIcon, UserIcon, UsersIcon, RefreshCwIcon, SearchIcon } from "@coss/ui/icons";
+import { CalendarDaysIcon, SparklesIcon, PlusIcon, UserIcon, UsersIcon, RefreshCwIcon, SearchIcon } from "@coss/ui/icons";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { TRPCClientError } from "@trpc/client";
 import Link from "next/link";
@@ -352,7 +352,7 @@ const NexusListColumns = ({
   );
   const cells: [string, string][] = [
     [t("duration"), columns.duration.replace(/(\d)m/g, "$1 min")],
-    [t("type"), type.seatsPerTimeSlot ? t("agenda_class") : columns.distribution],
+    [t("type"), type.metadata?.nexusHostless ? t("agenda_hostless") : type.seatsPerTimeSlot ? t("agenda_class") : columns.distribution],
     [t("status"), type.metadata?.nexusBookingPaused ? t("agenda_paused") : columns.status],
     [t("agenda_modified"), type.updatedAt ? new Intl.DateTimeFormat(undefined, {
       day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
@@ -700,7 +700,7 @@ export const InfiniteEventTypeList = ({
             const paused = type.metadata?.nexusBookingPaused === true;
             const calendarActions = nexus && (
               <>
-                {!isManagedEventType && (
+                {!isManagedEventType && !type.metadata?.nexusHostless && (
                   <DropdownMenuItem onSelect={async () => {
                     try {
                       if (navigator.share) await navigator.share({ title: type.title, url: calLink });
@@ -722,7 +722,7 @@ export const InfiniteEventTypeList = ({
                 )}
               </>
             );
-            const pauseAction = nexus &&
+            const pauseAction = nexus && !type.metadata?.nexusHostless &&
               !readOnly &&
               !lockedByOrg &&
               !isManagedEventType &&
@@ -792,7 +792,7 @@ export const InfiniteEventTypeList = ({
                                 <div className="self-center rounded-md p-2">
                                   <Switch
                                     name="Hidden"
-                                    disabled={visibilityLocked}
+                                    disabled={visibilityLocked || type.metadata?.nexusHostless}
                                     checked={!type.hidden}
                                     onCheckedChange={() => {
                                       if (visibilityLocked) return;
@@ -808,7 +808,7 @@ export const InfiniteEventTypeList = ({
                           )}
 
                           <ButtonGroup combined>
-                            {!isManagedEventType && (
+                            {!isManagedEventType && !type.metadata?.nexusHostless && (
                               <>
                                 <Tooltip content={t("preview")}>
                                   <Button
@@ -882,7 +882,7 @@ export const InfiniteEventTypeList = ({
                                   </DropdownMenuItem>
                                 )}
                                 {/* readonly is only set when we are on a team - if we are on a user event type null will be the value. */}
-                                {!readOnly && !isManagedEventType && !isChildrenManagedEventType && (
+                                {!readOnly && !isManagedEventType && !type.metadata?.nexusHostless && !isChildrenManagedEventType && (
                                   <DropdownMenuItem className="outline-none">
                                     <DropdownItem
                                       type="button"
@@ -893,7 +893,7 @@ export const InfiniteEventTypeList = ({
                                     </DropdownItem>
                                   </DropdownMenuItem>
                                 )}
-                                {!isManagedEventType && (
+                                {!isManagedEventType && !type.metadata?.nexusHostless && (
                                   <DropdownMenuItem className="outline-none">
                                     <EventTypeEmbedButton
                                       namespace={type.slug}
@@ -942,7 +942,7 @@ export const InfiniteEventTypeList = ({
                         <DropdownMenuContent>
                           {calendarActions}
                           {pauseAction}
-                          {!isManagedEventType && (
+                          {!isManagedEventType && !type.metadata?.nexusHostless && (
                             <>
                               <DropdownMenuItem className="outline-none">
                                 <DropdownItem
@@ -999,7 +999,7 @@ export const InfiniteEventTypeList = ({
                               </DropdownItem>
                             </DropdownMenuItem>
                           )}
-                          {!readOnly && !isManagedEventType && !isChildrenManagedEventType && (
+                          {!readOnly && !isManagedEventType && !type.metadata?.nexusHostless && !isChildrenManagedEventType && (
                             <DropdownMenuItem className="outline-none">
                               <DropdownItem
                                 onClick={() => openDuplicateModal(type, group)}
@@ -1037,7 +1037,7 @@ export const InfiniteEventTypeList = ({
                               <Switch
                                 id="hiddenSwitch"
                                 name="Hidden"
-                                disabled={visibilityLocked}
+                                disabled={visibilityLocked || type.metadata?.nexusHostless}
                                 checked={!type.hidden}
                                 onCheckedChange={() => {
                                   if (visibilityLocked) return;
@@ -1122,7 +1122,7 @@ function NewCalendarMenu({ profiles }: { profiles: ProfileOption[] }) {
   const team = useNexusTeamCalendar();
   const personal = profiles.find(profile => !profile.teamId);
   const [open, setOpen] = useState(false);
-  const start = (kind: "personal" | "manual" | "class" | "round_robin" | "collective") => {
+  const start = (kind: "personal" | "manual" | "class" | "ai" | "hostless" | "round_robin" | "collective") => {
     setOpen(false);
     if (kind === "round_robin" || kind === "collective") return team?.(kind);
     if (personal) {
@@ -1145,7 +1145,11 @@ function NewCalendarMenu({ profiles }: { profiles: ProfileOption[] }) {
           <span>{t("agenda_class")}<small>{t("agenda_class_hint")}</small></span></DropdownMenuItem>}
         {team && <DropdownMenuItem onSelect={() => start("collective")}><UsersIcon />
           <span>{t("agenda_collective_booking")}<small>{t("agenda_collective_hint")}</small></span></DropdownMenuItem>}
-        {personal && <><DropdownMenuSeparator /><p>{t("agenda_manual")}</p>
+        {personal && <><DropdownMenuItem onSelect={() => start("hostless")}><CalendarDaysIcon />
+          <span>{t("agenda_hostless")}<small>{t("agenda_hostless_hint")}</small></span></DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => start("ai")}><SparklesIcon />
+            <span>{t("agenda_create_ai")}<small>{t("agenda_ai_hint")}</small></span></DropdownMenuItem>
+          <DropdownMenuSeparator /><p>{t("agenda_manual")}</p>
           <DropdownMenuItem onSelect={() => start("manual")}><PlusIcon />
             <span>{t("agenda_from_scratch")}<small>{t("agenda_from_scratch_hint")}</small></span></DropdownMenuItem></>}
       </DropdownMenuContent>
@@ -1267,6 +1271,7 @@ const InfiniteScrollMain = ({
               <option value="ROUND_ROBIN">{t("agenda_distribution_round_robin")}</option>
               <option value="COLLECTIVE">{t("agenda_distribution_collective")}</option>
               <option value="class">{t("agenda_class")}</option>
+              <option value="hostless">{t("agenda_hostless")}</option>
               <option value="MANAGED">{t("agenda_distribution_managed")}</option>
             </select>
             {tabs.length > 0 && <select aria-label={t("agenda_belongs")} value={tabs[eventTypeGroups.indexOf(activeEventTypeGroup)]?.href ?? ""}
