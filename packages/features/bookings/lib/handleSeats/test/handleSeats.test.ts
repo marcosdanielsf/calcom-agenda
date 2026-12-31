@@ -1049,7 +1049,7 @@ describe("handleSeats", () => {
     });
 
     describe("Rescheduling a booking", () => {
-      async function prepareClassMove(existing = false) {
+      async function prepareClassMove(existing = false, sourceDays = 1) {
         const attendee = getMockBookingAttendee({
           id: 22,
           name: "Student",
@@ -1090,7 +1090,7 @@ describe("handleSeats", () => {
                 userId: 101,
                 eventTypeId: 1,
                 status: BookingStatus.ACCEPTED,
-                ...slot(1),
+                ...slot(sourceDays),
                 attendees: [attendee],
               },
             ],
@@ -1212,6 +1212,18 @@ describe("handleSeats", () => {
         await move();
         const source = update.mock.calls.find(([, booking]) => booking.id === 11);
         expect(source?.[0].attendees.map(({ email }) => email)).toEqual(["remaining@example.com"]);
+      });
+
+      test("class move cannot erase attendance after the class has started", async () => {
+        const { move, notices } = await prepareClassMove(true, -1);
+        await prismaMock.attendee.update({ where: { id: 22 }, data: { noShow: true }, select: { id: true } });
+        await expect(move()).rejects.toMatchObject({ statusCode: 403 });
+        const student = await prismaMock.attendee.findUnique({
+          where: { id: 22 },
+          select: { bookingId: true, noShow: true },
+        });
+        expect(student).toEqual({ bookingId: 11, noShow: true });
+        expect(notices).toEqual([]);
       });
 
       test("When rescheduling to an existing booking, move attendee", async () => {

@@ -67,6 +67,10 @@ export async function moveClassSeat(tx: Prisma.TransactionClient, move: ClassMov
       person.bookingSeat.bookingId !== source.id || person.email.toLowerCase() !== move.email.toLowerCase() ||
       +target.startTime !== +move.startTime || +target.endTime !== +move.endTime ||
       target.attendees.some(({ email }) => email.toLowerCase() === person.email.toLowerCase())) throw conflict();
+  // Recheck under both locks: a transfer waiting for capacity can cross the start of class.
+  if (source.startTime.getTime() <= Date.now()) {
+    throw new HttpError({ statusCode: 403, message: "rescheduling_is_disabled" });
+  }
   if (target.attendees.length >= calendar.capacity) {
     throw new HttpError({ statusCode: 409, message: ErrorCode.BookingSeatsFull });
   }
