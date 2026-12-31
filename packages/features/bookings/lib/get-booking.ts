@@ -130,10 +130,13 @@ export function seatOptionValue(responses: unknown) {
     : null;
 }
 
-export function sharedSeatLocation(location: string | null, metadata: unknown) {
+export function sharedSeatLocation(location: string | null, metadata: unknown, ownResponses?: unknown) {
   // An old booking may still contain the first seat's address after that seat has left.
-  return metadata && typeof metadata === "object" && "nexusSeatLocationSource" in metadata &&
-    metadata.nexusSeatLocationSource === "booking" ? location : null;
+  if (
+    metadata && typeof metadata === "object" && "nexusSeatLocationSource" in metadata &&
+    metadata.nexusSeatLocationSource === "booking"
+  ) return location;
+  return seatOptionValue(ownResponses);
 }
 
 export async function managedSeatEventIds(client: PrismaClient, userId: number, eventIds?: number[]) {
@@ -211,9 +214,7 @@ export function sharedSeatFields(
   ownResponses?: unknown
 ) {
   return {
-    location:
-      seatOptionValue(ownResponses) ??
-      sharedSeatLocation(booking.location ?? null, booking.metadata),
+    location: sharedSeatLocation(booking.location ?? null, booking.metadata, ownResponses),
     title: booking.eventType?.title ?? "",
     metadata: sharedSeatMetadata(booking.metadata),
     description: null,
@@ -282,8 +283,10 @@ export const handleSeatsEventTypeOnBooking = async (
   if (seat) {
     const data = seat.data as { description?: string; responses?: Prisma.JsonValue } | null;
     bookingInfo.description = data?.description ?? null;
-    bookingInfo.responses = bookingResponsesDbSchema.parse(data?.responses ?? {});
-    bookingInfo.location = seatOptionValue(bookingInfo.responses) ?? bookingInfo.location ?? null;
+    const responses = bookingResponsesDbSchema.parse(data?.responses ?? {});
+    if (!isHost && bookingInfo.location) delete responses.location;
+    else bookingInfo.location = seatOptionValue(responses) ?? bookingInfo.location ?? null;
+    bookingInfo.responses = responses;
   }
 
   if (!isHost) {
@@ -392,12 +395,14 @@ export const getBookingForReschedule = async (uid: string, userId?: number) => {
     if (!isSeatHost) {
       booking.smsReminderNumber = null;
       booking.customInputs = null;
-      booking.location =
-        seatOptionValue(bookingSeatData?.responses) ??
-        sharedSeatLocation(booking.location, seatMetadata);
+      booking.location = sharedSeatLocation(booking.location, seatMetadata);
     }
     booking.description = bookingSeatData?.description ?? null;
     booking.responses = bookingResponsesDbSchema.parse(bookingSeatData?.responses ?? {});
+    if (!isSeatHost) {
+      if (booking.location) delete booking.responses.location;
+      else booking.location = seatOptionValue(booking.responses);
+    }
   }
   return {
     ...booking,

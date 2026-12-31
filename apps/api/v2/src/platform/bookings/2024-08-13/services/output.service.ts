@@ -11,7 +11,7 @@ import { plainToClass } from "class-transformer";
 import { DateTime } from "luxon";
 import { z } from "zod";
 
-import { bookingMetadataSchema, seatOptionValue, seatVisibility, sharedSeatLocation } from "@calcom/platform-libraries";
+import { bookingMetadataSchema, seatVisibility, sharedSeatLocation } from "@calcom/platform-libraries";
 import {
   GetRecurringSeatedBookingOutput_2024_08_13,
   RecurringBookingOutput_2024_08_13,
@@ -95,14 +95,14 @@ function visibleSeats(booking: DatabaseBooking, canManage: boolean, seatUid?: st
   const access = seatVisibility(null, { email: viewerEmail }, false, booking.eventType?.seatsShowAttendees, seatUid);
   const own = booking.attendees.find((person) => access.owns(person.email, person.bookingSeat?.referenceUid));
   const data = own ? own.bookingSeat?.data : null;
-  const ownLocation = seatOptionValue(data && typeof data === "object" && "responses" in data && data.responses);
+  const answers = data && typeof data === "object" && "responses" in data && data.responses;
   return {
     ...booking,
     title: booking.eventType?.title ?? "",
     description: null,
     cancellationReason: null,
     rescheduledBy: null,
-    location: ownLocation ?? sharedSeatLocation(booking.location, booking.metadata),
+    location: sharedSeatLocation(booking.location, booking.metadata, answers),
     attendees: booking.attendees
       .filter((person) => access.visible(person.email, person.bookingSeat?.referenceUid))
       .map((person) =>

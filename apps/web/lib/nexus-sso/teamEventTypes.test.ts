@@ -162,6 +162,13 @@ describe("service collective calendar", () => {
       "own"
     );
     expect(info.location).toBe("Rua B");
+    const updated = await handleSeatsEventTypeOnBooking(
+      { seatsShowAttendees: false, seatsShowAvailabilityCount: false, locations: [{ type: "phone" }] },
+      { id: 7, location: "Sala nova", metadata: { nexusSeatLocationSource: "booking" } },
+      "own"
+    );
+    expect(updated.location).toBe("Sala nova");
+    expect(updated.responses).not.toHaveProperty("location");
   });
 
   it("seat privacy keeps the signed-in attendee's controls when the roster is closed", async () => {

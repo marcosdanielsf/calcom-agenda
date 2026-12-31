@@ -1,4 +1,4 @@
-import { seatOptionValue, sharedSeatLocation } from "@calcom/features/bookings/lib/get-booking";
+import { sharedSeatLocation } from "@calcom/features/bookings/lib/get-booking";
 import prisma from "@calcom/prisma";
 import { getRichDescription } from "@calcom/lib/CalEventParser";
 import { getReplyToHeader } from "@calcom/lib/getReplyToHeader";
@@ -78,8 +78,7 @@ export default class AttendeeScheduledEmail extends BaseEmail {
         const data = seat?.data as { description?: string; responses?: Record<string, unknown> } | null;
         event.title = booking.eventType?.title ?? event.type;
         event.description = booking.eventType?.description;
-        event.location = seatOptionValue(data?.responses) ??
-          sharedSeatLocation(booking.location, booking.metadata);
+        event.location = sharedSeatLocation(booking.location, booking.metadata, data?.responses);
         event.attendeeSeatId = seat?.referenceUid;
         if (!event.hideCalendarNotes) {
           event.additionalNotes = data?.description;
