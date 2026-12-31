@@ -63,6 +63,7 @@ type GetUserEventGroupsResponse = RouterOutputs["viewer"]["eventTypes"]["getUser
 type GetEventTypesFromGroupsResponse = RouterOutputs["viewer"]["eventTypes"]["getEventTypesFromGroup"];
 
 type InfiniteEventTypeGroup = GetUserEventGroupsResponse["eventTypeGroups"][number];
+type EventTypeProfile = GetUserEventGroupsResponse["profiles"][number];
 type InfiniteEventType = GetEventTypesFromGroupsResponse["eventTypes"][number];
 
 type EventTypeGroups = RouterOutputs["viewer"]["eventTypes"]["getByViewer"]["eventTypeGroups"];
@@ -93,6 +94,7 @@ const useSearchContext = (): SearchContextType => {
 interface InfiniteEventTypeListProps {
   group: InfiniteEventTypeGroup;
   readOnly: boolean;
+  canCreate: boolean;
   bookerUrl: string | null;
   pages:
     | {
@@ -107,6 +109,14 @@ interface InfiniteEventTypeListProps {
 
 interface InfiniteTeamsTabProps {
   activeEventTypeGroup: InfiniteEventTypeGroup;
+  canCreate: boolean;
+}
+
+function canCreateInProfile(profile?: EventTypeProfile): boolean {
+  if (!profile || profile.readOnly || profile.eventTypesLockedByOrg) return false;
+  if (!profile.teamId) return true;
+  return profile.canCreateEventTypes ??
+    (profile.membershipRole === MembershipRole.ADMIN || profile.membershipRole === MembershipRole.OWNER);
 }
 
 const querySchema = z.object({
@@ -114,7 +124,7 @@ const querySchema = z.object({
 });
 
 const InfiniteTeamsTab: FC<InfiniteTeamsTabProps> = (props: InfiniteTeamsTabProps) => {
-  const { activeEventTypeGroup } = props;
+  const { activeEventTypeGroup, canCreate } = props;
   const { debouncedSearchTerm } = useSearchContext();
   const { t } = useLocale();
 
@@ -149,6 +159,7 @@ const InfiniteTeamsTab: FC<InfiniteTeamsTabProps> = (props: InfiniteTeamsTabProp
           group={activeEventTypeGroup}
           bookerUrl={activeEventTypeGroup.bookerUrl}
           readOnly={activeEventTypeGroup.metadata.readOnly}
+          canCreate={canCreate}
           isPending={query.isPending}
           debouncedSearchTerm={debouncedSearchTerm}
         />
@@ -295,7 +306,7 @@ const NexusListColumns = ({
       length: type.length,
       schedulingType: type.schedulingType,
       multipleDuration: type.metadata?.multipleDuration,
-      groupName: group.teamId ? (group.profile.name ?? null) : null,
+      groupName: group.teamId ? group.profile.name?.trim() || group.profile.slug : null,
     },
     t
   );
@@ -323,6 +334,7 @@ const NexusListColumns = ({
 export const InfiniteEventTypeList = ({
   group,
   readOnly,
+  canCreate,
   pages,
   bookerUrl,
   lockedByOrg,
@@ -581,9 +593,13 @@ export const InfiniteEventTypeList = ({
     if (isPending) return <InfiniteSkeletonLoader />;
 
     return group.teamId ? (
-      <EmptyEventTypeList group={group} searchTerm={debouncedSearchTerm} />
+      <EmptyEventTypeList group={group} canCreate={canCreate} searchTerm={debouncedSearchTerm} />
     ) : !group.profile.eventTypesLockedByOrg ? (
-      <CreateFirstEventTypeView slug={group.profile.slug ?? ""} searchTerm={debouncedSearchTerm} />
+      <CreateFirstEventTypeView
+        slug={group.profile.slug ?? ""}
+        canCreate={canCreate}
+        searchTerm={debouncedSearchTerm}
+      />
     ) : (
       <></>
     );
@@ -991,7 +1007,11 @@ export const InfiniteEventTypeList = ({
   );
 };
 
-const CreateFirstEventTypeView = ({ slug, searchTerm }: { slug: string; searchTerm?: string }) => {
+const CreateFirstEventTypeView = ({
+  slug,
+  canCreate,
+  searchTerm,
+}: { slug: string; canCreate: boolean; searchTerm?: string }) => {
   const { t } = useLocale();
 
   return (
@@ -1000,20 +1020,21 @@ const CreateFirstEventTypeView = ({ slug, searchTerm }: { slug: string; searchTe
       headline={searchTerm ? t("no_result_found_for", { searchTerm }) : t("new_event_type_heading")}
       description={t("new_event_type_description")}
       className="mb-16 min-h-80 px-4 py-8"
-      buttonRaw={
+      buttonRaw={canCreate && !searchTerm ? (
         <Button href={`?dialog=new&eventPage=${slug}`} variant="button">
           {t("create")}
         </Button>
-      }
+      ) : undefined}
     />
   );
 };
 
 const CTA = ({ profileOptions }: { profileOptions: ProfileOption[] }) => {
   const { t } = useLocale();
+  const nexus = useNexusShell();
   const { searchTerm, setSearchTerm } = useSearchContext();
 
-  if (!profileOptions.length) return null;
+  if (!nexus && !profileOptions.length) return null;
 
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
@@ -1022,6 +1043,7 @@ const CTA = ({ profileOptions }: { profileOptions: ProfileOption[] }) => {
         addOnLeading={<SearchIcon className="h-4 w-4 text-subtle" />}
         containerClassName="w-full sm:max-w-64 focus:ring-offset-0! *:mb-0"
         type="search"
+        aria-label={t("search")}
         value={searchTerm}
         autoComplete="false"
         onChange={(e) => {
@@ -1029,19 +1051,25 @@ const CTA = ({ profileOptions }: { profileOptions: ProfileOption[] }) => {
         }}
         placeholder={t("search")}
       />
-      <Button data-testid="new-event-type" href={`?dialog=new&eventPage=${profileOptions[0]?.slug ?? ""}`}>
-        {t("new")}
-      </Button>
-      <CreateEventTypeDialog profileOptions={profileOptions} />
+      {profileOptions.length > 0 && (
+        <>
+          <Button data-testid="new-event-type" href={`?dialog=new&eventPage=${profileOptions[0]?.slug ?? ""}`}>
+            {t("new")}
+          </Button>
+          <CreateEventTypeDialog profileOptions={profileOptions} />
+        </>
+      )}
     </div>
   );
 };
 
 const EmptyEventTypeList = ({
   group,
+  canCreate,
   searchTerm,
 }: {
   group: EventTypeGroup | InfiniteEventTypeGroup;
+  canCreate: boolean;
   searchTerm?: string;
 }) => {
   const { t } = useLocale();
@@ -1051,11 +1079,11 @@ const EmptyEventTypeList = ({
       headline={searchTerm ? t("no_result_found_for", { searchTerm }) : t("team_no_event_types")}
       description={t("new_team_event_type_description")}
       className="mb-16 min-h-80 px-4 py-8"
-      buttonRaw={
+      buttonRaw={canCreate && !searchTerm ? (
         <Button href={`?dialog=new&eventPage=${group.profile.slug}&teamId=${group.teamId}`} variant="button">
           {t("create")}
         </Button>
-      }
+      ) : undefined}
     />
   );
 };
@@ -1072,7 +1100,7 @@ const InfiniteScrollMain = ({
   const { t } = useLocale();
   const { data } = useTypedQuery(querySchema);
   const tabs = eventTypeGroups.map((item) => ({
-    name: item.profile.name ?? "",
+    name: item.profile.name?.trim() || item.profile.slug || t(item.teamId ? "team" : "personal"),
     href: item.teamId ? `/event-types?teamId=${item.teamId}` : "/event-types",
     avatar: item.profile.image,
     "data-testid": item.profile.name ?? "",
@@ -1081,6 +1109,7 @@ const InfiniteScrollMain = ({
 
   const activeEventTypeGroup =
     eventTypeGroups.find((item) => item.teamId === data.teamId) ?? eventTypeGroups[0];
+  const activeProfile = profiles.find((profile) => (profile.teamId ?? null) === (activeEventTypeGroup?.teamId ?? null));
   const hasGroups = eventTypeGroups.length > 1;
 
   return (
@@ -1106,8 +1135,12 @@ const InfiniteScrollMain = ({
               <HorizontalTabs tabs={tabs} />
             </div>
           )}
-          {activeEventTypeGroup && <InfiniteTeamsTab activeEventTypeGroup={activeEventTypeGroup} />}
-          {eventTypeGroups.length === 0 && <CreateFirstEventTypeView slug={profiles[0].slug ?? ""} />}
+          {activeEventTypeGroup && (
+            <InfiniteTeamsTab activeEventTypeGroup={activeEventTypeGroup} canCreate={canCreateInProfile(activeProfile)} />
+          )}
+          {eventTypeGroups.length === 0 && (
+            <CreateFirstEventTypeView slug={activeProfile?.slug ?? ""} canCreate={canCreateInProfile(activeProfile)} />
+          )}
         </div>
       </div>
       <EventTypeEmbedDialog />
@@ -1127,26 +1160,7 @@ type Props = {
 export const EventTypesCTA = ({ userEventGroupsData }: Omit<Props, "user">) => {
   const profileOptions =
     userEventGroupsData.profiles
-      ?.filter((profile) => !profile.readOnly)
-      ?.filter((profile) => !profile.eventTypesLockedByOrg)
-      ?.filter((profile) => {
-        // For personal profiles (teamId is null), always allow creation
-        if (!profile.teamId) {
-          return true;
-        }
-
-        // For team profiles, check if user has eventType.create permission
-        // This will be populated by the server-side PBAC check
-        // Fallback to role-based check (admin/owner) if canCreateEventTypes is not set
-        if (profile.canCreateEventTypes !== undefined) {
-          return profile.canCreateEventTypes;
-        }
-
-        // Fallback: allow admin and owner roles
-        return (
-          profile.membershipRole === MembershipRole.ADMIN || profile.membershipRole === MembershipRole.OWNER
-        );
-      })
+      ?.filter(canCreateInProfile)
       ?.map((profile) => {
         const permissions = profile.teamId
           ? userEventGroupsData.teamPermissions[profile.teamId]
