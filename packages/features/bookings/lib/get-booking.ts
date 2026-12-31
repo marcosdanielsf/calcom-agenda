@@ -145,6 +145,23 @@ export function sharedSeatLocation(location: string | null, responses: unknown, 
   return seatOptionValue(responses) === location ? null : location;
 }
 
+export function seatVisibility(
+  organizerId: number | null | undefined,
+  user: { id?: number; email?: string | null } | null | undefined,
+  eventManager: boolean,
+  showAttendees?: boolean | null,
+  referenceUid?: string
+) {
+  const canManage = !!user?.id && (organizerId === user.id || eventManager);
+  const owns = (email: string, uid?: string) =>
+    referenceUid ? referenceUid === uid : !!user?.email && user.email.toLowerCase() === email.toLowerCase();
+  return {
+    canManage,
+    owns,
+    visible: (email: string, uid?: string) => canManage || !!showAttendees || owns(email, uid),
+  };
+}
+
 export function sharedSeatMetadata(metadata: unknown) {
   if (
     metadata &&

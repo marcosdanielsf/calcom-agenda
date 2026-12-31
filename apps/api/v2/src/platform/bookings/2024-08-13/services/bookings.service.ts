@@ -4,6 +4,7 @@ import {
   getAllUserBookings,
   getCalendarLinks,
   getTranslation,
+  seatVisibility,
   handleCancelBooking,
   handleMarkNoShow,
   roundRobinManualReassignment,
@@ -551,14 +552,22 @@ export class BookingsService_2024_08_13 {
     }
   }
 
+  private async canManageSeats(
+    booking: { userId: number | null; eventType: Pick<EventType, "id" | "teamId" | "userId"> | null },
+    user: { id: number; isSystemAdmin?: boolean } | null,
+    cache = new Map<number, boolean>()
+  ) {
+    const event = booking.eventType;
+    if (user && event && !cache.has(event.id)) {
+      cache.set(event.id, await this.eventTypeAccessService.userIsEventTypeAdminOrOwner(user, event));
+    }
+    return seatVisibility(booking.userId, user, !!event && !!cache.get(event.id)).canManage;
+  }
+
   async getBooking(uid: string, authUser: AuthOptionalUser) {
     const booking = await this.bookingsRepository.getByUidWithAttendeesWithBookingSeatAndUserAndEvent(uid);
-    const userIsEventTypeAdminOrOwner =
-      authUser && booking?.eventType
-        ? await this.eventTypeAccessService.userIsEventTypeAdminOrOwner(authUser, booking.eventType)
-        : false;
-
     if (booking) {
+      const userIsEventTypeAdminOrOwner = await this.canManageSeats(booking, authUser);
       const isRecurring = !!booking.recurringEventId;
       const isSeated = !!booking.eventType?.seatsPerTimeSlot || booking.attendees.some((a) => a.bookingSeat);
 
@@ -570,12 +579,14 @@ export class BookingsService_2024_08_13 {
         return this.outputService.getOutputRecurringSeatedBooking(
           booking,
           showAttendees,
-          userIsEventTypeAdminOrOwner
+          userIsEventTypeAdminOrOwner,
+          undefined,
+          authUser?.email
         );
       }
       if (isSeated) {
         const showAttendees = userIsEventTypeAdminOrOwner || !!booking.eventType?.seatsShowAttendees;
-        return this.outputService.getOutputSeatedBooking(booking, showAttendees, userIsEventTypeAdminOrOwner);
+        return this.outputService.getOutputSeatedBooking(booking, showAttendees, userIsEventTypeAdminOrOwner, undefined, authUser?.email);
       }
       return this.outputService.getOutputBooking(booking);
     }
@@ -596,7 +607,7 @@ export class BookingsService_2024_08_13 {
           ? await this.eventTypeAccessService.userIsEventTypeAdminOrOwner(authUser, event)
           : false;
       const showAttendees = canManage || (sameEvent && !!event?.seatsShowAttendees);
-      return this.outputService.getOutputRecurringSeatedBookings(ids, showAttendees, canManage);
+      return this.outputService.getOutputRecurringSeatedBookings(ids, showAttendees, canManage, authUser?.email);
     }
 
     return this.outputService.getOutputRecurringBookings(ids);
@@ -611,13 +622,7 @@ export class BookingsService_2024_08_13 {
     }
 
     const booking = bookingSeat.booking;
-    const userIsEventTypeAdminOrOwner =
-      authUser && booking.eventType
-        ? await this.eventTypeAccessService.userIsEventTypeAdminOrOwner(
-            authUser,
-            booking.eventType as EventType
-          )
-        : false;
+    const userIsEventTypeAdminOrOwner = await this.canManageSeats(booking, authUser);
 
     const isRecurring = !!booking.recurringEventId;
     const seatsShowAttendees = !!booking.eventType?.seatsShowAttendees;
@@ -636,7 +641,7 @@ export class BookingsService_2024_08_13 {
 
   async getBookings(
     queryParams: GetBookingsInput_2024_08_13,
-    user: { email: string; id: number; orgId?: number },
+    user: { email: string; id: number; orgId?: number; isSystemAdmin?: boolean },
     userIds?: number[]
   ) {
     if (queryParams.attendeeEmail) {
@@ -675,6 +680,7 @@ export class BookingsService_2024_08_13 {
       | GetSeatedBookingOutput_2024_08_13
       | GetRecurringSeatedBookingOutput_2024_08_13
     )[] = [];
+    const accessByEvent = new Map<number, boolean>();
     for (const booking of orderedBookings) {
       if (!booking) {
         continue;
@@ -691,14 +697,14 @@ export class BookingsService_2024_08_13 {
 
       const isRecurring = !!formatted.recurringEventId;
       const isSeated = !!formatted.eventType?.seatsPerTimeSlot || formatted.attendees.some((a) => a.bookingSeat);
-      const canManage = formatted.userId === user.id || formatted.eventType?.userId === user.id;
+      const canManage = isSeated && await this.canManageSeats(formatted, user, accessByEvent);
       const showAttendees = canManage || !!formatted.eventType?.seatsShowAttendees;
       if (isRecurring && !isSeated) {
         formattedBookings.push(this.outputService.getOutputRecurringBooking(formatted));
       } else if (isRecurring && isSeated) {
-        formattedBookings.push(this.outputService.getOutputRecurringSeatedBooking(formatted, showAttendees, canManage));
+        formattedBookings.push(this.outputService.getOutputRecurringSeatedBooking(formatted, showAttendees, canManage, undefined, user.email));
       } else if (isSeated) {
-        formattedBookings.push(await this.outputService.getOutputSeatedBooking(formatted, showAttendees, canManage));
+        formattedBookings.push(await this.outputService.getOutputSeatedBooking(formatted, showAttendees, canManage, undefined, user.email));
       } else {
         formattedBookings.push(await this.outputService.getOutputBooking(formatted));
       }
