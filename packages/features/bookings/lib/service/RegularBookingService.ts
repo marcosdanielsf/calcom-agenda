@@ -692,7 +692,6 @@ async function handler(
           email: bookerEmail,
           startTime: new Date(reqBody.start),
           endTime: new Date(reqBody.end),
-          afterCommit: undefined,
         }
       : undefined;
   if (rescheduleUid && (
@@ -1852,7 +1851,7 @@ async function handler(
     const joined = await joinSeatGroup();
     if (joined) return joined;
     // A disappearing destination skipped the availability check and cannot be recreated here.
-    if (classMove && (!isFirstSeat || !classMove.afterCommit)) {
+    if (classMove && (!isFirstSeat || !classMove.syncSource || !classMove.notify)) {
       throw new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
     }
     // Rescheduling logic for the original seated event was handled in handleSeats
@@ -1899,6 +1898,8 @@ async function handler(
   let referencesToCreate: PartialReference[] = [];
 
   let booking: CreatedBooking | null = null;
+  // A failed credential lookup must leave the original seat in place.
+  const classCredentials = classMove ? await refreshCredentials(allCredentials) : undefined;
 
   tracingLogger.debug(
     "Going to create booking in DB now",
@@ -1966,6 +1967,7 @@ async function handler(
         tracking: reqBody.tracking,
         publicCollectiveBookingLink,
       });
+      await classMove?.syncSource?.();
 
       // A partial series must not invite participants or create a recurring event in another calendar.
       if (isInternalSeries) {
@@ -1982,7 +1984,12 @@ async function handler(
 
       if (booking?.userId) {
         const usersRepository = new UsersRepository();
-        await usersRepository.updateLastActiveAt(booking.userId);
+        try {
+          await usersRepository.updateLastActiveAt(booking.userId);
+        } catch (error) {
+          if (!classMove) throw error;
+          tracingLogger.warn("Failed to update last activity after class transfer", { bookingUid: booking.uid });
+        }
         const organizerUserAvailability = availableUsers.find((user) => user.id === booking?.userId);
 
         criticalLogger.info(`Booking created`, {
@@ -2053,7 +2060,7 @@ async function handler(
   }
 
   // After polling videoBusyTimes, credentials might have been changed due to refreshment, so query them again.
-  const credentials = await refreshCredentials(allCredentials);
+  const credentials = classCredentials ?? (await refreshCredentials(allCredentials));
   const apps = eventTypeAppMetadataOptionalSchema.parse(eventType?.metadata?.apps);
   const eventManager =
     !isDryRun && !skipCalendarSyncTaskCreation
@@ -2362,14 +2369,15 @@ async function handler(
 
         if (!isDryRun && evt.iCalUID !== booking.iCalUID) {
           // The eventManager could change the iCalUID. At this point we can update the DB record
-          await deps.prismaClient.booking.update({
-            where: {
-              id: booking.id,
-            },
-            data: {
-              iCalUID: evt.iCalUID || booking.iCalUID,
-            },
-          });
+          try {
+            await deps.prismaClient.booking.update({
+              where: { id: booking.id },
+              data: { iCalUID: evt.iCalUID || booking.iCalUID },
+            });
+          } catch (error) {
+            if (!classMove) throw error;
+            tracingLogger.warn("Failed to update iCalUID after class transfer", { bookingUid: booking.uid });
+          }
         }
       }
       if (!noEmail) {
@@ -2392,9 +2400,7 @@ async function handler(
         }
       }
     }
-    if (classMove?.afterCommit) {
-      await classMove.afterCommit({ ...evt, additionalInformation });
-    }
+    await classMove?.notify?.({ ...evt, additionalInformation });
   } else {
     // If isConfirmedByDefault is false, then booking can't be considered ACCEPTED and thus EventManager has no role to play. Booking is created as PENDING
     tracingLogger.debug(

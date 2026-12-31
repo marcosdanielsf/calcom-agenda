@@ -29,6 +29,18 @@ const attendeeRescheduleSeatedBooking = async (
   evt.attendeeSeatId = bookingSeat?.referenceUid;
 
   const move = rescheduleSeatedBookingObject.classMove;
+  const notify = async (event: CalendarEvent) => {
+    if (rescheduleSeatedBookingObject.noEmail) return;
+    try {
+      await sendRescheduledSeatEmailAndSMS(event, seatAttendee as Person, eventType.metadata);
+    } catch (error) {
+      if (!move) throw error;
+      logger.warn("Class seat notification failed after transfer", {
+        destinationUid: event.uid,
+        attendeeId: move.attendeeId,
+      });
+    }
+  };
   if (move) {
     const source = originalRescheduledBooking;
     const syncSource = async () => {
@@ -59,12 +71,8 @@ const attendeeRescheduleSeatedBooking = async (
     };
     if (!newTimeSlotBooking) {
       // The first-seat writer creates the destination and moves the seat in one transaction.
-      move.afterCommit = async (createdEvent) => {
-        await syncSource();
-        if (!rescheduleSeatedBookingObject.noEmail) {
-          await sendRescheduledSeatEmailAndSMS(createdEvent, seatAttendee as Person, eventType.metadata);
-        }
-      };
+      move.syncSource = syncSource;
+      move.notify = notify;
       return null;
     }
     await prisma.$transaction((tx) => moveClassSeat(tx, move, newTimeSlotBooking.id));
@@ -148,11 +156,7 @@ const attendeeRescheduleSeatedBooking = async (
     ? CalendarEventBuilder.fromEvent(copyEvent).withVideoCallDataFromReferences(newTimeSlotBooking.references).build()
     : copyEvent;
 
-  if (!rescheduleSeatedBookingObject.noEmail) await sendRescheduledSeatEmailAndSMS(
-    copyEventWithVideoCallData,
-    seatAttendee as Person,
-    eventType.metadata
-  );
+  await notify(copyEventWithVideoCallData);
   const filteredAttendees = originalRescheduledBooking?.attendees.filter((attendee) => {
     return attendee.email !== bookerEmail;
   });

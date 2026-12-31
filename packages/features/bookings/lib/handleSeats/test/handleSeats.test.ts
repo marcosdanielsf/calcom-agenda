@@ -1142,13 +1142,25 @@ describe("handleSeats", () => {
             user: "seatedAttendee",
           },
         });
-        return { move: () => getNewBookingHandler()({ bookingData }), notices, url };
+        return { move: () => getNewBookingHandler()({ bookingData }), notices, url, send };
       }
 
       test("class move to a new slot sends the new room once", async () => {
         const { move, notices, url } = await prepareClassMove();
         const booking = await move();
         expect(notices).toEqual([{ uid: booking.uid, url, seat: "student-seat" }]);
+      });
+
+      test("class move saves the room reference even if the notice fails", async () => {
+        const { move, send, url } = await prepareClassMove();
+        send.mockRejectedValueOnce(new Error("notification failed"));
+        const booking = await move();
+        expect(send).toHaveBeenCalledOnce();
+        const room = await prismaMock.bookingReference.findFirst({
+          where: { bookingId: booking.id, meetingUrl: url },
+          select: { uid: true },
+        });
+        expect(room?.uid).toBe("new-class");
       });
 
       test.each([
