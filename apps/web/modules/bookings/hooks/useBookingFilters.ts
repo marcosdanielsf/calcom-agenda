@@ -19,9 +19,10 @@ export function useBookingFilters() {
   }
   const category = useFilterValue("agendaCategory", ZMultiSelectFilterValue)?.data[0];
   const isService = category === "services";
-  function setService(value: boolean) {
-    if (!value) removeFilter("agendaCategory");
-    else updateFilter("agendaCategory", { type: ColumnFilterType.MULTI_SELECT, data: ["services"] });
+  const isRental = category === "rentals";
+  function setCategory(value: "meetings" | "services" | "rentals") {
+    if (value === "meetings") removeFilter("agendaCategory");
+    else updateFilter("agendaCategory", { type: ColumnFilterType.MULTI_SELECT, data: [value] });
   }
   const selected = useFilterValue("agendaKind", ZMultiSelectFilterValue)?.data[0];
   const kind: CalendarKind = selected === "appointments" || selected === "blocks" ? selected : "all";
@@ -41,7 +42,8 @@ export function useBookingFilters() {
     listTab,
     setListTab,
     isService,
-    setService,
+    isRental,
+    setCategory,
     kind,
     setKind,
     includesPersonal: (owner?: number) =>

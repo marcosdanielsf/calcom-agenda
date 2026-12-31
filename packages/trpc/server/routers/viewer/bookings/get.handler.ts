@@ -396,14 +396,22 @@ export async function getBookings({
     );
 
     // Apply the category to each authorized branch before counting and paginating.
-    if (filters.nexusResponsibleOnly && filters.nexusService !== undefined) {
+    if (filters.nexusResponsibleOnly && (filters.nexusService !== undefined || filters.nexusRental)) {
+      const category = filters.nexusRental
+        ? sql`AND et.metadata->>'nexusServiceTipo' = 'aluguel'`
+        : filters.nexusService
+          ? sql`AND et.metadata->>'nexusServiceTipo' IS DISTINCT FROM 'aluguel'`
+          : sql``;
       const isService = sql<boolean>`EXISTS (
         SELECT 1 FROM "EventType" AS et
         WHERE et.id = "Booking"."eventTypeId"
           AND (NULLIF(et.metadata->>'nexusServiceId', '') IS NOT NULL
             OR NULLIF(et.metadata->>'nexusCollectiveServiceId', '') IS NOT NULL)
+          ${category}
       )`;
-      fullQuery = fullQuery.where(filters.nexusService ? isService : sql<boolean>`NOT ${isService}`);
+      fullQuery = fullQuery.where(
+        filters.nexusService || filters.nexusRental ? isService : sql<boolean>`NOT ${isService}`
+      );
     }
 
     // 2. Filter by Event Type IDs derived from Team IDs (if provided)

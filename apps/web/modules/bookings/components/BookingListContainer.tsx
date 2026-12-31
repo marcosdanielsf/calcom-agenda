@@ -492,6 +492,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
     bookingUid,
     kind,
     isService,
+    isRental,
     listTab,
   } = useBookingFilters();
   const selected = nexus && listTab ? listTab : props.status;
@@ -509,6 +510,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
         statuses: showAll ? [...validStatuses] : [status],
         nexusResponsibleOnly: nexus || undefined,
         nexusService: nexus ? isService : undefined,
+        nexusRental: nexus ? isRental : undefined,
         eventTypeIds,
         teamIds,
         userIds,
@@ -532,6 +534,7 @@ export function BookingListContainer(props: BookingListContainerProps) {
       showAll,
       nexus,
       isService,
+      isRental,
       eventTypeIds,
       teamIds,
       userIds,

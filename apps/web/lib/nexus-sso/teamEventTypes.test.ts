@@ -1,7 +1,13 @@
 import { createHmac } from "node:crypto";
 import { SchedulingType } from "@calcom/prisma/enums";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ensureNexusEventTypeWebhook, ensureNexusUserWebhook, requestCalendarDraft } from "./eventTypes";
+import {
+  ensureNexusEventTypeWebhook,
+  ensureNexusUserWebhook,
+  nexusEventTypeInputSchema,
+  requestCalendarDraft,
+  upsertNexusEventType,
+} from "./eventTypes";
 import {
   nexusTeamEventTypeInputSchema,
   prepareAttendanceWebhook,
@@ -117,6 +123,37 @@ describe("service collective calendar", () => {
     await expect(requestCalendarDraft(10, "Exemplo")).resolves.toEqual({ error: "agenda_ai_session" });
     expect(send).toHaveBeenCalledTimes(4);
     expect(db.eventType.create).not.toHaveBeenCalled();
+  });
+
+  it("updates rental metadata alone and preserves it when an older caller omits the type", async () => {
+    const input = {
+      nexusServiceId: requestKey,
+      eventTypeId: 7,
+      title: "Sala",
+      lengthMinutes: 60,
+      description: null,
+      hidden: false,
+      position: 1,
+    };
+    const saved = { id: 7, slug: "sala", metadata: { requiresBookingPayment: true } };
+    db.eventType.findFirst.mockResolvedValue(saved);
+    db.eventType.update.mockResolvedValue(saved);
+    expect(nexusEventTypeInputSchema.safeParse({ ...input, nexusServiceTipo: "outro" }).success).toBe(false);
+    await upsertNexusEventType(
+      10,
+      nexusEventTypeInputSchema.parse({ ...input, nexusServiceTipo: "aluguel" })
+    );
+    const { metadata } = db.eventType.update.mock.calls[0][0].data;
+    expect(metadata).toEqual({
+      requiresBookingPayment: true,
+      nexusServiceId: requestKey,
+      nexusServiceTipo: "aluguel",
+    });
+    db.eventType.findFirst.mockResolvedValue({ ...saved, metadata });
+    await upsertNexusEventType(10, nexusEventTypeInputSchema.parse(input));
+    expect(db.eventType.update.mock.calls[1][0].data).not.toHaveProperty("metadata");
+    await upsertNexusEventType(10, { ...input, nexusServiceTipo: "servico" });
+    expect(db.eventType.update.mock.calls[2][0].data.metadata.nexusServiceTipo).toBe("servico");
   });
 
   it("subscribes new user and event webhooks without reviving inactive ones", async () => {

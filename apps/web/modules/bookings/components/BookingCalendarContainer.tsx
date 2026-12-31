@@ -358,7 +358,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
   const nexus = useNexusShell();
   const { canReadOthersBookings } = props.permissions;
   const account = useMeQuery().data;
-  const { userIds, eventTypeIds, teamIds, kind, isService } = useBookingFilters();
+  const { userIds, eventTypeIds, teamIds, kind, isService, isRental } = useBookingFilters();
   const blocksOnly = nexus && kind === "blocks";
   const calendarRange = useCalendarRange();
   const timezone = account?.timeZone || "UTC";
@@ -379,6 +379,7 @@ export function BookingCalendarContainer(props: BookingCalendarContainerProps) {
         statuses: nexus && calendarRange.range === "month" ? MONTH_STATUSES : STATUSES,
         nexusResponsibleOnly: nexus || undefined,
         nexusService: nexus ? isService : undefined,
+        nexusRental: nexus ? isRental : undefined,
         userIds: nexus || canReadOthersBookings ? userIds : undefined,
         eventTypeIds,
         teamIds: nexus || allowedFilterIds.includes("teamId") ? teamIds : undefined,

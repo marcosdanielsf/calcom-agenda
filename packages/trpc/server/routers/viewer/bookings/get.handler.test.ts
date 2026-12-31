@@ -185,6 +185,38 @@ describe("getBookings - stub PermissionCheckService behavior", () => {
     ).resolves.not.toThrow();
   });
 
+  it.each([
+    [true, false, "IS DISTINCT FROM 'aluguel'"],
+    [false, true, "= 'aluguel'"],
+    [false, false, "NOT "],
+  ] as const)("applies service %s and rental %s before pagination", async (nexusService, nexusRental, predicate) => {
+    mockPrisma.user.findMany = vi.fn().mockResolvedValue([]);
+    mockPrisma.eventType.findMany = vi.fn().mockResolvedValue([]);
+    await getBookings({
+      user: mockUser,
+      prisma: mockPrisma,
+      kysely: mockKysely,
+      bookingListingByStatus: ["upcoming"],
+      filters: { nexusResponsibleOnly: true, userIds: [1], nexusService, nexusRental },
+      take: 10,
+      skip: 0,
+    });
+    const clauses = mockKysely._mockQueryBuilder.where.mock.calls.flatMap((args: unknown[]) => {
+      const filter = args[0];
+      if (
+        !filter ||
+        typeof filter !== "object" ||
+        !("toOperationNode" in filter) ||
+        typeof filter.toOperationNode !== "function"
+      )
+        return [];
+      return [JSON.stringify(filter.toOperationNode())];
+    });
+    const category = clauses.find((clause) => clause.includes("nexusCollectiveServiceId"));
+    expect(category).toContain(predicate);
+    if (!nexusService && !nexusRental) expect(category).not.toContain("nexusServiceTipo");
+  });
+
   it("restricts Nexus responsible filtering to Booking.userId without attendee branches", async () => {
     mockPrisma.user.findMany = vi.fn().mockResolvedValue([]);
     mockPrisma.eventType.findMany = vi.fn().mockResolvedValue([]);

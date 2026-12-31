@@ -82,8 +82,8 @@ function Options({
 
 export function NexusCategoryPicker() {
   const { t } = useLocale();
-  const { isService, setService } = useBookingFilters();
-  const label = isService ? t("agenda_services") : t("agenda_meetings");
+  const { isService, isRental, setCategory } = useBookingFilters();
+  const label = isRental ? t("agenda_rentals") : isService ? t("agenda_services") : t("agenda_meetings");
   return (
     <Options
       trigger={
@@ -102,19 +102,20 @@ export function NexusCategoryPicker() {
       items={[
         {
           label: t("agenda_meetings"),
-          run: () => setService(false),
-          selected: !isService,
+          run: () => setCategory("meetings"),
+          selected: !isService && !isRental,
           id: "booking-meetings",
         },
         {
           label: t("agenda_services"),
-          run: () => setService(true),
+          run: () => setCategory("services"),
           selected: isService,
           id: "booking-services",
         },
         {
-          label: t("agenda_rentals_unavailable"),
-          disabled: true,
+          label: t("agenda_rentals"),
+          run: () => setCategory("rentals"),
+          selected: isRental,
           id: "booking-rentals",
         },
       ]}

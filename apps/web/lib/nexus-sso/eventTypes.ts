@@ -79,6 +79,7 @@ export async function verifyNexusEventTypesToken(
 export const nexusEventTypeInputSchema = z
   .object({
     nexusServiceId: z.string().uuid(),
+    nexusServiceTipo: z.enum(["servico", "aluguel"]).optional(),
     eventTypeId: z.number().int().positive().nullable(),
     title: z.string().trim().min(1).max(200),
     lengthMinutes: z.number().int().min(1).max(1440),
@@ -456,6 +457,7 @@ export async function upsertNexusEventType(
   const metadata = {
     ...currentMetadata,
     nexusServiceId: input.nexusServiceId,
+    ...(input.nexusServiceTipo === undefined ? {} : { nexusServiceTipo: input.nexusServiceTipo }),
     ...(input.nexusProcessing === undefined
       ? {}
       : {
@@ -471,7 +473,9 @@ export async function upsertNexusEventType(
     const updated = await prisma.eventType.update({
       where: { id: existing.id },
       data:
-        input.requiresBookingPayment === undefined && input.nexusProcessing === undefined
+        input.requiresBookingPayment === undefined &&
+        input.nexusProcessing === undefined &&
+        input.nexusServiceTipo === undefined
           ? withFields
           : { ...withFields, metadata },
       select,
