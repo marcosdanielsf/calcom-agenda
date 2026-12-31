@@ -863,6 +863,7 @@ describe("createEvent", () => {
     const patchCall = eventsPatchMock.mock.calls[0][0];
     expect(patchCall.calendarId).toBe("primary");
     expect(patchCall.eventId).toBe("mock-event-with-hangout");
+    expect(patchCall.sendUpdates).toBe("none");
     expect(patchCall.requestBody.location).toBe(mockHangoutLink);
     expect(patchCall.requestBody.description).toBeDefined();
 
@@ -900,12 +901,20 @@ describe("updateEvent", () => {
       data: { ...mockUpdatedEvent, location: mockHangoutLink },
     });
 
+    const originalConference = {
+      conferenceId: "original",
+      conferenceSolution: { key: { type: "hangoutsMeet" } },
+      entryPoints: [{ entryPointType: "video", uri: mockHangoutLink }],
+    };
+    const eventsGetMock = vi.fn().mockResolvedValue({ data: { conferenceData: originalConference } });
+    calendarMock.calendar_v3.Calendar().events.get = eventsGetMock;
     calendarMock.calendar_v3.Calendar().events.update = eventsUpdateMock;
     calendarMock.calendar_v3.Calendar().events.patch = eventsPatchMock;
 
     const testCalEvent = {
       type: "test-event-type",
-      uid: "existing-event-id",
+      uid: "new-booking-uid",
+      conferenceData: { createRequest: { requestId: "new-booking-request" } },
       title: "Updated Meeting with Hangout",
       startTime: "2024-06-15T10:00:00Z",
       endTime: "2024-06-15T11:00:00Z",
@@ -943,11 +952,20 @@ describe("updateEvent", () => {
     const patchCall = eventsPatchMock.mock.calls[0][0];
     expect(patchCall.calendarId).toBe("primary");
     expect(patchCall.eventId).toBe("existing-event-id");
+    expect(eventsGetMock).toHaveBeenCalledWith({
+      calendarId: "primary",
+      eventId: "existing-event-id",
+      fields: "conferenceData",
+    });
+    expect(eventsUpdateMock.mock.calls[0][0].requestBody.conferenceData).toEqual(originalConference);
+    expect(eventsUpdateMock.mock.calls[0][0].sendNotifications).not.toBe(true);
+    expect(eventsUpdateMock.mock.calls[0][0].sendUpdates).toBe("none");
+    expect(patchCall.sendUpdates).toBe("none");
     expect(patchCall.requestBody.location).toBe(mockHangoutLink);
     expect(patchCall.requestBody.description).toBeDefined();
 
     // Verify result includes hangoutLink in additionalInfo
-    expect(result.additionalInfo?.hangoutLink).toBe(mockHangoutLink);
+    expect(result).toMatchObject({ additionalInfo: { hangoutLink: mockHangoutLink } });
 
     log.info("updateEvent with hangoutLink patch test passed");
   });

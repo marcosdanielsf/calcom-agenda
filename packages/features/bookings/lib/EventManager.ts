@@ -1,5 +1,5 @@
 import { cloneDeep, merge } from "lodash";
-import { v5 as uuidv5 } from "uuid";
+import { v4 as uuidv4, v5 as uuidv5 } from "uuid";
 import type { z } from "zod";
 
 import { getCalendar } from "@calcom/app-store/_utils/getCalendar";
@@ -60,10 +60,16 @@ const delegatedCredentialLast = <T extends { delegatedToId?: string | null }>(a:
   return (a.delegatedToId ? 1 : 0) - (b.delegatedToId ? 1 : 0);
 };
 
-export const getLocationRequestFromIntegration = (location: string) => {
+export const getLocationRequestFromIntegration = (location: string, bookingUid?: string | null) => {
   const eventLocationType = getLocationFromApp(location);
   if (eventLocationType) {
-    const requestId = uuidv5(location, uuidv5.URL);
+    // Meet deduplicates conference requests. Keep retries stable only within the same booking.
+    const requestId =
+      location === MeetLocationType
+        ? bookingUid
+          ? uuidv5(`${location}:${bookingUid}`, uuidv5.URL)
+          : uuidv4()
+        : uuidv5(location, uuidv5.URL);
 
     return {
       conferenceData: {
@@ -100,7 +106,7 @@ export const processLocation = (event: CalendarEvent): CalendarEvent => {
 
   // TODO: Rely on linkType:"dynamic" here. static links don't send their type. They send their URL directly.
   if (event.location?.includes("integration")) {
-    const maybeLocationRequestObject = getLocationRequestFromIntegration(event.location);
+    const maybeLocationRequestObject = getLocationRequestFromIntegration(event.location, event.uid);
 
     event = merge(event, maybeLocationRequestObject);
   }
