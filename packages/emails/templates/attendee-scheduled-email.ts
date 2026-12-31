@@ -1,8 +1,11 @@
 import { sharedSeatLocation } from "@calcom/features/bookings/lib/get-booking";
-import prisma from "@calcom/prisma";
+import { SystemField } from "@calcom/lib/bookings/SystemField";
 import { getRichDescription } from "@calcom/lib/CalEventParser";
+import { dbReadResponseSchema } from "@calcom/lib/dbReadResponseSchema";
 import { getReplyToHeader } from "@calcom/lib/getReplyToHeader";
 import { TimeFormat } from "@calcom/lib/timeFormat";
+import prisma from "@calcom/prisma";
+import { eventTypeBookingFields } from "@calcom/prisma/zod-utils";
 import type { CalendarEvent, Person } from "@calcom/types/Calendar";
 import type { TFunction } from "i18next";
 import { default as cloneDeep } from "lodash/cloneDeep";
@@ -65,7 +68,7 @@ export default class AttendeeScheduledEmail extends BaseEmail {
         select: {
           metadata: true,
           location: true,
-          eventType: { select: { title: true, description: true } },
+          eventType: { select: { title: true, description: true, bookingFields: true } },
           seatsReferences: {
             where: { attendee: { email: this.attendee.email, booking: { uid: event.uid } } },
             select: { referenceUid: true, data: true },
@@ -83,11 +86,15 @@ export default class AttendeeScheduledEmail extends BaseEmail {
         if (!event.hideCalendarNotes) {
           event.additionalNotes = data?.description;
           event.userFieldsResponses = {};
-          for (const [key, field] of Object.entries(this.seatFields ?? {})) {
-            const answer = data?.responses?.[key];
-            if (!field.isHidden && answer !== undefined && field.value === answer) {
-              event.userFieldsResponses[key] = field;
-            }
+          const fields = eventTypeBookingFields.safeParse(booking.eventType?.bookingFields);
+          for (const [key, value] of Object.entries(data?.responses ?? {})) {
+            if (SystemField.safeParse(key).success) continue;
+            const field = fields.success ? fields.data.find((item) => item.name === key) : undefined;
+            const original = this.seatFields?.[key];
+            if (field?.hidden || original?.isHidden) continue;
+            const label = original?.label || field?.label || field?.defaultLabel;
+            const answer = dbReadResponseSchema.safeParse(value);
+            if (label && answer.success) event.userFieldsResponses[key] = { label, value: answer.data };
           }
         }
       }
