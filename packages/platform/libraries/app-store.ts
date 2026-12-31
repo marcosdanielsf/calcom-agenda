@@ -8,6 +8,7 @@ export { BuildCalendarService as BuildIcsFeedCalendarService } from "@calcom/app
 export type { CredentialOwner } from "@calcom/app-store/types";
 export type { CredentialDataWithTeamName, LocationOption } from "@calcom/app-store/utils";
 export { getAppFromSlug } from "@calcom/app-store/utils";
+export { seatAllowedLocations } from "@calcom/app-store/locations";
 
 export { getApps };
 

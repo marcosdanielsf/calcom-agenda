@@ -2,6 +2,7 @@
 // O catalogo (preco, foto, categoria) e do Nexus; aqui ficam so o que a reserva precisa:
 // titulo, duracao, descricao, visibilidade e ordem. Plano no repo do Nexus:
 // docs/plans/2026-10-08-1645-agenda-servicos-v2-catalogo-nexus-horario-motor.md.
+import { seatAllowedLocations } from "@calcom/app-store/locations";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import process from "node:process";
 import { MAX_SERVICE_BUFFER_MINUTES } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
@@ -412,7 +413,7 @@ export async function upsertNexusEventType(
   userId: number,
   input: NexusEventTypeInput
 ): Promise<{ eventTypeId: number; slug: string }> {
-  const select = { id: true, slug: true, bookingFields: true, metadata: true } as const;
+  const select = { id: true, slug: true, bookingFields: true, metadata: true, locations: true } as const;
   let existing = input.eventTypeId
     ? await prisma.eventType.findFirst({ where: { id: input.eventTypeId, userId }, select })
     : null;
@@ -449,7 +450,14 @@ export async function upsertNexusEventType(
     input.requireServiceAddress === undefined
       ? null
       : bookingFieldsWithServiceAddress(existing?.bookingFields ?? null, input.requireServiceAddress);
-  const withFields = bookingFields ? { ...data, bookingFields } : data;
+  // Turning a type into a class drops the locations a participant would fill in.
+  const stored = input.seatsPerTimeSlot && Array.isArray(existing?.locations) ? existing.locations : null;
+  const allowed = stored ? seatAllowedLocations(stored as { type: string }[]) : null;
+  const withFields = {
+    ...data,
+    ...(bookingFields ? { bookingFields } : {}),
+    ...(allowed && allowed.length !== stored?.length ? { locations: allowed } : {}),
+  };
   const currentMetadata =
     existing?.metadata && typeof existing.metadata === "object" && !Array.isArray(existing.metadata)
       ? existing.metadata

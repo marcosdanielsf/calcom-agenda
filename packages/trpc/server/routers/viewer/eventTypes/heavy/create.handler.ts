@@ -1,5 +1,6 @@
 import { getDefaultLocations } from "@calcom/app-store/_utils/getDefaultLocations";
 import { DailyLocationType } from "@calcom/app-store/constants";
+import { seatAllowedLocations } from "@calcom/app-store/locations";
 import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { EventTypeRepository } from "@calcom/features/eventtypes/repositories/eventTypeRepository";
 import type { PrismaClient } from "@calcom/prisma";
@@ -74,6 +75,10 @@ export const createHandler = async ({ ctx, input }: CreateOptions) => {
     inputLocations && inputLocations.length !== 0 ? inputLocations : await getDefaultLocations(ctx.user);
   if (input.seatsPerTimeSlot !== undefined && locations.length > 1) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "multilocation_doesnt_support_seats" });
+  }
+
+  if (input.seatsPerTimeSlot !== undefined && seatAllowedLocations(locations).length !== locations.length) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "seats_location_set_by_host_only" });
   }
 
   const isCalVideoLocationActive = locations.some((location) => location.type === DailyLocationType);

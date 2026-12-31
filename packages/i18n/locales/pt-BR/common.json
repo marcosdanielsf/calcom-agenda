@@ -269,6 +269,7 @@
   "seat_options_doesnt_support_confirmation": "Não é possível usar reservas com assento quando a reserva exigir confirmação",
   "multilocation_doesnt_support_seats": "Múltiplas Localizações não suportam a opção de assentos",
   "no_show_fee_doesnt_support_seats": "A taxa de não comparecimento não suporta a opção de assentos",
+  "seats_location_set_by_host_only": "Em turmas, só você define o local, para os dados de um participante não chegarem aos outros.",
   "seats_option_doesnt_support_multi_location": "A opção de assentos não suporta Múltiplas Localizações",
   "team_upgrade_seats_details": "Dos {{memberCount}} membros da sua equipe, há {{unpaidCount}} assento(s) não pago(s). A ${{seatPrice}}/mês por assento, o custo total estimado da sua assinatura é de ${{totalCost}}/mês.",
   "team_upgrade_banner_description": "Agradecemos por testar nosso novo plano de equipe. Notamos que a sua equipe \"{{teamName}}\" precisa ser atualizada.",

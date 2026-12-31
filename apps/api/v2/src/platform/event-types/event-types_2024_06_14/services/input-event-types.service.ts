@@ -1,6 +1,10 @@
 import { slugifyLenient } from "@calcom/platform-libraries";
 import type { CredentialDataWithTeamName } from "@calcom/platform-libraries/app-store";
-import { getApps, getUsersCredentialsIncludeServiceAccountKey } from "@calcom/platform-libraries/app-store";
+import {
+  getApps,
+  getUsersCredentialsIncludeServiceAccountKey,
+  seatAllowedLocations,
+} from "@calcom/platform-libraries/app-store";
 import {
   EventTypeMetaDataSchema,
   EventTypeMetadata,
@@ -458,6 +462,17 @@ export class InputEventTypesService_2024_06_14 {
     this.validateSeatsRequiresConfirmationFalseRule(seatsEnabledFinal, requiresConfirmationFinal);
     this.validateMultipleLocationsSeatsDisabledRule(locationsFinal, seatsEnabledFinal);
     this.validateRequiresConfirmationSeatsDisabledRule(requiresConfirmationFinal, seatsEnabledFinal);
+
+    // Old classes keep what they have until seats or locations are saved again.
+    if (
+      seatsEnabledFinal &&
+      (seatsPerTimeSlot !== undefined || locations !== undefined) &&
+      seatAllowedLocations(locationsFinal).length !== locationsFinal.length
+    ) {
+      throw new BadRequestException(
+        "Locations Validation failed: Seats are enabled, so only locations set by the host are allowed."
+      );
+    }
 
     if (eventName) {
       await this.validateCustomEventNameInput(eventName);

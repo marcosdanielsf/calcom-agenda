@@ -1,5 +1,6 @@
 import type { appDataSchemas } from "@calcom/app-store/apps.schemas.generated";
 import { DailyLocationType } from "@calcom/app-store/constants";
+import { seatAllowedLocations } from "@calcom/app-store/locations";
 import { eventTypeAppMetadataOptionalSchema } from "@calcom/app-store/zod-utils";
 import { CalVideoSettingsRepository } from "@calcom/features/calVideoSettings/repositories/CalVideoSettingsRepository";
 import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
@@ -199,6 +200,13 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
       code: "BAD_REQUEST",
       message: "Recurring Events and Offer Seats cannot be active at the same time.",
     });
+  }
+
+  if (finalSeatsPerTimeSlot && (locations !== undefined || seatsPerTimeSlot !== undefined)) {
+    const parsed = eventTypeLocations.safeParse((locations === undefined ? eventType.locations : locations) ?? []);
+    if (parsed.success && seatAllowedLocations(parsed.data).length !== parsed.data.length) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "seats_location_set_by_host_only" });
+    }
   }
 
   const teamId = input.teamId || eventType.team?.id;

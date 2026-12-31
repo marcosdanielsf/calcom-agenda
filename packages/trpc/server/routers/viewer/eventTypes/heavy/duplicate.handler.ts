@@ -1,3 +1,4 @@
+import { seatAllowedLocations } from "@calcom/app-store/locations";
 import { EventTypeRepository } from "@calcom/features/eventtypes/repositories/eventTypeRepository";
 import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { generateHashedLink } from "@calcom/lib/generateHashedLink";
@@ -126,7 +127,9 @@ export const duplicateHandler = async ({ ctx, input }: DuplicateOptions) => {
       slug: newSlug,
       description: newDescription,
       length: newLength,
-      locations: locations ?? undefined,
+      locations: rest.seatsPerTimeSlot
+        ? seatAllowedLocations((locations ?? []) as { type: string }[])
+        : (locations ?? undefined),
       team: team ? { connect: { id: team.id } } : undefined,
       users: users ? { connect: users.map((user) => ({ id: user.id })) } : undefined,
       hosts: hosts
