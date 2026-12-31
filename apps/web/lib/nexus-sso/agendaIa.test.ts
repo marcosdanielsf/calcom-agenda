@@ -147,6 +147,118 @@ describe("agenda da IA", () => {
     await expect(
       runNexusAgendaIaOp(OWNER, { ...input, eventTypeId: 12 } as typeof input, d)
     ).rejects.toMatchObject({ code: "not_found", status: 404 });
+    const collective = deps({ eventTypeOwner: vi.fn(async () => null) });
+    await expect(runNexusAgendaIaOp(OWNER, input, collective)).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    expect(collective.slots).not.toHaveBeenCalled();
+  });
+
+  it("reserva: link pessoal aposentado recebe recusa definitiva", async () => {
+    const d = deps({
+      createBooking: vi.fn(async () => {
+        throw Object.assign(new Error("event_type_not_found"), { statusCode: 404 });
+      }),
+    });
+    await expect(
+      runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({
+          op: "book",
+          eventTypeId: 11,
+          start: FUTURE,
+          attendee: { name: "Ana", email: "ana@example.com" },
+        }),
+        d
+      )
+    ).rejects.toMatchObject({ status: 404, code: "not_found" });
+  });
+
+  it("vínculo ativo fecha o tipo pessoal para horários e novas reservas", async () => {
+    const d = deps({ personalBookingRetired: vi.fn(async () => true) });
+    await expect(
+      runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({
+          op: "slots",
+          eventTypeId: 11,
+          startTime: NOW.toISOString(),
+          endTime: FUTURE,
+        }),
+        d
+      )
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({
+          op: "book",
+          eventTypeId: 11,
+          start: FUTURE,
+          attendee: { name: "Ana", email: "ana@example.com" },
+        }),
+        d
+      )
+    ).rejects.toMatchObject({ status: 404 });
+    expect(d.slots).not.toHaveBeenCalled();
+    expect(d.createBooking).not.toHaveBeenCalled();
+    await expect(run({ op: "reschedule", start: FUTURE }, d)).resolves.toMatchObject({
+      uid: "novo-uid-12345678",
+    });
+  });
+
+  it("agenda coletiva só aceita identificadores de página e serviço no caminho autenticado", async () => {
+    const input = {
+      op: "collective_slots",
+      pageId: "6cd1c841-222e-4d5b-bbe1-5ea024509478",
+      serviceId: "39852909-17cc-4857-a48e-85cffe0fedba",
+      durationMinutes: 30,
+      startTime: NOW.toISOString(),
+      endTime: "2026-11-05T14:00:00.000Z",
+    };
+    expect(nexusAgendaIaInputSchema.safeParse({ ...input, eventTypeId: 11 }).success).toBe(false);
+    const parsed = nexusAgendaIaInputSchema.parse(input);
+    const collectiveSlots = vi.fn(async () => ({ day: [{ time: FUTURE }] }));
+    const d = deps({ collectiveSlots });
+    await expect(runNexusAgendaIaOp(OWNER, parsed, d)).resolves.toEqual({ slots: [FUTURE] });
+    expect(collectiveSlots).toHaveBeenCalledWith(OWNER, parsed);
+    expect(d.slots).not.toHaveBeenCalled();
+    await expect(runNexusAgendaIaOp(OWNER, parsed, deps())).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("coletivo usa a chave exata na confirmação e na releitura, sem entrar no fluxo pessoal", async () => {
+    const key = {
+      pageId: "6cd1c841-222e-4d5b-bbe1-5ea024509478",
+      serviceId: "39852909-17cc-4857-a48e-85cffe0fedba",
+      requestId: "44444444-4444-4444-8444-444444444444",
+    };
+    const booking = {
+      uid: "novo-uid-12345678",
+      organizerId: 55,
+      startTime: FUTURE,
+      endTime: "2026-11-04T14:30:00.000Z",
+      status: "accepted",
+    };
+    const d = deps({
+      collectiveBook: vi.fn(async () => ({ booking })),
+      collectiveRead: vi.fn(async () => ({ booking })),
+    });
+    const write = nexusAgendaIaInputSchema.parse({
+      ...key,
+      op: "collective_book",
+      durationMinutes: 30,
+      start: FUTURE,
+      attendee: { name: "Ana", phone: "+5511999990000" },
+    });
+    const read = nexusAgendaIaInputSchema.parse({ ...key, op: "collective_read" });
+    await expect(runNexusAgendaIaOp(OWNER, write, d)).resolves.toEqual({ booking });
+    await expect(runNexusAgendaIaOp(OWNER, read, d)).resolves.toEqual({ booking });
+    expect(d.collectiveBook).toHaveBeenCalledWith(OWNER, write);
+    expect(d.collectiveRead).toHaveBeenCalledWith(OWNER, read);
+    expect(d.findBookings).not.toHaveBeenCalled();
+    expect(d.createBooking).not.toHaveBeenCalled();
+    expect(nexusAgendaIaInputSchema.safeParse({ ...read, organizerId: 55 }).success).toBe(false);
   });
 
   it("reservar: nao grava em tipo alheio nem no passado, e horario ocupado vira 409", async () => {

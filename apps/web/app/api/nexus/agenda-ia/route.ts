@@ -79,7 +79,13 @@ async function handler(req: NextRequest) {
   const { tenantId, workspaceKey, sub } = claims;
   const scopedOwner =
     tenantId && workspaceKey && sub.endsWith(`:${workspaceKey}`) ? { tenantId, workspaceKey } : undefined;
-  if (parsed.success && (parsed.data.op === "decide" || parsed.data.op === "booking_state") && !scopedOwner)
+  if (
+    parsed.success &&
+    (parsed.data.op === "decide" ||
+      parsed.data.op === "booking_state" ||
+      parsed.data.op.startsWith("collective_")) &&
+    !scopedOwner
+  )
     return reply({ error: "invalid_token" }, 401);
 
   try {

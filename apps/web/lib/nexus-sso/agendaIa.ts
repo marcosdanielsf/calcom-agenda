@@ -9,6 +9,11 @@ const timeZone = z.string().min(1).max(64).default("America/Sao_Paulo");
 const MAX_GUESTS = 10;
 const MAX_CUSTOM_MS = 24 * 3_600_000;
 const phone = z.string().regex(/^\+[1-9][0-9]{7,14}$/);
+const collectiveIdentity = {
+  pageId: z.string().uuid(),
+  serviceId: z.string().uuid(),
+};
+const collectiveBookingKey = { ...collectiveIdentity, requestId: z.string().uuid() };
 
 export const nexusAgendaIaInputSchema = z.discriminatedUnion("op", [
   z
@@ -20,6 +25,34 @@ export const nexusAgendaIaInputSchema = z.discriminatedUnion("op", [
       timeZone,
     })
     .strict(),
+  z
+    .object({
+      op: z.literal("collective_slots"),
+      ...collectiveIdentity,
+      durationMinutes: z.number().int().min(1).max(1440),
+      startTime: isoDate,
+      endTime: isoDate,
+      timeZone,
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal("collective_book"),
+      ...collectiveBookingKey,
+      durationMinutes: z.number().int().min(1).max(1440),
+      start: isoDate,
+      timeZone,
+      attendee: z
+        .object({
+          name: z.string().trim().min(1).max(120),
+          email: z.string().email().max(254).optional(),
+          phone,
+        })
+        .strict(),
+      notes: z.string().max(2000).optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal("collective_read"), ...collectiveBookingKey }).strict(),
   z
     .object({
       op: z.literal("book"),
@@ -94,6 +127,13 @@ export const nexusAgendaIaInputSchema = z.discriminatedUnion("op", [
     .strict(),
 ]);
 export type NexusAgendaIaInput = z.infer<typeof nexusAgendaIaInputSchema>;
+export type PublicCollectiveBookingResult = {
+  uid: string;
+  organizerId: number | null;
+  startTime: string;
+  endTime: string;
+  status: string;
+};
 
 export class NexusAgendaIaError extends Error {
   constructor(
@@ -139,6 +179,23 @@ export type AgendaIaBooking = {
 export interface AgendaIaDeps {
   /** Dono do tipo de agendamento, ou null quando ele nao existe. */
   eventTypeOwner(eventTypeId: number): Promise<number | null>;
+  personalBookingRetired?(eventTypeId: number): Promise<boolean>;
+  collectiveSlots?(
+    ownerId: number,
+    input: Extract<NexusAgendaIaInput, { op: "collective_slots" }>
+  ): Promise<Record<string, { time: string }[]>>;
+  collectiveBook?(
+    ownerId: number,
+    input: Extract<NexusAgendaIaInput, { op: "collective_book" }>
+  ): Promise<{
+    booking: PublicCollectiveBookingResult;
+  }>;
+  collectiveRead?(
+    ownerId: number,
+    input: Extract<NexusAgendaIaInput, { op: "collective_read" }>
+  ): Promise<{
+    booking: PublicCollectiveBookingResult | null;
+  }>;
   eventTypeDuration(eventTypeId: number): Promise<number | null>;
   /** Regras do tipo para os campos extras: convidados, dono e se o trava por profissional vale para ele. */
   eventTypePolicy(
@@ -321,15 +378,29 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
   const owns = async (eventTypeId: number) => {
     if ((await deps.eventTypeOwner(eventTypeId)) !== ownerId) throw new NexusAgendaIaError("not_found", 404);
   };
+  const newPersonalBookingAllowed = async (eventTypeId: number) => {
+    await owns(eventTypeId);
+    if (await deps.personalBookingRetired?.(eventTypeId)) throw new NexusAgendaIaError("not_found", 404);
+  };
   switch (input.op) {
+    case "collective_book":
+      if (!deps.collectiveBook) throw new NexusAgendaIaError("calendar_unavailable", 503);
+      if (Date.parse(input.start) <= now.getTime()) throw new NexusAgendaIaError("slot_unavailable", 409);
+      return deps.collectiveBook(ownerId, input);
+    case "collective_read":
+      if (!deps.collectiveRead) throw new NexusAgendaIaError("calendar_unavailable", 503);
+      return deps.collectiveRead(ownerId, input);
     case "decide":
       return deps.decideBooking({ ownerId, uid: input.uid, decision: input.decision, now });
-    case "slots": {
+    case "slots":
+    case "collective_slots": {
       const start = Date.parse(input.startTime),
         end = Date.parse(input.endTime);
       if (end <= start || end - start > MAX_RANGE_MS) throw new NexusAgendaIaError("failed", 400);
-      await owns(input.eventTypeId);
-      const byDay = await deps.slots(input);
+      const byDay = await (input.op === "collective_slots"
+        ? deps.collectiveSlots?.(ownerId, input)
+        : newPersonalBookingAllowed(input.eventTypeId).then(() => deps.slots(input)));
+      if (!byDay) throw new NexusAgendaIaError("calendar_unavailable", 503);
       const times = Object.values(byDay)
         .flat()
         .map((slot) => new Date(slot.time).toISOString());
@@ -340,7 +411,7 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
       };
     }
     case "book": {
-      await owns(input.eventTypeId);
+      await newPersonalBookingAllowed(input.eventTypeId);
       if (Date.parse(input.start) <= now.getTime()) throw new NexusAgendaIaError("slot_unavailable", 409);
       const duration = await deps.eventTypeDuration(input.eventTypeId);
       if (!duration) throw new NexusAgendaIaError("not_found", 404);
@@ -604,6 +675,7 @@ async function create(
       throw new NexusAgendaIaError("time_out_of_bounds", 422);
     if (status === 400 && message === "Invalid event length")
       throw new NexusAgendaIaError("invalid_duration", 422);
+    if (status === 404 && message === "event_type_not_found") throw new NexusAgendaIaError("not_found", 404);
     if (status === 409 || status === 400) throw new NexusAgendaIaError("slot_unavailable", 409);
     throw new NexusAgendaIaError("failed", 502);
   }

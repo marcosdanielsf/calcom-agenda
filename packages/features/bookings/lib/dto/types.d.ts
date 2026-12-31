@@ -49,6 +49,7 @@ export type PlatformParams = {
 export type CreateBookingMeta = {
   userId?: number;
   internalServiceCollective?: import("../nexusServiceCollective").InternalServiceCollective;
+  publicCollectiveBookingLink?: import("../nexusServiceCollective").PublicCollectiveBookingLink;
   /** Identidade já autorizada no servidor para a criação pela grade. */
   expectedOrganizer?: { id: number; teamId: number };
   userUuid?: string;

@@ -1,12 +1,18 @@
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { validateNexusServiceCollective } from "./nexusServiceCollective";
+import {
+  revalidateServiceCollectiveForWrite,
+  resolvePublicServiceCollective,
+  validateNexusServiceCollective,
+} from "./nexusServiceCollective";
 
-const { account, webhook } = vi.hoisted(() => ({
+const { account, eventType, queryRaw, webhook } = vi.hoisted(() => ({
   account: { findMany: vi.fn() },
+  eventType: { findMany: vi.fn() },
+  queryRaw: vi.fn(),
   webhook: { findFirst: vi.fn() },
 }));
-vi.mock("@calcom/prisma", () => ({ prisma: { account, webhook } }));
+vi.mock("@calcom/prisma", () => ({ prisma: { account, eventType, webhook, $queryRaw: queryRaw } }));
 
 const tenant = "cf0ac4e6-162b-4c34-8544-7c4d80122cc1";
 const subject = "1deacf54-13fd-4c98-bdda-c79ede9ae45f";
@@ -23,6 +29,16 @@ const origin = "https://nexus.example.test";
 const webhookPath = "/api/nexus/agenda/motor/webhook";
 const key = "fixture-scope-key";
 const hosts = [`${subject}:${workspace}`, `${calendar.serviceId}:${workspace}`];
+const current = {
+  id: calendar.eventTypeId,
+  teamId: calendar.teamId,
+  length: calendar.lengthMinutes,
+  metadata: { nexusCollectiveServiceId: calendar.serviceId, nexusCollectivePageId: calendar.pageId },
+  hosts: [...calendar.hostIds].reverse().map((userId) => ({
+    userId,
+    member: { accepted: true, userId, teamId: calendar.teamId },
+  })),
+};
 
 describe("validateNexusServiceCollective", () => {
   beforeEach(() => {
@@ -77,5 +93,77 @@ describe("validateNexusServiceCollective", () => {
     account.findMany.mockResolvedValueOnce([{ userId: 42, providerAccountId: hosts[0] }]);
     await expect(validateNexusServiceCollective(42, calendar)).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("rechecks owner scope and the selected organizer and duration before persistence", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ lengthMinutes: 30, hosts }));
+    vi.stubGlobal("fetch", fetch);
+    eventType.findMany.mockResolvedValue([current]);
+    await expect(revalidateServiceCollectiveForWrite(42, calendar, 43, 30 * 60_000)).resolves.toBeUndefined();
+    expect(eventType.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 7,
+          hidden: true,
+          team: { members: { some: expect.objectContaining({ userId: 42, accepted: true }) } },
+        }),
+      })
+    );
+    await expect(revalidateServiceCollectiveForWrite(42, calendar, 44, 30 * 60_000)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    await expect(revalidateServiceCollectiveForWrite(42, calendar, 43, 35 * 60_000)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a roster, service or permission changed during availability lookup", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 403 }));
+    vi.stubGlobal("fetch", fetch);
+    eventType.findMany
+      .mockResolvedValueOnce([{ ...current, hosts: current.hosts.slice(1) }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([current])
+      .mockRejectedValueOnce(new Error("database unavailable"));
+    for (let i = 0; i < 3; i++) {
+      await expect(revalidateServiceCollectiveForWrite(42, calendar, 43, 30 * 60_000)).rejects.toMatchObject({
+        statusCode: 409,
+      });
+    }
+    await expect(revalidateServiceCollectiveForWrite(42, calendar, 43, 30 * 60_000)).rejects.toMatchObject({
+      statusCode: 503,
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("public slot lookup requires a stored binding in the signed page owner's exact scope", async () => {
+    const scope = { tenantId: tenant, workspaceKey: workspace };
+    const binding = { pageId: calendar.pageId, serviceId: calendar.serviceId, durationMinutes: 30 };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ lengthMinutes: 30, hosts }));
+    vi.stubGlobal("fetch", fetch);
+    queryRaw.mockResolvedValueOnce([]).mockResolvedValue([{ collectiveEventTypeId: 7, actorId: 42 }]);
+    eventType.findMany.mockResolvedValue([current]);
+    await expect(resolvePublicServiceCollective(scope, 99, binding)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(eventType.findMany).not.toHaveBeenCalled();
+    await expect(resolvePublicServiceCollective(scope, 99, binding)).resolves.toMatchObject({
+      eventTypeId: 7,
+      serviceId: calendar.serviceId,
+      lengthMinutes: 30,
+    });
+    expect(queryRaw.mock.calls[1]?.slice(1)).toEqual([
+      tenant,
+      workspace,
+      calendar.pageId,
+      calendar.serviceId,
+      99,
+    ]);
+    await expect(
+      resolvePublicServiceCollective({ ...scope, workspaceKey: "other" }, 99, binding)
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

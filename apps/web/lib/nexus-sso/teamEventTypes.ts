@@ -27,6 +27,10 @@ const calendar = z
     requestKey: z.string().uuid(),
     serviceCollective: z.literal(true).optional(),
     servicePageId: z.string().uuid().optional(),
+    publicLink: z.object({
+      personalEventTypeId: z.number().int().positive(),
+      authorizedBy: z.string().uuid(),
+    }).strict().optional(),
     title: z.string().trim().min(1).max(200),
     lengthMinutes: z.number().int().min(1).max(1440),
     description: z.string().max(2000).nullable(),
@@ -53,7 +57,7 @@ const calendar = z
         input.kind === "collective" &&
         input.hidden &&
         input.hosts.length > 1
-      : !input.servicePageId
+      : !input.servicePageId && !input.publicLink
   );
 
 const scope = { tenantId: z.string().uuid(), workspaceKey: z.string().min(1).max(100) };
@@ -82,6 +86,7 @@ export type NexusTeamCalendar = {
   distribution: "availability" | "equal";
   hidden: boolean;
   serviceCollectiveDraft: boolean;
+  publicCollective?: true;
   hosts: { sub: string | null; email: string; name: string | null; priority: number; weight: number }[];
 };
 
@@ -463,7 +468,27 @@ export async function runNexusTeamEventTypeOp(
     const saved = await upsertCalendar(s, input.teamName, ownerUserId, input.calendar);
     if (!saved) return null;
     if (input.calendar.serviceCollective) {
-      return (await listCalendars(s)).filter(({ eventTypeId }) => eventTypeId === saved.id);
+      const calendars = (await listCalendars(s)).filter(({ eventTypeId }) => eventTypeId === saved.id);
+      const link = input.calendar.publicLink;
+      if (!link) return calendars;
+      const pageId = input.calendar.servicePageId;
+      const serviceId = input.calendar.requestKey;
+      if (!pageId || calendars.length !== 1) return null;
+      // A repetição só vale para o mesmo par, no mesmo escopo. Nunca trocar a origem de um vínculo.
+      const bound = await prisma.$queryRaw<{ id: number }[]>`
+          INSERT INTO "NexusPublicCollectiveBinding" AS existing
+            ("tenantId","workspaceKey","pageId","serviceId","personalEventTypeId","collectiveEventTypeId","authorizedBy")
+          SELECT ${s.tenantId}::uuid, ${s.workspaceKey}, ${pageId}::uuid, ${serviceId}::uuid,
+                 ${link.personalEventTypeId}, ${saved.id}, ${link.authorizedBy}::uuid
+          FROM "Account"
+          WHERE "userId" = ${ownerUserId} AND provider = 'nexus'
+            AND "providerAccountId" = ${link.authorizedBy + ":" + s.workspaceKey}
+          ON CONFLICT ("tenantId","workspaceKey","pageId","serviceId")
+          DO UPDATE SET "authorizedBy" = excluded."authorizedBy"
+          WHERE existing."personalEventTypeId" = excluded."personalEventTypeId"
+            AND existing."collectiveEventTypeId" = excluded."collectiveEventTypeId"
+          RETURNING "collectiveEventTypeId" AS id`;
+      return bound.length === 1 ? calendars.map((calendar) => ({ ...calendar, publicCollective: true as const })) : null;
     }
   } else if (input.op === "remove") {
     if (!(await removeCalendar(s, input.eventTypeId))) return null;

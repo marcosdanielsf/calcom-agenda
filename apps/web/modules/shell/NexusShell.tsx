@@ -12,6 +12,8 @@ export const NEXUS_THEME_COOKIE = "nexus_agenda_theme";
 const NEXUS_THEME_PARENT_ORIGIN = "https://nexus.socialfy.me";
 const routes = ["/event-types", "/bookings", "/availability", "/apps", "/settings"];
 const NexusShellContext = createContext(false);
+const NexusWeekStartContext = createContext<0 | 1 | 6 | null>(null);
+export const useNexusWeekStart = () => useContext(NexusWeekStartContext);
 type NexusTheme = "light" | "dark";
 type ParentTheme = { theme: NexusTheme; requestSignature: string };
 const NexusThemeContext = createContext<NexusTheme | null>(null);
@@ -111,6 +113,7 @@ export function NexusShellProvider({
     initialTheme === "dark" ? "dark" : "light"
   );
   const [parentTheme, setParentTheme] = useState<ParentTheme | null>(null);
+  const [weekStart, setWeekStart] = useState<0 | 1 | 6 | null>(null);
   const [contactBookingOrigin, setContactBookingOrigin] = useState<string | null>(null);
   // Only noninteractive text, kept inside this SSO document. Never send schedules to the parent.
   const schedules = useRef<SchedulePreview | null>(null);
@@ -151,11 +154,17 @@ export function NexusShellProvider({
   useEffect(() => {
     if (!active) {
       setContactBookingOrigin(null);
+      setWeekStart(null);
       return;
     }
     const handleParentMessage = (event: MessageEvent) => {
       if (event.source !== window.parent) return;
       if (event.origin !== NEXUS_THEME_PARENT_ORIGIN && event.origin !== localThemeMessageOrigin) return;
+      if (window.parent !== window && event.data?.type === "nexus:week-start") {
+        const value = event.data.value;
+        if (value === null || value === 0 || value === 1 || value === 6) setWeekStart(value);
+        return;
+      }
       if (window.parent !== window && isContactBookingReady(event.data)) {
         setContactBookingOrigin(event.origin);
         return;
@@ -237,7 +246,9 @@ export function NexusShellProvider({
         <NexusContactBookingContext.Provider value={canRequestContactBooking ? contactBookingOrigin : null}>
           <SchedulePreviewContext.Provider value={active ? schedules : null}>
             {active && preview && <div data-nexus-schedules-preview="true">{preview.content}</div>}
-            <div style={{ display: active && preview ? "none" : "contents" }}>{children}</div>
+            <NexusWeekStartContext.Provider value={active ? weekStart : null}>
+              <div style={{ display: active && preview ? "none" : "contents" }}>{children}</div>
+            </NexusWeekStartContext.Provider>
           </SchedulePreviewContext.Provider>
         </NexusContactBookingContext.Provider>
       </NexusThemeContext.Provider>

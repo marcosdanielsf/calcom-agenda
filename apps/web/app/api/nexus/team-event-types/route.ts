@@ -53,6 +53,10 @@ async function handler(req: NextRequest) {
   }
   const parsed = nexusTeamEventTypeInputSchema.safeParse(json);
   if (!parsed.success) return reply({ error: "bad_request" }, 400);
+  if (parsed.data.op === "upsert" && parsed.data.calendar.publicLink &&
+      claims.sub !== `${parsed.data.calendar.publicLink.authorizedBy}:${parsed.data.workspaceKey}`) {
+    return reply({ error: "invalid_token" }, 401);
+  }
 
   try {
     await consumeJti(claims.jti, claims.exp);

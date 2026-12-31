@@ -8,6 +8,8 @@ import type { Prisma } from "@calcom/prisma/client";
 import type { TrpcSessionUser } from "../../../types";
 import type { TGetEventTypesFromGroupSchema } from "./getByViewer.schema";
 import { mapEventType } from "./util";
+import { personalCalendarGroupWhere } from "@calcom/features/eventtypes/lib/personalCalendarGroups";
+import { getPersonalCalendarGroups } from "./personalCalendarGroups.handler";
 
 const log = logger.getSubLogger({ prefix: ["getEventTypesFromGroup"] });
 
@@ -47,9 +49,13 @@ export const getEventTypesFromGroup = async ({
 
   const eventTypes: EventType[] = [];
   const eventTypeRepo = new EventTypeRepository(ctx.prisma);
+  const calendarGroupWhere = input.personalCalendarGroup && input.personalCalendarGroup !== "all"
+    ? personalCalendarGroupWhere(await getPersonalCalendarGroups(ctx, teamId ?? undefined), input.personalCalendarGroup)
+    : {};
 
   if (shouldListUserEvents || !teamId) {
     const baseQueryConditions = {
+      ...calendarGroupWhere,
       teamId: null,
       schedulingType: null,
       ...(searchQuery ? { title: { contains: searchQuery, mode: "insensitive" as Prisma.QueryMode } } : {}),
@@ -124,6 +130,7 @@ export const getEventTypesFromGroup = async ({
         limit,
         cursor,
         where: {
+          ...calendarGroupWhere,
           ...(isFilterSet && !!filters?.schedulingTypes
             ? {
                 schedulingType: { in: filters.schedulingTypes },

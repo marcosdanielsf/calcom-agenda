@@ -35,6 +35,7 @@ type QualifiedHostsService = {
 };
 
 import { isEventTypeLoggingEnabled } from "@calcom/features/bookings/lib/isEventTypeLoggingEnabled";
+import type { InternalServiceCollective } from "@calcom/features/bookings/lib/nexusServiceCollective";
 import type { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import type { BusyTimesService } from "@calcom/features/busyTimes/services/getBusyTimes";
 import type { getBusyTimesService } from "@calcom/features/di/containers/BusyTimes";
@@ -69,7 +70,7 @@ import logger from "@calcom/lib/logger";
 import { safeStringify } from "@calcom/lib/safeStringify";
 import { withReporting } from "@calcom/lib/sentryWrapper";
 import prisma from "@calcom/prisma";
-import { PeriodType } from "@calcom/prisma/enums";
+import { PeriodType, SchedulingType } from "@calcom/prisma/enums";
 import type { CalendarFetchMode, EventBusyDate, EventBusyDetails } from "@calcom/types/Calendar";
 import type { CredentialForCalendarService } from "@calcom/types/Credential";
 import { TRPCError } from "@trpc/server";
@@ -238,7 +239,8 @@ export class AvailableSlotsService {
 
   private async _getEventType(
     input: TGetScheduleInputSchema,
-    organizationDetails: { currentOrgDomain: string | null; isValidOrgDomain: boolean }
+    organizationDetails: { currentOrgDomain: string | null; isValidOrgDomain: boolean },
+    collective?: InternalServiceCollective
   ) {
     const { eventTypeSlug, usernameList, isTeamEvent } = input;
     log.info(
@@ -260,7 +262,31 @@ export class AvailableSlotsService {
 
     const eventTypeRepo = this.dependencies.eventTypeRepo;
     const eventType = await eventTypeRepo.findForSlots({ id: eventTypeId });
-    if (isNexusServiceCollective(eventType?.metadata)) throw new TRPCError({ code: "NOT_FOUND" });
+    if (collective) {
+      if (
+        !eventType ||
+        eventType.id !== collective.eventTypeId ||
+        eventType.team?.id !== collective.teamId ||
+        eventType.metadata?.nexusCollectiveServiceId !== collective.serviceId ||
+        eventType.metadata?.nexusCollectivePageId !== collective.pageId ||
+        eventType.metadata?.nexusBookingPaused ||
+        eventType.metadata?.requiresBookingPayment ||
+        eventType.length !== collective.lengthMinutes ||
+        eventType.schedulingType !== SchedulingType.COLLECTIVE ||
+        eventType.seatsPerTimeSlot ||
+        eventType.assignAllTeamMembers ||
+        eventType.beforeEventBuffer ||
+        eventType.afterEventBuffer ||
+        eventType.hosts.length !== collective.hostIds.length ||
+        !eventType.hosts.every(
+          (host) => host.isFixed && !host.groupId && collective.hostIds.includes(host.user.id)
+        )
+      ) {
+        throw new TRPCError({ code: "NOT_FOUND" });
+      }
+    } else if (isNexusServiceCollective(eventType?.metadata)) {
+      throw new TRPCError({ code: "NOT_FOUND" });
+    }
     return eventType;
   }
 
@@ -895,20 +921,22 @@ export class AvailableSlotsService {
 
   private async _getRegularOrDynamicEventType(
     input: TGetScheduleInputSchema,
-    organizationDetails: { currentOrgDomain: string | null; isValidOrgDomain: boolean }
+    organizationDetails: { currentOrgDomain: string | null; isValidOrgDomain: boolean },
+    collective?: InternalServiceCollective
   ) {
     const isDynamicBooking = input.usernameList && input.usernameList.length > 1;
     return isDynamicBooking
       ? await this.getDynamicEventType(input, organizationDetails)
-      : await this.getEventType(input, organizationDetails);
+      : await this.getEventType(input, organizationDetails, collective);
   }
 
   private getRegularOrDynamicEventType(
     input: TGetScheduleInputSchema,
-    organizationDetails: { currentOrgDomain: string | null; isValidOrgDomain: boolean }
+    organizationDetails: { currentOrgDomain: string | null; isValidOrgDomain: boolean },
+    collective?: InternalServiceCollective
   ) {
     const fn = withReporting(this._getRegularOrDynamicEventType.bind(this), "getRegularOrDynamicEventType");
-    return fn(input, organizationDetails);
+    return fn(input, organizationDetails, collective);
   }
 
   getAvailableSlots(options: GetScheduleOptions) {
@@ -919,7 +947,29 @@ export class AvailableSlotsService {
     return fn(options);
   }
 
-  async _getAvailableSlots({ input, ctx }: GetScheduleOptions): Promise<IGetAvailableSlots> {
+  getServiceCollectiveSlots(
+    collective: InternalServiceCollective,
+    range: Pick<TGetScheduleInputSchema, "startTime" | "endTime" | "timeZone">
+  ) {
+    // The capability is not an input field and cannot share a cache with the generic public route.
+    return this._getAvailableSlots(
+      {
+        input: {
+          startTime: range.startTime,
+          endTime: range.endTime,
+          timeZone: range.timeZone,
+          eventTypeId: collective.eventTypeId,
+          isTeamEvent: true,
+        },
+      },
+      collective
+    );
+  }
+
+  async _getAvailableSlots(
+    { input, ctx }: GetScheduleOptions,
+    collective?: InternalServiceCollective
+  ): Promise<IGetAvailableSlots> {
     const {
       _enableTroubleshooter: enableTroubleshooter = false,
       _bypassCalendarBusyTimes: bypassBusyCalendarTimes = false,
@@ -937,7 +987,7 @@ export class AvailableSlotsService {
       logger.settings.minLevel = 2;
     }
 
-    const eventType = await this.getRegularOrDynamicEventType(input, orgDetails);
+    const eventType = await this.getRegularOrDynamicEventType(input, orgDetails, collective);
 
     if (!eventType) {
       throw new TRPCError({ code: "NOT_FOUND" });
@@ -1012,6 +1062,15 @@ export class AvailableSlotsService {
       : { eligibleHosts: [] };
 
     const allHosts = [...eligibleQualifiedRRHosts, ...eligibleFixedHosts];
+    if (
+      collective &&
+      (eligibleQualifiedRRHosts.length > 0 ||
+        eligibleFallbackRRHosts.length > 0 ||
+        eligibleFixedHosts.length !== collective.hostIds.length ||
+        !eligibleFixedHosts.every(({ user }) => collective.hostIds.includes(user.id)))
+    ) {
+      return { slots: {} };
+    }
 
     // If all hosts are blocked, return empty slots
     if (allHosts.length === 0) {
@@ -1047,6 +1106,7 @@ export class AvailableSlotsService {
         mode,
       });
 
+    if (collective && allUsersAvailability.length !== collective.hostIds.length) return { slots: {} };
     let aggregatedAvailability = getAggregatedAvailability(allUsersAvailability, eventType.schedulingType);
 
     // Fairness and Contact Owner have fallbacks because we check for within 2 weeks

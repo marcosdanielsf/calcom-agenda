@@ -46,6 +46,7 @@ import {
   type ProfileOption,
 } from "@calcom/web/modules/event-types/components/CreateEventTypeDialog";
 import { DuplicateDialog } from "@calcom/web/modules/event-types/components/DuplicateDialog";
+import { PersonalCalendarGroups, PersonalCalendarGroupAssignment } from "@calcom/web/modules/event-types/components/PersonalCalendarGroups";
 import { InfiniteSkeletonLoader } from "@calcom/web/modules/event-types/components/SkeletonLoader";
 import { getNexusListColumns } from "@calcom/web/modules/event-types/lib/nexusListColumns";
 import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
@@ -92,6 +93,8 @@ const useSearchContext = (): SearchContextType => {
 };
 
 interface InfiniteEventTypeListProps {
+  calendarGroupsEnabled?: boolean;
+  groupFiltered?: boolean;
   group: InfiniteEventTypeGroup;
   readOnly: boolean;
   canCreate: boolean;
@@ -108,6 +111,8 @@ interface InfiniteEventTypeListProps {
 }
 
 interface InfiniteTeamsTabProps {
+  calendarGroupsEnabled?: boolean;
+  personalCalendarGroup?: string;
   activeEventTypeGroup: InfiniteEventTypeGroup;
   canCreate: boolean;
 }
@@ -124,13 +129,14 @@ const querySchema = z.object({
 });
 
 const InfiniteTeamsTab: FC<InfiniteTeamsTabProps> = (props: InfiniteTeamsTabProps) => {
-  const { activeEventTypeGroup, canCreate } = props;
+  const { activeEventTypeGroup, canCreate, personalCalendarGroup, calendarGroupsEnabled } = props;
   const { debouncedSearchTerm } = useSearchContext();
   const { t } = useLocale();
 
   const query = trpc.viewer.eventTypes.getEventTypesFromGroup.useInfiniteQuery(
     {
       limit: LIMIT,
+      personalCalendarGroup: calendarGroupsEnabled ? personalCalendarGroup : undefined,
       searchQuery: debouncedSearchTerm,
       group: {
         teamId: activeEventTypeGroup?.teamId,
@@ -160,6 +166,8 @@ const InfiniteTeamsTab: FC<InfiniteTeamsTabProps> = (props: InfiniteTeamsTabProp
           bookerUrl={activeEventTypeGroup.bookerUrl}
           readOnly={activeEventTypeGroup.metadata.readOnly}
           canCreate={canCreate}
+          calendarGroupsEnabled={calendarGroupsEnabled}
+          groupFiltered={!!personalCalendarGroup && personalCalendarGroup !== "all"}
           isPending={query.isPending}
           debouncedSearchTerm={debouncedSearchTerm}
         />
@@ -294,10 +302,8 @@ const MemoizedItem = memo(Item);
 
 const NexusListColumns = ({
   type,
-  group,
 }: {
   type: InfiniteEventType;
-  group: InfiniteEventTypeGroup;
 }): JSX.Element => {
   const { t } = useLocale();
   const columns = getNexusListColumns(
@@ -306,12 +312,11 @@ const NexusListColumns = ({
       length: type.length,
       schedulingType: type.schedulingType,
       multipleDuration: type.metadata?.multipleDuration,
-      groupName: group.teamId ? group.profile.name?.trim() || group.profile.slug : null,
+      groupName: null,
     },
     t
   );
   const cells: [string, string][] = [
-    [t("agenda_column_group"), columns.group],
     [t("duration"), columns.duration],
     [t("agenda_column_distribution"), columns.distribution],
     [t("agenda_profile_visibility"), columns.status],
@@ -340,11 +345,14 @@ export const InfiniteEventTypeList = ({
   lockedByOrg,
   isPending,
   debouncedSearchTerm,
+  calendarGroupsEnabled,
+  groupFiltered,
 }: InfiniteEventTypeListProps): JSX.Element => {
   const { t } = useLocale();
   const nexus = useNexusShell();
   const { searchTerm } = useSearchContext();
   const canReorder =
+    !groupFiltered &&
     !readOnly &&
     !searchTerm.trim() &&
     !debouncedSearchTerm?.trim() &&
@@ -680,7 +688,8 @@ export const InfiniteEventTypeList = ({
                         {t("agenda_paused")}
                       </Badge>
                     )}
-                    {nexus && <NexusListColumns type={type} group={group} />}
+                    {nexus && <NexusListColumns type={type} />}
+                    {nexus && calendarGroupsEnabled && !readOnly && !type.parentId && <PersonalCalendarGroupAssignment eventTypeId={type.id} teamId={group.teamId ?? undefined} />}
                     <div className="mt-4 hidden sm:mt-0 sm:flex">
                       <div className="flex justify-between space-x-2 rtl:space-x-reverse">
                         {!!type.teamId && !isManagedEventType && (
@@ -1111,6 +1120,10 @@ const InfiniteScrollMain = ({
     eventTypeGroups.find((item) => item.teamId === data.teamId) ?? eventTypeGroups[0];
   const activeProfile = profiles.find((profile) => (profile.teamId ?? null) === (activeEventTypeGroup?.teamId ?? null));
   const hasGroups = eventTypeGroups.length > 1;
+  const router = useRouter();
+  const rawGroup = searchParams?.get("calendarGroup");
+  const personalCalendarGroup = rawGroup && /^(all|ungrouped|[0-9a-f-]{36})$/i.test(rawGroup) ? rawGroup : "all";
+  const calendarGroupsEnabled = !!activeProfile && !activeProfile.readOnly && (!activeProfile.teamId || activeProfile.membershipRole === MembershipRole.ADMIN || activeProfile.membershipRole === MembershipRole.OWNER);
 
   return (
     <>
@@ -1130,13 +1143,19 @@ const InfiniteScrollMain = ({
           </nav>
         )}
         <div className="min-w-0">
+          {nexus && calendarGroupsEnabled && <PersonalCalendarGroups key={activeEventTypeGroup?.teamId ?? "personal"} teamId={activeEventTypeGroup?.teamId ?? undefined} filter={personalCalendarGroup} onFilterChange={(value) => {
+            const params = new URLSearchParams(searchParams?.toString());
+            if (value === "all") params.delete("calendarGroup");
+            else params.set("calendarGroup", value);
+            router.replace(`/event-types${params.size ? `?${params}` : ""}`);
+          }} />}
           {hasGroups && (
             <div className={classNames(nexus && "lg:hidden")}>
               <HorizontalTabs tabs={tabs} />
             </div>
           )}
           {activeEventTypeGroup && (
-            <InfiniteTeamsTab activeEventTypeGroup={activeEventTypeGroup} canCreate={canCreateInProfile(activeProfile)} />
+            <InfiniteTeamsTab activeEventTypeGroup={activeEventTypeGroup} canCreate={canCreateInProfile(activeProfile)} calendarGroupsEnabled={nexus && calendarGroupsEnabled} personalCalendarGroup={nexus ? personalCalendarGroup : undefined} />
           )}
           {eventTypeGroups.length === 0 && (
             <CreateFirstEventTypeView slug={activeProfile?.slug ?? ""} canCreate={canCreateInProfile(activeProfile)} />

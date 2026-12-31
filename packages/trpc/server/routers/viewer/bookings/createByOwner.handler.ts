@@ -271,6 +271,13 @@ export async function createByOwnerHandler({
         ) {
           throw new TRPCError({ code: "CONFLICT", message: cause.message, cause });
         }
+        if (
+          collective &&
+          cause instanceof HttpError &&
+          cause.message === "agenda_new_booking_collective_unavailable"
+        ) {
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: cause.message, cause });
+        }
         if (cause instanceof HttpError && cause.message === "agenda_new_booking_host_unavailable") {
           throw new TRPCError({ code: "CONFLICT", message: cause.message, cause });
         }

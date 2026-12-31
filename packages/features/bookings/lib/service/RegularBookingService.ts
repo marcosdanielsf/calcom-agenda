@@ -111,6 +111,7 @@ import { validateBookingTimeIsNotOutOfBounds } from "../handleNewBooking/validat
 import { validateEventLength } from "../handleNewBooking/validateEventLength";
 import handleSeats from "../handleSeats/handleSeats";
 import type { IBookingService } from "../interfaces/IBookingService";
+import { revalidateServiceCollectiveForWrite } from "../nexusServiceCollective";
 import type { BookingEventHandlerService } from "../onBookingEvents/BookingEventHandlerService";
 import type { BookingRescheduledPayload } from "../onBookingEvents/types";
 import { isWithinMinimumRescheduleNotice } from "../reschedule/isWithinMinimumRescheduleNotice";
@@ -507,6 +508,7 @@ async function handler(
     skipCalendarSyncTaskCreation = false,
     isOwnerBooking = false,
     internalServiceCollective,
+    publicCollectiveBookingLink,
     expectedOrganizer,
     allowCustomLength = false,
     customTitle,
@@ -736,6 +738,11 @@ async function handler(
   delete requestMetadata.nexusRequestedByOperator;
   delete requestMetadata.nexusProcessing;
   delete requestMetadata.nexusCollectiveRoster;
+  delete requestMetadata.nexusPublicCollectiveRequest;
+  delete requestMetadata.nexusPublicCollectivePage;
+  delete requestMetadata.nexusPublicCollectiveOwner;
+  delete requestMetadata.nexusPublicCollectiveService;
+  delete requestMetadata.nexusPublicCollectiveScope;
   if (forceUnconfirmed) requestMetadata.nexusRequestedByOperator = "true";
   // Marca de horario personalizado: so vale quando vem do servidor do Nexus, nunca do corpo de uma reserva publica.
   if (!allowCustomLength) delete requestMetadata.nexusCustomEnd;
@@ -1866,6 +1873,17 @@ async function handler(
 
   try {
     if (!isDryRun) {
+      if (internalServiceCollective) {
+        if (!isConfirmedByDefault) {
+          throw new HttpError({ statusCode: 409, message: "agenda_new_booking_collective_stale" });
+        }
+        await revalidateServiceCollectiveForWrite(
+          userId,
+          internalServiceCollective,
+          organizerUser.id,
+          Date.parse(reqBody.end) - Date.parse(reqBody.start)
+        );
+      }
       booking = await createBooking({
         uid,
         persistedMetadata: persistedBookingMetadata,
@@ -1893,6 +1911,7 @@ async function handler(
         originalRescheduledBooking,
         creationSource: input.bookingData.creationSource,
         tracking: reqBody.tracking,
+        publicCollectiveBookingLink,
       });
 
       // A partial series must not invite participants or create a recurring event in another calendar.

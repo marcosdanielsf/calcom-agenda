@@ -1,6 +1,7 @@
 import dayjs from "@calcom/dayjs";
 import { ErrorCode } from "@calcom/lib/errorCodes";
 import { ErrorWithCode } from "@calcom/lib/errors";
+import { HttpError } from "@calcom/lib/http-error";
 import { isPrismaObjOrUndefined } from "@calcom/lib/isPrismaObj";
 import { withReporting } from "@calcom/lib/sentryWrapper";
 import prisma from "@calcom/prisma";
@@ -10,6 +11,7 @@ import { BookingStatus } from "@calcom/prisma/enums";
 import type { CalendarEvent } from "@calcom/types/Calendar";
 import type short from "short-uuid";
 import type { TgetBookingDataSchema } from "../getBookingDataSchema";
+import type { PublicCollectiveBookingLink } from "../nexusServiceCollective";
 import type { AwaitedBookingData, EventTypeId } from "./getBookingData";
 import type { NewBookingEventType } from "./getEventTypesFromDB";
 import type { LoadedUsers } from "./loadUsers";
@@ -48,6 +50,7 @@ type CreateBookingParams = {
   originalRescheduledBooking: OriginalRescheduledBooking;
   creationSource?: CreationSource;
   tracking?: Tracking;
+  publicCollectiveBookingLink?: PublicCollectiveBookingLink;
 };
 
 function updateEventDetails(
@@ -72,6 +75,7 @@ const _createBooking = async ({
   rescheduledBy,
   creationSource,
   tracking,
+  publicCollectiveBookingLink,
 }: CreateBookingParams & { rescheduledBy: string | undefined }) => {
   updateEventDetails(evt, originalRescheduledBooking);
 
@@ -92,7 +96,9 @@ const _createBooking = async ({
     bookingAndAssociatedData,
     originalRescheduledBooking,
     eventType.paymentAppData,
-    eventType.organizerUser
+    eventType.organizerUser,
+    publicCollectiveBookingLink,
+    eventType.id
   );
 };
 
@@ -102,7 +108,9 @@ async function saveBooking(
   bookingAndAssociatedData: ReturnType<typeof buildNewBookingData>,
   originalRescheduledBooking: OriginalRescheduledBooking,
   paymentAppData: PaymentAppData,
-  organizerUser: CreateBookingParams["eventType"]["organizerUser"]
+  organizerUser: CreateBookingParams["eventType"]["organizerUser"],
+  publicLink?: PublicCollectiveBookingLink,
+  collectiveEventTypeId?: EventTypeId
 ) {
   const { newBookingData, originalBookingUpdateDataForCancellation } = bookingAndAssociatedData;
   const createBookingObj = {
@@ -143,6 +151,38 @@ async function saveBooking(
 
   try {
     return await prisma.$transaction(async (tx) => {
+      if (publicLink) {
+        const [binding] = await tx.$queryRaw<{ personalEventTypeId: number }[]>`
+          SELECT link."personalEventTypeId" FROM "NexusPublicCollectiveBinding" link
+          JOIN "EventType" personal ON personal.id = link."personalEventTypeId"
+          JOIN "EventType" collective ON collective.id = link."collectiveEventTypeId"
+          JOIN "Membership" member ON member."teamId" = collective."teamId" AND member."userId" = ${publicLink.actorId}
+          JOIN "Account" actor ON actor."userId" = member."userId" AND actor.provider = 'nexus'
+            AND actor."providerAccountId" = link."authorizedBy"::TEXT || ':' || link."workspaceKey"
+          WHERE link."tenantId" = ${publicLink.tenantId}::uuid AND link."workspaceKey" = ${publicLink.workspaceKey}
+            AND link."pageId" = ${publicLink.pageId}::uuid AND link."serviceId" = ${publicLink.serviceId}::uuid
+            AND link."collectiveEventTypeId" = ${collectiveEventTypeId ?? null}
+            AND personal."userId" = ${publicLink.publicOwnerId} AND personal."teamId" IS NULL
+            AND member.accepted AND member.role IN ('OWNER', 'ADMIN')
+            AND collective.hidden AND collective."schedulingType" = 'collective'
+            AND collective.length = ${publicLink.durationMinutes}
+            AND collective.metadata->>'nexusCollectivePageId' = link."pageId"::TEXT
+            AND collective.metadata->>'nexusCollectiveServiceId' = link."serviceId"::TEXT
+            AND collective.metadata->>'nexusBookingPaused' IS DISTINCT FROM 'true'
+          FOR SHARE OF link, personal, collective, member, actor
+        `;
+        if (!binding || originalRescheduledBooking) {
+          throw new HttpError({ statusCode: 404, message: "event_type_not_found" });
+        }
+        createBookingObj.data.metadata = {
+          ...(createBookingObj.data.metadata as Prisma.InputJsonObject),
+          nexusPublicCollectiveRequest: publicLink.requestId,
+          nexusPublicCollectivePage: publicLink.pageId,
+          nexusPublicCollectiveService: publicLink.serviceId,
+          nexusPublicCollectiveOwner: String(publicLink.publicOwnerId),
+          nexusPublicCollectiveScope: JSON.stringify([publicLink.tenantId, publicLink.workspaceKey]),
+        };
+      }
       if (originalBookingUpdateDataForCancellation) {
         await tx.booking.update(originalBookingUpdateDataForCancellation);
       }
@@ -163,6 +203,9 @@ async function saveBooking(
         : "";
     if (details.includes("NEXUS_RESOURCE_CAPACITY_EXCEEDED")) {
       throw new ErrorWithCode(ErrorCode.BookingConflict, ErrorCode.BookingConflict);
+    }
+    if (details.includes("nexus_retired_personal_booking")) {
+      throw new HttpError({ statusCode: 404, message: "event_type_not_found" });
     }
     throw error;
   }

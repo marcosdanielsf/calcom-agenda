@@ -19,8 +19,17 @@ import { ZMassApplyHostLocationInputSchema } from "./massApplyHostLocation.schem
 import { get } from "./procedures/get";
 import { ZSearchTeamMembersInputSchema } from "./searchTeamMembers.schema";
 import { createEventPbacProcedure } from "./util";
+import { calendarGroupScopeSchema, personalCalendarGroupAction } from "@calcom/features/eventtypes/lib/personalCalendarGroups";
 
 export const eventTypesRouter = router({
+  personalCalendarGroups: authedProcedure.input(calendarGroupScopeSchema).query(async ({ ctx, input }) => {
+    const { getPersonalCalendarGroups } = await import("./personalCalendarGroups.handler");
+    return getPersonalCalendarGroups(ctx, input.teamId);
+  }),
+  updatePersonalCalendarGroups: authedProcedure.input(personalCalendarGroupAction.and(calendarGroupScopeSchema)).mutation(async ({ ctx, input }) => {
+    const { updatePersonalCalendarGroups } = await import("./personalCalendarGroups.handler");
+    return updatePersonalCalendarGroups(ctx, input);
+  }),
   // REVIEW: What should we name this procedure?
   getByViewer: authedProcedure.input(ZEventTypeInputSchema).query(async ({ ctx, input }) => {
     const { getByViewerHandler } = await import("./getByViewer.handler");

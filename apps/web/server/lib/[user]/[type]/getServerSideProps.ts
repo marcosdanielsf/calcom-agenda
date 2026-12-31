@@ -1,6 +1,7 @@
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
 import type { GetBookingType } from "@calcom/features/bookings/lib/get-booking";
 import { getBookingForReschedule, getBookingForSeatedEvent } from "@calcom/features/bookings/lib/get-booking";
+import { isRetiredPersonalBookingType } from "@calcom/features/bookings/lib/nexusServiceCollective";
 import { getUsernameList } from "@calcom/features/eventtypes/lib/defaultEvents";
 import type { getPublicEvent } from "@calcom/features/eventtypes/lib/getPublicEvent";
 import { EventRepository } from "@calcom/features/eventtypes/repositories/EventRepository";
@@ -204,6 +205,10 @@ async function getDynamicGroupPageProps(context: GetServerSidePropsContext) {
     }
   }
 
+  if (props.booking?.eventTypeId !== eventData.id && (await isRetiredPersonalBookingType(eventData.id))) {
+    return { notFound: true } as const;
+  }
+
   return {
     props,
   };
@@ -297,6 +302,10 @@ async function getUserPageProps(context: GetServerSidePropsContext) {
     if (processSeatResult) {
       return processSeatResult;
     }
+  }
+
+  if (props.booking?.eventTypeId !== eventData.id && (await isRetiredPersonalBookingType(eventData.id))) {
+    return { notFound: true } as const;
   }
 
   return {

@@ -27,6 +27,7 @@ export const ZEventTypeInputSchema: z.ZodType<TEventTypeInputSchema> = z
   .nullish();
 
 export type TGetEventTypesFromGroupSchemaInput = {
+  personalCalendarGroup?: string;
   filters?: TFilterQuerySchemaStrict;
   cursor?: number | null;
   limit?: number;
@@ -35,6 +36,7 @@ export type TGetEventTypesFromGroupSchemaInput = {
 };
 
 export type TGetEventTypesFromGroupSchema = {
+  personalCalendarGroup?: string;
   filters?: TFilterQuerySchemaStrict;
   cursor?: number | null;
   limit: number;
@@ -43,6 +45,7 @@ export type TGetEventTypesFromGroupSchema = {
 };
 
 export const ZGetEventTypesFromGroupSchema: z.ZodType<TGetEventTypesFromGroupSchema, z.ZodTypeDef, TGetEventTypesFromGroupSchemaInput> = z.object({
+  personalCalendarGroup: z.union([z.literal("all"), z.literal("ungrouped"), z.string().uuid()]).optional(),
   filters: filterQuerySchemaStrict.optional(),
   cursor: z.number().nullish(),
   limit: z.number().default(10),

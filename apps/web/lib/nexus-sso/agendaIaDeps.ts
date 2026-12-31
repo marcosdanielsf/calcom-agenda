@@ -7,12 +7,18 @@ import process from "node:process";
 import type { LocationObject } from "@calcom/app-store/locations";
 import dayjs from "@calcom/dayjs";
 import {
+  isRetiredPersonalBookingType,
+  resolvePublicServiceCollective,
+} from "@calcom/features/bookings/lib/nexusServiceCollective";
+import {
   clinicalMappedIndividualOwner,
   hasProfessionalBookingConflict,
   professionalBookingLockKey,
   withProfessionalBookingLock,
 } from "@calcom/features/bookings/lib/professionalBookingLock";
 import { extractBaseEmail } from "@calcom/lib/extract-base-email";
+import { ErrorCode } from "@calcom/lib/errorCodes";
+import { HttpError } from "@calcom/lib/http-error";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
 import type { WebhookTriggerEvents } from "@calcom/prisma/enums";
@@ -24,6 +30,43 @@ import type { ClinicalReturnBooking, ClinicalReturnDeps } from "./clinicalReturn
 import type { CommonAppointmentBooking, CommonAppointmentDeps } from "./commonAppointment";
 
 type DecisionScope = { tenantId: string; workspaceKey: string };
+
+async function readPublicCollectiveBooking(
+  ownerId: number,
+  scope: DecisionScope,
+  input: {
+    requestId: string;
+    pageId: string;
+    serviceId: string;
+  }
+) {
+  const result = await prisma.booking.findFirst({
+    where: {
+      AND: [
+        { metadata: { path: ["nexusPublicCollectiveRequest"], equals: input.requestId } },
+        { metadata: { path: ["nexusPublicCollectivePage"], equals: input.pageId } },
+        { metadata: { path: ["nexusPublicCollectiveService"], equals: input.serviceId } },
+        { metadata: { path: ["nexusPublicCollectiveOwner"], equals: String(ownerId) } },
+        {
+          metadata: {
+            path: ["nexusPublicCollectiveScope"],
+            equals: JSON.stringify([scope.tenantId, scope.workspaceKey]),
+          },
+        },
+      ],
+    },
+    select: { uid: true, userId: true, startTime: true, endTime: true, status: true },
+  });
+  return result
+    ? {
+        uid: result.uid,
+        organizerId: result.userId,
+        startTime: result.startTime.toISOString(),
+        endTime: result.endTime.toISOString(),
+        status: result.status.toLowerCase(),
+      }
+    : null;
+}
 
 const decisionSelect = {
   recurringEventId: true,
@@ -121,6 +164,11 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
     async eventTypeOwner(eventTypeId) {
       const row = await prisma.eventType.findUnique({ where: { id: eventTypeId }, select: { userId: true } });
       return row?.userId ?? null;
+    },
+    async personalBookingRetired(eventTypeId) {
+      return isRetiredPersonalBookingType(eventTypeId).catch(() => {
+        throw new NexusAgendaIaError("calendar_unavailable", 503);
+      });
     },
     async eventTypeDuration(eventTypeId) {
       const row = await prisma.eventType.findUnique({ where: { id: eventTypeId }, select: { length: true } });
@@ -248,6 +296,94 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
         },
       } as never);
       return (result as { slots: Record<string, { time: string }[]> }).slots;
+    },
+    async collectiveSlots(ownerId, input) {
+      if (!scope) throw new NexusAgendaIaError("not_found", 404);
+      try {
+        const calendar = await resolvePublicServiceCollective(scope, ownerId, input);
+        const { getAvailableSlotsService } = await import("@calcom/features/di/containers/AvailableSlots");
+        const { slots } = await getAvailableSlotsService().getServiceCollectiveSlots(calendar, input);
+        const current = await resolvePublicServiceCollective(scope, ownerId, input);
+        if (
+          current.eventTypeId !== calendar.eventTypeId ||
+          current.teamId !== calendar.teamId ||
+          current.hostIds.length !== calendar.hostIds.length ||
+          !current.hostIds.every((id) => calendar.hostIds.includes(id))
+        ) {
+          throw new HttpError({ statusCode: 409, message: "agenda_new_booking_collective_stale" });
+        }
+        return slots;
+      } catch (error) {
+        if (error instanceof HttpError && [404, 409].includes(error.statusCode))
+          throw new NexusAgendaIaError("not_found", 404);
+        throw new NexusAgendaIaError("calendar_unavailable", 503);
+      }
+    },
+    async collectiveRead(ownerId, input) {
+      if (!scope) throw new NexusAgendaIaError("not_found", 404);
+      return { booking: await readPublicCollectiveBooking(ownerId, scope, input) };
+    },
+    async collectiveBook(ownerId, input) {
+      if (!scope) throw new NexusAgendaIaError("not_found", 404);
+      const current = await readPublicCollectiveBooking(ownerId, scope, input);
+      if (current) return { booking: current };
+      try {
+        const calendar = await resolvePublicServiceCollective(scope, ownerId, input);
+        const { getRegularBookingService } = await import(
+          "@calcom/features/bookings/di/RegularBookingService.container"
+        );
+        const { CreationSource } = await import("@calcom/prisma/enums");
+        await getRegularBookingService().createBooking({
+          bookingData: {
+            eventTypeId: calendar.eventTypeId,
+            start: input.start,
+            timeZone: input.timeZone,
+            language: "pt-BR",
+            creationSource: CreationSource.WEBAPP,
+            ...(!input.attendee.email ? { noEmail: true } : {}),
+            responses: {
+              name: input.attendee.name,
+              email: input.attendee.email ?? `${input.attendee.phone.slice(1)}${PLACEHOLDER_DOMAIN}`,
+              attendeePhoneNumber: input.attendee.phone,
+              guests: [],
+              ...(input.notes ? { notes: input.notes } : {}),
+            },
+          } as never,
+          bookingMeta: {
+            userId: calendar.actorId,
+            hostname: "",
+            internalServiceCollective: calendar,
+            publicCollectiveBookingLink: {
+              ...scope,
+              actorId: calendar.actorId,
+              publicOwnerId: ownerId,
+              pageId: input.pageId,
+              serviceId: input.serviceId,
+              requestId: input.requestId,
+              durationMinutes: input.durationMinutes,
+            },
+          },
+        });
+        const booking = await readPublicCollectiveBooking(ownerId, scope, input);
+        if (!booking) throw new Error("collective_booking_unconfirmed");
+        return { booking };
+      } catch (error) {
+        const committed = await readPublicCollectiveBooking(ownerId, scope, input);
+        if (committed) return { booking: committed };
+        if (error instanceof HttpError && error.statusCode === 404)
+          throw new NexusAgendaIaError("not_found", 404);
+        if (error instanceof HttpError && error.statusCode === 409)
+          throw new NexusAgendaIaError("slot_unavailable", 409);
+        if (
+          error instanceof Error &&
+          (error.message === ErrorCode.FixedHostsUnavailableForBooking ||
+            error.message === ErrorCode.NoAvailableUsersFound ||
+            error.message.includes("nexus_time_conflict"))
+        ) {
+          throw new NexusAgendaIaError("slot_unavailable", 409);
+        }
+        throw error;
+      }
     },
     async createBooking(input) {
       const { getRegularBookingService } = await import(

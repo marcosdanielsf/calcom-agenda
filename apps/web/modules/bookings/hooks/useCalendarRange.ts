@@ -2,7 +2,7 @@ import dayjs from "@calcom/dayjs";
 import { weekdayToWeekIndex } from "@calcom/lib/dayjs";
 import useMediaQuery from "@calcom/lib/hooks/useMediaQuery";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
-import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
+import { useNexusShell, useNexusWeekStart } from "@calcom/web/modules/shell/NexusShell";
 import { createParser, parseAsStringLiteral, useQueryState } from "nuqs";
 import { CALENDAR_RANGES } from "../lib/calendarRange";
 import { useDerivedCalendarState } from "./useDerivedCalendarState";
@@ -18,7 +18,7 @@ const anchorParser = createParser({
 export function useCalendarRange() {
   const nexus = useNexusShell();
   const user = useMeQuery().data;
-  const userWeekStart = weekdayToWeekIndex(user?.weekStart);
+  const userWeekStart = useNexusWeekStart() ?? weekdayToWeekIndex(user?.weekStart);
   const isMobile = useMediaQuery("(max-width: 768px)");
 
   const [rangeParam, setRange] = useQueryState("range", parseAsStringLiteral(CALENDAR_RANGES));
