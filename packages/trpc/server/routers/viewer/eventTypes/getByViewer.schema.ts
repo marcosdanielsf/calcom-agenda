@@ -26,7 +26,13 @@ export const ZEventTypeInputSchema: z.ZodType<TEventTypeInputSchema> = z
   })
   .nullish();
 
-export type TGetEventTypesFromGroupSchemaInput = {
+type CalendarFilters = {
+  calendarStatus?: string;
+  calendarCategory?: string;
+  searchGroupNames?: boolean;
+};
+
+export type TGetEventTypesFromGroupSchemaInput = CalendarFilters & {
   personalCalendarGroup?: string;
   filters?: TFilterQuerySchemaStrict;
   cursor?: number | null;
@@ -35,7 +41,7 @@ export type TGetEventTypesFromGroupSchemaInput = {
   searchQuery?: string;
 };
 
-export type TGetEventTypesFromGroupSchema = {
+export type TGetEventTypesFromGroupSchema = CalendarFilters & {
   personalCalendarGroup?: string;
   filters?: TFilterQuerySchemaStrict;
   cursor?: number | null;
@@ -45,10 +51,13 @@ export type TGetEventTypesFromGroupSchema = {
 };
 
 export const ZGetEventTypesFromGroupSchema: z.ZodType<TGetEventTypesFromGroupSchema, z.ZodTypeDef, TGetEventTypesFromGroupSchemaInput> = z.object({
+  calendarStatus: z.enum(["active", "hidden", "paused"]).optional(),
+  calendarCategory: z.enum(["personal", "class", "ROUND_ROBIN", "COLLECTIVE", "MANAGED"]).optional(),
+  searchGroupNames: z.boolean().optional(),
   personalCalendarGroup: z.union([z.literal("all"), z.literal("ungrouped"), z.string().uuid()]).optional(),
   filters: filterQuerySchemaStrict.optional(),
   cursor: z.number().nullish(),
-  limit: z.number().default(10),
+  limit: z.number().int().min(1).max(100).default(10),
   group: z.object({ teamId: z.number().nullish(), parentId: z.number().nullish() }),
   searchQuery: z.string().optional(),
 });

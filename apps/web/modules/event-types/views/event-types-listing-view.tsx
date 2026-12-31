@@ -20,7 +20,7 @@ import { UserAvatarGroup } from "@calcom/ui/components/avatar";
 import { Badge } from "@calcom/ui/components/badge";
 import { Button } from "@calcom/ui/components/button";
 import { ButtonGroup } from "@calcom/ui/components/buttonGroup";
-import { ConfirmationDialogContent } from "@calcom/ui/components/dialog";
+import { ConfirmationDialogContent, DialogContent } from "@calcom/ui/components/dialog";
 import {
   Dropdown,
   DropdownItem,
@@ -136,19 +136,21 @@ const InfiniteTeamsTab: FC<InfiniteTeamsTabProps> = (props: InfiniteTeamsTabProp
   const { t } = useLocale();
 
   const nexus = useNexusShell();
-  const groups = trpc.viewer.eventTypes.personalCalendarGroups.useQuery(
-    { teamId: activeEventTypeGroup.teamId ?? undefined },
-    { enabled: nexus && !!calendarGroupsEnabled && !!debouncedSearchTerm, staleTime: 15_000 }
-  );
-  const lookup = debouncedSearchTerm.trim().toLocaleLowerCase();
-  const matchingGroups = new Set((calendarGroupsEnabled && lookup ? groups.data?.groups ?? [] : [])
-    .filter(group => group.name.toLocaleLowerCase().includes(lookup)).map(group => group.id));
-  const searchGroups = matchingGroups.size > 0;
+  const [pageIndex, setPageIndex] = useState(0);
+  const term = debouncedSearchTerm.trim();
+  const filtering = Boolean(nexus && (props.status || props.category || term));
+  const pageKey = JSON.stringify([activeEventTypeGroup.teamId, personalCalendarGroup, props.status, props.category, term]);
+  useEffect(() => {
+    setPageIndex(0);
+  }, [pageKey]);
   const query = trpc.viewer.eventTypes.getEventTypesFromGroup.useInfiniteQuery(
     {
       limit: LIMIT,
       personalCalendarGroup: calendarGroupsEnabled && personalCalendarGroup !== "all" ? personalCalendarGroup : undefined,
-      searchQuery: searchGroups ? "" : debouncedSearchTerm,
+      searchQuery: term,
+      calendarStatus: nexus ? props.status || undefined : undefined,
+      calendarCategory: nexus ? props.category || undefined : undefined,
+      searchGroupNames: nexus && calendarGroupsEnabled && term ? true : undefined,
       group: {
         teamId: activeEventTypeGroup?.teamId,
         parentId: activeEventTypeGroup?.parentId,
@@ -162,20 +164,13 @@ const InfiniteTeamsTab: FC<InfiniteTeamsTabProps> = (props: InfiniteTeamsTabProp
     }
   );
 
-  const filtering = Boolean(nexus && (props.status || props.category || searchGroups));
-  const pages = filtering ? query.data?.pages.map(page => ({
-    ...page,
-    eventTypes: page.eventTypes.filter(type => {
-      const status = type.metadata?.nexusBookingPaused ? "paused" : type.hidden ? "hidden" : "active";
-      const category = type.seatsPerTimeSlot ? "class" : type.schedulingType ?? "personal";
-      return (!props.status || status === props.status) && (!props.category || category === props.category)
-        && (!searchGroups || type.title.toLocaleLowerCase().includes(lookup) ||
-          matchingGroups.has(groups.data?.assignments[type.id] ?? ""));
-    }),
-  })).filter(page => page.eventTypes.length) : query.data?.pages;
+  const loaded = query.data?.pages;
+  const index = Math.min(pageIndex, Math.max(0, (loaded?.length ?? 1) - 1));
+  const pages = nexus ? loaded?.slice(index, index + 1) : loaded;
+  const hasNext = index + 1 < (loaded?.length ?? 0) || query.hasNextPage;
 
   const buttonInView = useInViewObserver(() => {
-    if (!query.isFetching && query.hasNextPage && query.status === "success") {
+    if (!nexus && !query.isFetching && query.hasNextPage && query.status === "success") {
       query.fetchNextPage();
     }
   }, null);
@@ -193,12 +188,29 @@ const InfiniteTeamsTab: FC<InfiniteTeamsTabProps> = (props: InfiniteTeamsTabProp
           readOnly={activeEventTypeGroup.metadata.readOnly}
           canCreate={canCreate}
           calendarGroupsEnabled={calendarGroupsEnabled}
-          groupFiltered={filtering || (calendarGroupsEnabled && !!personalCalendarGroup && personalCalendarGroup !== "all")}
+          groupFiltered={index > 0 || filtering || (calendarGroupsEnabled && !!personalCalendarGroup && personalCalendarGroup !== "all")}
           isPending={query.isPending}
           debouncedSearchTerm={debouncedSearchTerm}
         />
       )}
-      {(query.data?.pages?.[0]?.eventTypes?.length ?? 0) > 0 && query.hasNextPage && (
+      {nexus && (index > 0 || hasNext) && (
+        <nav className="flex items-center justify-end gap-3 p-3" data-testid="calendar-pagination">
+          <Button color="secondary" disabled={!index || query.isFetching} onClick={() => setPageIndex(index - 1)}>
+            {t("previous")}
+          </Button>
+          <span aria-live="polite">{index + 1}</span>
+          <Button
+            color="secondary"
+            disabled={!hasNext || query.isFetching}
+            onClick={() => {
+              if (index + 1 >= (loaded?.length ?? 0)) void query.fetchNextPage();
+              setPageIndex(index + 1);
+            }}>
+            {t("next")}
+          </Button>
+        </nav>
+      )}
+      {!nexus && (query.data?.pages?.[0]?.eventTypes?.length ?? 0) > 0 && query.hasNextPage && (
         <div className="p-4 text-center text-default" ref={buttonInView.ref}>
           <Button
             color="minimal"
@@ -276,7 +288,7 @@ const Item = ({
         {readOnly ? (
           <div>
             {content()}
-            <EventTypeDescription eventType={type} shortenDescription hideSchedulingMeta={nexus} />
+            {!nexus && <EventTypeDescription eventType={type} shortenDescription />}
           </div>
         ) : (
           <Link href={`/event-types/${type.id}?tabName=setup`} title={type.title}>
@@ -309,14 +321,10 @@ const Item = ({
                 </Tooltip>
               )}
             </div>
-            <EventTypeDescription
-              eventType={{
-                ...type,
-                descriptionAsSafeHTML: type.safeDescription,
-              }}
+            {!nexus && <EventTypeDescription
+              eventType={{ ...type, descriptionAsSafeHTML: type.safeDescription }}
               shortenDescription
-              hideSchedulingMeta={nexus}
-            />
+            />}
           </Link>
         )}
       </div>
@@ -343,7 +351,7 @@ const NexusListColumns = ({
     t
   );
   const cells: [string, string][] = [
-    [t("duration"), columns.duration],
+    [t("duration"), columns.duration.replace(/(\d)m/g, "$1 min")],
     [t("type"), type.seatsPerTimeSlot ? t("agenda_class") : columns.distribution],
     [t("status"), type.metadata?.nexusBookingPaused ? t("agenda_paused") : columns.status],
     [t("agenda_modified"), type.updatedAt ? new Intl.DateTimeFormat(undefined, {
@@ -392,6 +400,7 @@ export const InfiniteEventTypeList = ({
   const searchParams = useSearchParams();
   const { copyToClipboard } = useCopy();
   const [parent] = useAutoAnimate<HTMLUListElement>();
+  const [moveId, setMoveId] = useState<number | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteDialogTypeId, setDeleteDialogTypeId] = useState(0);
   const [deleteDialogTypeSchedulingType, setDeleteDialogSchedulingType] = useState<SchedulingType | null>(
@@ -689,6 +698,30 @@ export const InfiniteEventTypeList = ({
               type.metadata?.managedEventConfig !== undefined &&
               type.schedulingType !== SchedulingType.MANAGED;
             const paused = type.metadata?.nexusBookingPaused === true;
+            const calendarActions = nexus && (
+              <>
+                {!isManagedEventType && (
+                  <DropdownMenuItem onSelect={async () => {
+                    try {
+                      if (navigator.share) await navigator.share({ title: type.title, url: calLink });
+                      else {
+                        await navigator.clipboard.writeText(calLink);
+                        showToast(t("link_copied"), "success");
+                      }
+                    } catch (error) {
+                      if (!(error instanceof DOMException && error.name === "AbortError")) showToast(t("failed"), "error");
+                    }
+                  }}>
+                    {t("share")}
+                  </DropdownMenuItem>
+                )}
+                {calendarGroupsEnabled && !readOnly && !type.parentId && (
+                  <DropdownMenuItem onSelect={() => setMoveId(type.id)}>
+                    {t("agenda_move_group")}
+                  </DropdownMenuItem>
+                )}
+              </>
+            );
             const pauseAction = nexus &&
               !readOnly &&
               !lockedByOrg &&
@@ -835,6 +868,7 @@ export const InfiniteEventTypeList = ({
                                 />
                               </DropdownMenuTrigger>
                               <DropdownMenuContent>
+                                {calendarActions}
                                 {pauseAction}
                                 {!readOnly && (
                                   <DropdownMenuItem>
@@ -906,6 +940,7 @@ export const InfiniteEventTypeList = ({
                       </DropdownMenuTrigger>
                       <DropdownMenuPortal>
                         <DropdownMenuContent>
+                          {calendarActions}
                           {pauseAction}
                           {!isManagedEventType && (
                             <>
@@ -920,7 +955,7 @@ export const InfiniteEventTypeList = ({
                               </DropdownMenuItem>
                               <DropdownMenuItem className="outline-none">
                                 <DropdownItem
-                                  data-testid={`event-type-duplicate-${type.id}`}
+                                  data-testid={`event-type-copy-${type.id}`}
                                   onClick={() => {
                                     navigator.clipboard.writeText(calLink);
                                     showToast(t("link_copied"), "success");
@@ -932,7 +967,7 @@ export const InfiniteEventTypeList = ({
                               </DropdownMenuItem>
                             </>
                           )}
-                          {isNativeShare ? (
+                          {isNativeShare && !nexus ? (
                             <DropdownMenuItem className="outline-none">
                               <DropdownItem
                                 data-testid={`event-type-duplicate-${type.id}`}
@@ -1025,6 +1060,13 @@ export const InfiniteEventTypeList = ({
         })}
       </ul>
 
+      {moveId !== null && (
+        <Dialog open onOpenChange={(open) => { if (!open) setMoveId(null); }}>
+          <DialogContent title={t("agenda_move_group")}>
+            <PersonalCalendarGroupAssignment eventTypeId={moveId} teamId={group.teamId ?? undefined} />
+          </DialogContent>
+        </Dialog>
+      )}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <ConfirmationDialogContent
           variety="danger"
