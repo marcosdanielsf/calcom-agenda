@@ -179,7 +179,10 @@ describe("service collective calendar", () => {
     const seatsReferences = [{ referenceUid: "other" }, { referenceUid: "own" }];
     const booking = { id: 7, title: "Aula A", attendees: [other, own], seatsReferences };
     db.bookingSeat.findFirst.mockResolvedValue({ attendee: own, data: {}, referenceUid: "own" });
-    const info = await handleSeatsEventTypeOnBooking(event, { ...booking }, undefined, false, own.email);
+    const info = await handleSeatsEventTypeOnBooking(event, { ...booking }, undefined, false, "B@example.test");
+    expect(db.bookingSeat.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { bookingId: 7, attendee: { email: { equals: "B@example.test", mode: "insensitive" }, bookingId: 7 } },
+    }));
     expect(info.attendees).toEqual([own]);
     expect(info.seatsReferences).toEqual([{ referenceUid: "own" }]);
     expect(info.title).toBe("Aula");

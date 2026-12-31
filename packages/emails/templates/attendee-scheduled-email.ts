@@ -70,14 +70,16 @@ export default class AttendeeScheduledEmail extends BaseEmail {
           location: true,
           eventType: { select: { title: true, description: true, bookingFields: true } },
           seatsReferences: {
-            where: { attendee: { email: this.attendee.email, booking: { uid: event.uid } } },
-            select: { referenceUid: true, data: true },
+            where: { attendee: { email: { equals: this.attendee.email, mode: "insensitive" }, booking: { uid: event.uid } } },
+            select: { referenceUid: true, data: true, attendee: { select: { email: true } } },
             take: 2,
           },
         },
       });
       if (booking) {
-        const seat = booking.seatsReferences.length === 1 ? booking.seatsReferences[0] : null;
+        const [candidate] = booking.seatsReferences;
+        const seat = booking.seatsReferences.length === 1 &&
+          candidate.attendee.email.toLowerCase() === this.attendee.email.toLowerCase() ? candidate : null;
         const data = seat?.data as { description?: string; responses?: Record<string, unknown> } | null;
         event.title = booking.eventType?.title ?? event.type;
         event.description = booking.eventType?.description;

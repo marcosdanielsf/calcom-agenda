@@ -273,14 +273,14 @@ export const handleSeatsEventTypeOnBooking = async (
     });
   }
   bookingInfo.responses ??= {};
-  const seat =
+  const candidate =
     (seatReferenceUid || (!isHost && viewerEmail)) && bookingInfo.id
       ? await prisma.bookingSeat.findFirst({
           where: {
             bookingId: bookingInfo.id,
             ...(seatReferenceUid
               ? { referenceUid: seatReferenceUid }
-              : { attendee: { email: viewerEmail ?? "", bookingId: bookingInfo.id } }),
+              : { attendee: { email: { equals: viewerEmail ?? "", mode: "insensitive" }, bookingId: bookingInfo.id } }),
           },
           select: {
             data: true,
@@ -289,6 +289,9 @@ export const handleSeatsEventTypeOnBooking = async (
           },
         })
       : null;
+  const seat = seatReferenceUid || candidate?.attendee.email.toLowerCase() === viewerEmail?.toLowerCase()
+    ? candidate
+    : null;
   if (seat) {
     const data = seat.data as { description?: string; responses?: Prisma.JsonValue } | null;
     bookingInfo.description = data?.description ?? null;

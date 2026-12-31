@@ -250,7 +250,7 @@ export async function getBookings({
             .select("Booking.updatedAt")
             .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
             .innerJoin("BookingSeat", "Attendee.id", "BookingSeat.attendeeId")
-            .where("Attendee.email", "in", attendeeEmailsFromUserIdsFilter),
+            .where(sql<string>`lower("Attendee"."email")`, "in", attendeeEmailsFromUserIdsFilter.map((email) => email.toLowerCase())),
           tables: ["Booking", "Attendee", "BookingSeat"],
         });
       }
@@ -299,7 +299,7 @@ export async function getBookings({
           .select("Booking.updatedAt")
           .innerJoin("BookingSeat", "BookingSeat.bookingId", "Booking.id")
           .innerJoin("Attendee", "Attendee.bookingId", "Booking.id")
-          .where("Attendee.email", "=", user.email),
+          .where(sql<string>`lower("Attendee"."email")`, "=", user.email.toLowerCase()),
         tables: ["Booking", "Attendee", "BookingSeat"],
       });
       // 4. Scope depends on `user.orgId`:
@@ -821,10 +821,15 @@ export async function getBookings({
 
   const seated = plainBookings.filter((b) => b.seatsReferences.length || b.eventType?.seatsPerTimeSlot);
   const ownSeats = seated.length ? await prisma.bookingSeat.findMany({
-    where: { bookingId: { in: seated.map((b) => b.id) }, attendee: { email: user.email } },
-    select: { bookingId: true, referenceUid: true, data: true },
+    where: {
+      bookingId: { in: seated.map((b) => b.id) },
+      attendee: { email: { equals: user.email, mode: "insensitive" } },
+    },
+    select: { bookingId: true, referenceUid: true, data: true, attendee: { select: { email: true } } },
   }) : [];
-  const byBooking = new Map(ownSeats.map((seat) => [seat.bookingId, seat]));
+  const byBooking = new Map(ownSeats
+    .filter((seat) => seat.attendee.email.toLowerCase() === user.email.toLowerCase())
+    .map((seat) => [seat.bookingId, seat]));
 
   const bookings = await Promise.all(
     plainBookings.map(async (booking) => {
