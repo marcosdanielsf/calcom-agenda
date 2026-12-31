@@ -152,21 +152,16 @@ export async function calendarPreferences(
           select: { id: true },
         });
       } else {
-        const where = { userId, eventTypeId: null, ...picked.binding };
+        // Reconnecting changes the credential, not the identity of the selected calendar.
+        const where = { userId, eventTypeId: null, integration, externalId };
         if (!change.enabled) {
           await tx.selectedCalendar.deleteMany({ where });
         } else {
-          const current = await tx.selectedCalendar.findFirst({
-            where: { userId, eventTypeId: null, integration, externalId },
-            select: { credentialId: true, delegationCredentialId: true },
-          });
-          if (
-            current &&
-            (current.credentialId !== credentialId ||
-              current.delegationCredentialId !== picked.binding.delegationCredentialId)
-          )
-            return false;
-          if (!current) await tx.selectedCalendar.create({ data: where, select: { id: true } });
+          const data = { credentialId, delegationCredentialId: picked.binding.delegationCredentialId };
+          const current = await tx.selectedCalendar.updateMany({ where, data });
+          if (!current.count) {
+            await tx.selectedCalendar.create({ data: { ...where, ...data }, select: { id: true } });
+          }
         }
       }
       return true;
@@ -199,17 +194,19 @@ export async function calendarPreferences(
       credentials.some((c) => c.type.endsWith("_calendar") && c.invalid) ||
       connectedCalendars.some((connection) => !connection.calendars || connection.error),
     calendars: available.map(({ id, binding, name, writable }) => {
-      const matches = (row: (typeof state.selectedCalendars)[number]) =>
-        row.integration === binding.integration &&
-        row.externalId === binding.externalId &&
-        row.credentialId === binding.credentialId &&
-        row.delegationCredentialId === binding.delegationCredentialId;
+      const sameCalendar = (row: (typeof state.selectedCalendars)[number]) =>
+        row.integration === binding.integration && row.externalId === binding.externalId;
+      const destination = state.destinationCalendar;
       return {
         id,
         name,
         writable,
-        destination: !!state.destinationCalendar && matches(state.destinationCalendar),
-        conflict: state.selectedCalendars.some(matches),
+        destination:
+          !!destination &&
+          sameCalendar(destination) &&
+          destination.credentialId === binding.credentialId &&
+          destination.delegationCredentialId === binding.delegationCredentialId,
+        conflict: state.selectedCalendars.some(sameCalendar),
       };
     }),
   };

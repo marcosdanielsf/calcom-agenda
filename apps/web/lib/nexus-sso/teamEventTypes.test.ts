@@ -25,7 +25,7 @@ const { db, resolveNexusUser, listCalendars } = vi.hoisted(() => ({
     bookingSeat: { findFirst: vi.fn() },
     user: { findUnique: vi.fn(), findFirst: vi.fn() },
     credential: { findFirst: vi.fn() },
-    selectedCalendar: { findFirst: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
+    selectedCalendar: { updateMany: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
     destinationCalendar: { upsert: vi.fn() },
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),
@@ -217,13 +217,38 @@ describe("service collective calendar", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
     db.$transaction.mockImplementation((run) => run(db));
     db.credential.findFirst.mockResolvedValue({ id: 9 });
-    db.selectedCalendar.findFirst.mockResolvedValue(null);
+    db.selectedCalendar.updateMany.mockResolvedValue({ count: 0 });
     await calendarPreferences(user, { ...input, change: { kind: "conflict", calendarId, enabled: true } });
     expect(db.selectedCalendar.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { ...binding, eventTypeId: null, userId: 10 },
       })
     );
+    const where = {
+      userId: 10,
+      eventTypeId: null,
+      integration: binding.integration,
+      externalId: binding.externalId,
+    };
+    db.selectedCalendar.updateMany.mockResolvedValue({ count: 1 });
+    for (const credentialId of [null, 8]) {
+      const legacy = { ...binding, credentialId };
+      db.user.findUnique.mockResolvedValue({
+        selectedCalendars: [legacy],
+        destinationCalendar: legacy,
+        metadata: null,
+      });
+      const state = await calendarPreferences(user, input);
+      expect(state?.calendars[0]).toMatchObject({ conflict: true, destination: false });
+      await calendarPreferences(user, { ...input, change: { kind: "conflict", calendarId, enabled: true } });
+      expect(db.selectedCalendar.updateMany).toHaveBeenCalledWith({
+        where,
+        data: { credentialId: 9, delegationCredentialId: null },
+      });
+      await calendarPreferences(user, { ...input, change: { kind: "conflict", calendarId, enabled: false } });
+      expect(db.selectedCalendar.deleteMany).toHaveBeenCalledWith({ where });
+    }
+    expect(db.selectedCalendar.create).toHaveBeenCalledOnce();
   });
 
   it("signs a calendar draft for the authenticated user's scope and rejects malformed output", async () => {
