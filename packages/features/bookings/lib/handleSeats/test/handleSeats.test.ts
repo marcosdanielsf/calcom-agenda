@@ -26,7 +26,6 @@ import * as emailManager from "@calcom/emails/email-manager";
 import { ErrorCode } from "@calcom/lib/errorCodes";
 import { SchedulingType } from "@calcom/prisma/enums";
 import { BookingStatus } from "@calcom/prisma/enums";
-import { handleSeatsEventTypeOnBooking } from "@calcom/web/lib/booking";
 
 import { getNewBookingHandler } from "../../handleNewBooking/test/getNewBookingHandler";
 import * as webhookModule from "../../handleWebhookTrigger";
@@ -2563,17 +2562,6 @@ describe("handleSeats", () => {
         });
 
         expect(attendees).toHaveLength(3);
-
-        const publicInfo = await handleSeatsEventTypeOnBooking(
-          { seatsPerTimeSlot: 3, seatsShowAttendees: true, seatsShowAvailabilityCount: true },
-          { id: firstBookingId, attendees, smsReminderNumber: "+12025550102" },
-          "booking-seat-1",
-          false
-        );
-        expect(publicInfo.seatsReferences).toEqual([{ referenceUid: "booking-seat-1" }]);
-        expect(publicInfo.attendees).toHaveLength(3);
-        expect(JSON.stringify(publicInfo)).toContain("+12025550101");
-        expect(JSON.stringify(publicInfo)).not.toMatch(/1202555010[23]/);
 
         // Ensure that the bookingSeats are still a part of the event
         const bookingSeats = await prismaMock.bookingSeat.findMany({

@@ -21,6 +21,7 @@ import {
 const { db, resolveNexusUser, listCalendars } = vi.hoisted(() => ({
   listCalendars: vi.fn(),
   db: {
+    bookingSeat: { findFirst: vi.fn() },
     user: { findUnique: vi.fn(), findFirst: vi.fn() },
     credential: { findFirst: vi.fn() },
     selectedCalendar: { findFirst: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
@@ -105,6 +106,31 @@ describe("service collective calendar", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it("public seat roster excludes other attendees' phones and seat links", async () => {
+    const { handleSeatsEventTypeOnBooking } = await import("../booking");
+    const own = { name: "A", email: "a@example.test", phoneNumber: "+12025550101" };
+    const other = { name: "B", email: "b@example.test", phoneNumber: "+12025550102" };
+    db.bookingSeat.findFirst.mockResolvedValue({ attendee: own, data: {}, referenceUid: "own" });
+    const info = await handleSeatsEventTypeOnBooking(
+      { seatsPerTimeSlot: 3, seatsShowAttendees: true, seatsShowAvailabilityCount: true },
+      {
+        id: 7,
+        attendees: [other, own],
+        smsReminderNumber: other.phoneNumber,
+        seatsReferences: [{ referenceUid: "other" }, { referenceUid: "own" }],
+      },
+      "own",
+      false
+    );
+    expect(db.bookingSeat.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { bookingId: 7, referenceUid: "own" } })
+    );
+    expect(info.seatsReferences).toEqual([{ referenceUid: "own" }]);
+    expect(info.attendees).toHaveLength(2);
+    expect(JSON.stringify(info)).toContain(own.phoneNumber);
+    expect(JSON.stringify(info)).not.toContain(other.phoneNumber);
   });
 
   it("calendar preferences scope selections and reject unknown or read-only destinations", async () => {
