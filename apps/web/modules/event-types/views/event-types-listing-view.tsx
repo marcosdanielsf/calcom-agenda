@@ -629,6 +629,14 @@ export const InfiniteEventTypeList = ({
 
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-subtle bg-default shadow-xs">
+      {nexus && <div className="nexus-event-head" aria-hidden="true">
+        <span>{t("agenda_calendar_name")}</span>
+        <span>{t("duration")}</span>
+        <span>{t("type")}</span>
+        <span>{t("agenda_profile_visibility")}</span>
+        {calendarGroupsEnabled && <span>{t("agenda_column_group")}</span>}
+        <span>{t("actions")}</span>
+      </div>}
       <ul ref={parent} className="static! w-full divide-y divide-subtle" data-testid="event-types">
         {pages.map((page, pageIdx) => {
           return page?.eventTypes?.map((type, index) => {
@@ -668,7 +676,7 @@ export const InfiniteEventTypeList = ({
             return (
               <li key={type.id}>
                 <div className="flex w-full items-center justify-between transition hover:bg-cal-muted">
-                  <div className="group flex w-full max-w-full items-center justify-between overflow-hidden px-4 py-4 sm:px-6">
+                  <div className={classNames(nexus && "nexus-event-row","group flex w-full max-w-full items-center justify-between overflow-hidden px-4 py-4 sm:px-6")}>
                     {canReorder && !(firstItem && firstItem.id === type.id) && (
                       <ArrowButton
                         onClick={() => moveEventType(LIMIT * pageIdx + index, -1)}
@@ -689,7 +697,9 @@ export const InfiniteEventTypeList = ({
                       </Badge>
                     )}
                     {nexus && <NexusListColumns type={type} />}
-                    {nexus && calendarGroupsEnabled && !readOnly && !type.parentId && <PersonalCalendarGroupAssignment eventTypeId={type.id} teamId={group.teamId ?? undefined} />}
+                    {nexus && calendarGroupsEnabled && <div className="nexus-event-group">
+                      {!readOnly && !type.parentId ? <PersonalCalendarGroupAssignment eventTypeId={type.id} teamId={group.teamId ?? undefined} /> : "—"}
+                    </div>}
                     <div className="mt-4 hidden sm:mt-0 sm:flex">
                       <div className="flex justify-between space-x-2 rtl:space-x-reverse">
                         {!!type.teamId && !isManagedEventType && (
@@ -1046,7 +1056,7 @@ const CTA = ({ profileOptions }: { profileOptions: ProfileOption[] }) => {
   if (!nexus && !profileOptions.length) return null;
 
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+    <div className={classNames(nexus && "nexus-event-actions", "flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4")}>
       <TextField
         className="w-full sm:max-w-64"
         addOnLeading={<SearchIcon className="h-4 w-4 text-subtle" />}
@@ -1058,12 +1068,12 @@ const CTA = ({ profileOptions }: { profileOptions: ProfileOption[] }) => {
         onChange={(e) => {
           setSearchTerm(e.target.value);
         }}
-        placeholder={t("search")}
+        placeholder={t(nexus ? "agenda_calendar_search" : "search")}
       />
       {profileOptions.length > 0 && (
         <>
-          <Button data-testid="new-event-type" href={`?dialog=new&eventPage=${profileOptions[0]?.slug ?? ""}`}>
-            {t("new")}
+          <Button data-testid="new-event-type" StartIcon={nexus ? "plus" : undefined} href={`?dialog=new&eventPage=${profileOptions[0]?.slug ?? ""}`}>
+            {t(nexus ? "agenda_new_calendar" : "new")}
           </Button>
           <CreateEventTypeDialog profileOptions={profileOptions} />
         </>
@@ -1128,7 +1138,7 @@ const InfiniteScrollMain = ({
   return (
     <>
       <div
-        className={classNames(nexus && hasGroups && "lg:grid lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-5")}>
+        className={classNames(nexus && "nexus-event-catalog")}>
         {nexus && hasGroups && (
           <nav aria-label={t("calendars")} className="hidden self-start space-y-1 lg:block">
             {tabs.map((tab, index) => (

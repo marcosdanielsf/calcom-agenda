@@ -440,3 +440,136 @@ body:has(.nexus-calendar > [data-range="month"]) .nexus-calendar-options [role="
 @media (width < 360px) {
   .nexus-calendar > [data-range="month"] [data-testid="pick-date"] { font-size: 12px; }
 }
+
+/* Calendários e compromissos usam os próprios controles do motor. */
+:root:has([data-nexus-shell="true"]) {
+  --agenda-accent: #155eef;
+  --agenda-label: #344054;
+  &:has([data-nexus-theme="dark"]) { --agenda-accent: #84adff; --agenda-label: var(--cal-text); }
+  &:has(.nexus-event-catalog, .nexus-list-controls, .nexus-schedules, [data-testid="general-submit-button"]) {
+    --font-sans: Inter, sans-serif;
+    & body { font-family: var(--font-sans); font-size: 14px; }
+  }
+}
+:root:has([data-nexus-shell="true"]) {
+  & [data-nexus-page-header] header:has(.nexus-event-actions) > div:first-child:not(:has(.nexus-event-actions)) { display: none; }
+  & [data-nexus-page-header] header > div:has(.nexus-event-actions) { width: 100%; min-width: 0; }
+  & main > .max-w-full:has(.nexus-event-catalog, .nexus-schedules) { padding: 16px; }
+  & main:has(.nexus-event-catalog) { background: var(--cal-bg-emphasis); }
+  & main > .max-w-full:has(.nexus-event-catalog) { background: var(--cal-bg); border-radius: 8px; margin: 16px; }
+  & main:has([data-testid="general-submit-button"]) {
+    & .mx-auto:has(form) { max-width: 100%; }
+    & header:has(+ div [data-testid="general-submit-button"]) { padding: 18px; }
+    & header :is(h1,h2,h3) { font: 500 16px/24px var(--font-sans); }
+    & form:has([data-testid="general-submit-button"]) > div:first-child { padding: 18px; }
+    & form label { line-height: 21px; color: var(--agenda-label); margin-bottom: 4px; }
+    & form :is([data-testid$="-select"] > div, button:not([role="switch"])) { min-height: 36px; border-radius: 6px; }
+    & form > div:last-child { padding: 12px 18px; background: var(--cal-bg); }
+    & form [data-testid="general-submit-button"] { border-radius: 4px; }
+  }
+  &:has(.nexus-schedules) {
+    & #availability-form > .flex-1 > .border-subtle { border-radius: 12px; }
+    & #availability-form [data-testid="select-control"] > div:first-child { min-height: 36px; font-size: 14px; border-radius: 6px; }
+    @media (width < 380px) {
+      & main > .max-w-full:has(.nexus-schedules) { padding-inline: 4px; }
+      & #availability-form .flex-row:has([data-testid="select-control"]) { gap: 4px; }
+      & #availability-form [data-testid="select-control"] > div:first-child { padding-inline: 4px; font-size: 13px; }
+    }
+    & main details { border-radius: 8px; padding: 12px 16px; }
+    & main details summary { color: var(--agenda-label); font-size: 14px; }
+    & main :is(h1,h2,h3) { font: 500 16px/24px var(--font-sans); }
+    @media (width >= 800px) {
+      & #availability-form > .flex-1 > .border-subtle { padding: 8px; }
+    }
+  }
+}
+.nexus-schedules a { min-height: 36px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--cal-border-emphasis); font-size: 14px; font-weight: 500; white-space: normal; }
+.nexus-schedules a:first-child { color: var(--agenda-accent); }
+.nexus-event-actions.nexus-event-actions {
+  flex-flow: row wrap;
+  justify-content: flex-start;
+  gap: 8px;
+  & > div:first-child { max-width: 250px; flex: 1 1 170px; }
+  & > div:first-child > div { min-height: 36px; margin-bottom: 0; border-radius: 6px; }
+  & :is(input, [data-testid="new-event-type"]) { min-height: 36px; font-size: 14px; border-radius: 6px; }
+}
+.nexus-event-catalog {
+  & > nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  & > nav a, & [data-testid="personal-calendar-groups"] :is(select, button) {
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid var(--cal-border-emphasis);
+    border-radius: 6px;
+    font: 400 14px/34px var(--font-sans);
+    height: 36px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--agenda-label);
+    background: var(--cal-bg);
+  }
+  & > nav a:is(:hover,[aria-current="page"]) { color: var(--agenda-accent); border-color: currentColor; }
+  & [data-testid="personal-calendar-groups"] label { min-width: 0; }
+  & .nexus-event-head { display: none; }
+  & .nexus-event-row { min-height: 62px; padding: 10px 12px; gap: 8px; }
+  & .nexus-event-row .relative.flex-1 { min-width: 0; padding-right: 4px; }
+  & .nexus-event-row :is([data-testid^="event-type-title-"], [data-testid^="event-type-slug-"]) {
+    display: block;
+    font: 500 14px/21px var(--font-sans);
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  & .nexus-event-row [data-testid^="event-type-slug-"] { font-size: 12px; line-height: 18px; font-weight: 400; }
+  @media (width < 640px) {
+    & .nexus-event-row [data-testid^="event-type-slug-"] { display: none; }
+  }
+  & .nexus-event-group { max-width: 128px; min-width: 0; }
+  & .nexus-event-group label { display: block; margin: 0; }
+  & .nexus-event-group select { max-width: 100%; font-size: 13px; }
+  @media (width >= 920px) {
+    & .nexus-event-head { display: flex; align-items: center; gap: 8px; padding: 0 12px; min-height: 38px; color: var(--agenda-label); background: var(--cal-bg-muted); font: 600 14px/20px var(--font-sans); border-bottom: 1px solid var(--cal-border); }
+    & .nexus-event-head > span:first-child { flex: 1; }
+    & .nexus-event-head > span:last-child, & .nexus-event-row > div:last-child { width: 205px; justify-content: flex-end; }
+    & .nexus-event-head > span:last-child { text-align: center; }
+    & .nexus-event-row dl { display: flex; gap: 8px; margin: 0; }
+    & .nexus-event-row dl > div, & .nexus-event-head > span:not(:first-child,:last-child) { width: 90px; }
+    & .nexus-event-row dl dt { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    & .nexus-event-group, & .nexus-event-head > span:nth-child(5):not(:last-child) { width: 128px; }
+    & .nexus-event-group label { font-size: 0; line-height: 0; }
+    & .nexus-event-group select { line-height: 20px; }
+  }
+  @media (width < 1024px) { & > nav { display: none; } }
+}
+.nexus-list-controls {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 8px;
+  & .nexus-list-heading { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-bottom: 14px; }
+  & h2 { font: 600 24px/32px var(--font-sans); color: var(--cal-text); }
+  & [data-testid="new-booking-button"] { margin-left: auto; border-radius: 8px; height: 36px; font-size: 14px; }
+  & [data-testid="booking-category"] { width: 160px; height: 40px; justify-content: space-between; }
+  & [data-testid="booking-status-tabs"] { border-bottom: 1px solid var(--cal-border); overflow-x: auto; }
+  & [data-testid="booking-status-tabs"] > * { background: transparent; border: 0; padding: 0; gap: 12px; }
+  & [data-testid="booking-status-tabs"] button { background: none; color: var(--cal-text-subtle); height: 40px; border: 0; border-radius: 0; padding: 0 4px; font: 600 14px/20px var(--font-sans); box-shadow: none; white-space: nowrap; }
+  & [data-testid="booking-status-tabs"] button:is([data-state="on"],[aria-pressed="true"]) { color: var(--agenda-accent); border-bottom: 2px solid; }
+  & [data-testid="booking-list-toolbar"] > :is(button,select) { min-height: 30px; border-radius: 16px; font-size: 14px; }
+  & [role="search"] { height: 40px; max-width: 235px; border-radius: 8px; }
+  @media (width < 640px) {
+    & .nexus-list-heading { gap: 8px; margin-bottom: 0; }
+    & h2 { width: 100%; font-size: 20px; }
+    & [data-testid="booking-category"] { width: 115px; }
+    & [data-testid="new-booking-button"] { padding-inline: 8px; font-size: 13px; }
+  }
+}
+.nexus-filter-drawer {
+  font: 400 14px/21px var(--font-sans);
+  & header { align-items: flex-start; gap: 12px; padding: 16px 24px; min-height: 82px; }
+  & header h2 { font-size: 20px; line-height: 28px; }
+  & > div { padding: 24px; }
+  & > div > div { background: var(--cal-bg-muted); padding: 8px; }
+  & :is(input,select) { min-height: 40px; border-radius: 8px; font-size: 14px; }
+  & footer { gap: 16px; padding: 16px 24px; }
+  & footer button { height: 40px; min-width: 72px; font-size: 14px; }
+}

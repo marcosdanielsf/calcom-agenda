@@ -5,6 +5,7 @@ import type { ActiveFilters, FilterValue, TextFilterOperator } from "@calcom/fea
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 import { Button } from "@calcom/ui/components/button";
+import { ListFilterIcon, XIcon } from "@coss/ui/icons";
 import { useEffect, useRef, useState } from "react";
 import { useBookingFilterOptions } from "~/bookings/hooks/useBookingFilterOptions";
 import { useEventTypes } from "~/bookings/hooks/useEventTypes";
@@ -144,11 +145,15 @@ export function BookingAdvancedFilters({
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}>
-      <section className="bg-default ml-auto flex h-full w-full max-w-[500px] flex-col shadow-xl">
+      <section className="nexus-filter-drawer bg-default ml-auto flex h-full w-full max-w-[500px] flex-col shadow-xl">
         <header className="border-subtle flex items-center justify-between border-b p-5">
-          <h2 className="text-emphasis text-lg font-semibold">{t("agenda_advanced_filters")}</h2>
+          <ListFilterIcon className="size-10 rounded-full bg-blue-50 p-2 text-blue-600" />
+          <div className="flex-1">
+            <h2 className="text-emphasis text-lg font-semibold">{t("agenda_advanced_filters")}</h2>
+            <p className="text-subtle text-sm">{t("agenda_filter_description")}</p>
+          </div>
           <button type="button" aria-label={t("close")} onClick={onClose}>
-            ✕
+            <XIcon className="size-5" />
           </button>
         </header>
         <div className="flex-1 space-y-3 overflow-y-auto p-5">

@@ -61,7 +61,7 @@ export function AvailabilityList({ availabilities }: AvailabilityListProps) {
   const shell = `shell=nexus&theme=${theme ?? "light"}`;
   return (
     <>
-      <nav aria-label={t("availability")} className="mb-4 flex flex-wrap items-center gap-2">
+      <nav aria-label={t("availability")} className="nexus-schedules mb-4 flex flex-wrap items-center gap-2">
         {hasSchedules && (
           <Button
             href={`/availability?${shell}${showSchedules ? "" : "&view=schedules"}`}

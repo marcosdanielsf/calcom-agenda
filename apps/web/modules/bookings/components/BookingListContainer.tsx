@@ -270,9 +270,26 @@ function BookingListInner({
 
   const isEmpty = !data?.bookings || data.bookings.length === 0;
 
+  const newBooking = (
+    <Button
+      color="primary"
+      StartIcon="plus"
+      className="shrink-0"
+      data-testid="new-booking-button"
+      onClick={openAppointment ?? (() => setNewBookingStart(nextSlotFrom(new Date())))}>
+      {t(nexus ? "agenda_list_new" : "agenda_new_booking")}
+    </Button>
+  );
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={nexus ? "nexus-list-controls" : "flex flex-wrap items-center gap-2"}>
+        {nexus && (
+          <div className="nexus-list-heading">
+            <h2>{t("agenda_list_title")}</h2>
+            <NexusCategoryPicker />
+            {newBooking}
+          </div>
+        )}
         {/* Desktop: full width on first row, Mobile: full width on first row with horizontal scroll */}
         <div className="w-full md:w-auto">
           <div data-testid="booking-status-tabs" className="overflow-x-auto md:overflow-visible">
@@ -298,7 +315,6 @@ function BookingListInner({
         <div
           data-testid="booking-list-toolbar"
           className="-mx-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {nexus && <NexusCategoryPicker />}
           {nexus && (
             <Button
               color="secondary"
@@ -341,7 +357,7 @@ function BookingListInner({
               type="search"
               maxLength={100}
               aria-label={t("title")}
-              placeholder={t("title")}
+              placeholder={t(nexus ? "agenda_search_title" : "title")}
               className="min-w-0 flex-1 bg-transparent text-sm"
               value={search}
               onChange={(event) => {
@@ -366,14 +382,7 @@ function BookingListInner({
 
           <DataTableSegment.Select placeholder={nexus ? t("agenda_smart_lists") : undefined} />
           <DataTableSegment.SaveButton />
-          <Button
-            color="primary"
-            StartIcon="plus"
-            className="shrink-0"
-            data-testid="new-booking-button"
-            onClick={openAppointment ?? (() => setNewBookingStart(nextSlotFrom(new Date())))}>
-            {t("agenda_new_booking")}
-          </Button>
+          {!nexus && newBooking}
           {/* <BookingsCsvDownload status={status} /> */}
           {/* No celular a barra rola: Lista/Calendário vem primeiro para não ficar escondido no fim */}
           {bookingsV3Enabled && (
