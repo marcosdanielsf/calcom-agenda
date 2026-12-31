@@ -2,8 +2,10 @@
 // O catalogo (preco, foto, categoria) e do Nexus; aqui ficam so o que a reserva precisa:
 // titulo, duracao, descricao, visibilidade e ordem. Plano no repo do Nexus:
 // docs/plans/2026-10-08-1645-agenda-servicos-v2-catalogo-nexus-horario-motor.md.
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import process from "node:process";
 import { MAX_SERVICE_BUFFER_MINUTES } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
+import { MAX_EVENT_DURATION_MINUTES, MIN_EVENT_DURATION_MINUTES } from "@calcom/lib/constants";
 import slugify from "@calcom/lib/slugify";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
@@ -119,6 +121,95 @@ export const nexusEventTypeInputSchema = z
   );
 
 export type NexusEventTypeInput = z.infer<typeof nexusEventTypeInputSchema>;
+
+const plainDraftText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .refine((text) => !/[<>]|https?:\/\/|www\.|\]\s*\(/i.test(text));
+const draftSchema = z
+  .object({
+    title: plainDraftText(100).refine(
+      (text) => new RegExp("[\\p{L}\\p{N}]", "u").test(text) && !/[\r\n]/.test(text)
+    ),
+    length: z.number().int().min(MIN_EVENT_DURATION_MINUTES).max(MAX_EVENT_DURATION_MINUTES),
+    description: plainDraftText(500),
+  })
+  .strict();
+
+export async function requestCalendarDraft(userId: number, input: string) {
+  const request = z.string().trim().min(1).max(600).safeParse(input);
+  const invalid = { error: "agenda_ai_invalid" } as const;
+  const unavailable = { error: "agenda_ai_error" } as const;
+  const reopen = { error: "agenda_ai_session" } as const;
+  if (!request.success) return invalid;
+  try {
+    const base = new URL(process.env.NEXUS_AGENDA_MOTOR_WEBHOOK_URL?.trim() ?? "");
+    const local = process.env.NODE_ENV !== "production" && base.hostname === "127.0.0.1";
+    if ((!local && base.protocol !== "https:") || base.username || base.password || base.search || base.hash)
+      return unavailable;
+    const hooks = await prisma.webhook.findMany({
+      where: {
+        userId,
+        eventTypeId: null,
+        teamId: null,
+        appId: null,
+        platform: false,
+        platformOAuthClientId: null,
+        payloadTemplate: null,
+        active: true,
+        subscriberUrl: { startsWith: `${base.href}?` },
+      },
+      select: { subscriberUrl: true, secret: true },
+      take: 2,
+    });
+    if (hooks.length !== 1) return reopen;
+    const stored = new URL(hooks[0].subscriberUrl);
+    const tenantId = stored.searchParams.get("tenant");
+    const workspaceKey = stored.searchParams.get("workspace");
+    if (
+      !tenantId ||
+      !z.string().uuid().safeParse(tenantId).success ||
+      !workspaceKey ||
+      workspaceKey.length > 100
+    )
+      return reopen;
+    // A user-editable subscription cannot authorize a different account.
+    const expected = webhookFor({ tenantId, workspaceKey });
+    if (expected.subscriberUrl !== stored.href || expected.secret !== hooks[0].secret) return reopen;
+    const endpoint = new URL("/api/nexus/agenda/motor/calendario/rascunho", base.origin);
+    endpoint.search = stored.search;
+    const body = JSON.stringify({ request: request.data, expiresAt: Math.floor(Date.now() / 1000) + 30 });
+    const signature = createHmac("sha256", expected.secret)
+      .update(`agenda-calendar-draft:v1:${body}`)
+      .digest("hex");
+    const response = await fetch(endpoint, {
+      method: "POST",
+      body,
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(25000),
+      headers: { "Content-Type": "application/json", "x-cal-signature-256": signature },
+    });
+    if (response.status === 412) return { error: "agenda_ai_key" } as const;
+    if (response.status === 429) return { error: "agenda_ai_limit" } as const;
+    if (response.status === 401 || response.status === 400) return reopen;
+    const result: unknown = await response.json().catch(() => null);
+    if (!response.ok)
+      return response.status === 502 &&
+        z.object({ error: z.literal("draft_invalid") }).safeParse(result).success
+        ? invalid
+        : unavailable;
+    const draft = draftSchema.safeParse(result);
+    if (!draft.success) return invalid;
+    const slug = slugify(draft.data.title);
+    if (!slug) return invalid;
+    return { draft: { ...draft.data, slug } };
+  } catch {
+    return unavailable;
+  }
+}
 
 /** Escopo da conta quando o corpo traz os dois campos; null para corpo antigo. */
 export function eventTypeScopeOf(

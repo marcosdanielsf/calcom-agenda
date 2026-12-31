@@ -1,8 +1,8 @@
 import { Dialog } from "@calcom/features/components/controlled-dialog";
 import CreateEventTypeForm from "@calcom/features/eventtypes/components/CreateEventTypeForm";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
-import { MAX_EVENT_DURATION_MINUTES, MAX_SEATS_PER_TIME_SLOT, MIN_EVENT_DURATION_MINUTES } from "@calcom/lib/constants";
-import slugify from "@calcom/lib/slugify";
+import { MAX_SEATS_PER_TIME_SLOT } from "@calcom/lib/constants";
+import { suggestMeeting } from "@calcom/web/app/(use-page-wrapper)/(main-nav)/event-types/actions";
 import { useTypedQuery } from "@calcom/lib/hooks/useTypedQuery";
 import type { EventType } from "@calcom/prisma/client";
 import type { MembershipRole } from "@calcom/prisma/enums";
@@ -17,30 +17,6 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useCreateEventType } from "~/event-types/hooks/useCreateEventType";
-
-type LocalDraftModel = {
-  availability(): Promise<string>;
-  create(): Promise<{ prompt: (text: string) => Promise<string>; destroy: () => void }>;
-};
-
-async function suggestMeeting(request: string) {
-  const model = (window as Window & { LanguageModel?: LocalDraftModel }).LanguageModel;
-  if (!model || (await model.availability()) !== "available") throw new Error("unavailable");
-  const session = await model.create();
-  try {
-    const response = await session.prompt(
-      'Return JSON only, {"title":"short title in the request language","length":30}. ' +
-      "Use an integer duration in minutes. Do not include links or markup. Meeting request: " +
-      JSON.stringify(request)
-    );
-    return z.object({
-      title: z.string().trim().min(1).max(100).regex(/^[^<>\r\n]+$/),
-      length: z.number().int().min(MIN_EVENT_DURATION_MINUTES).max(MAX_EVENT_DURATION_MINUTES),
-    }).strict().parse(JSON.parse(response));
-  } finally {
-    session.destroy();
-  }
-}
 
 const WEBSITE_URL = process.env.NEXT_PUBLIC_WEBSITE_URL ?? "";
 
@@ -105,7 +81,8 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
   const ai = preset === "ai" && teamId == null;
   const [request, setRequest] = useState("");
   const [generating, setGenerating] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [draftVersion, setDraftVersion] = useState(0);
   const generation = useRef(0);
   const [capacity, setCapacity] = useState("2");
   const seats = Number(capacity);
@@ -143,7 +120,7 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
   const { form, createMutation, isManagedEventType } = useCreateEventType(onSuccessMutation, onErrorMutation);
   useEffect(() => {
     setRequest("");
-    setFailed(false);
+    setFailure(null);
     setGenerating(false);
     if (preset && ["personal", "manual", "class", "hostless", "ai"].includes(preset)) {
       setCapacity("2");
@@ -155,17 +132,20 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
   const generate = async () => {
     const run = ++generation.current;
     setGenerating(true);
-    setFailed(false);
+    setFailure(null);
     try {
-      const draft = await suggestMeeting(request.trim());
+      const result = await suggestMeeting(request.trim());
       if (generation.current !== run) return;
-      const slug = slugify(draft.title);
-      if (!slug) throw new Error("invalid_slug");
-      form.setValue("title", draft.title, { shouldValidate: true });
+      if (result.error) return setFailure(result.error);
+      const { title, slug, length, description } = result.draft;
+      form.setValue("title", title, { shouldValidate: true });
       form.setValue("slug", slug, { shouldValidate: true });
-      form.setValue("length", draft.length, { shouldValidate: true });
+      form.setValue("length", length, { shouldValidate: true });
+      form.setValue("description", description, { shouldValidate: true });
+      // The rich text editor reads the initial description only on mount.
+      setDraftVersion(run);
     } catch {
-      if (generation.current === run) setFailed(true);
+      if (generation.current === run) setFailure("agenda_ai_error");
     } finally {
       if (generation.current === run) setGenerating(false);
     }
@@ -190,12 +170,13 @@ export function CreateEventTypeDialog({ profileOptions }: { profileOptions: Prof
               loading={generating} onClick={generate}>
               {t("agenda_ai_generate")}
             </Button>
-            {failed && <p role="alert" className="text-error text-sm">{t("agenda_ai_error")}</p>}
+            {failure && <p role="alert" className="text-error text-sm">{t(failure)}</p>}
           </div>
         )}
         {teamId ? null : (
           <fieldset disabled={generating} className="min-w-0">
           <CreateEventTypeForm
+            key={draftVersion}
             urlPrefix={urlPrefix}
             isPending={createMutation.isPending || generating}
             form={form}

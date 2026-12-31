@@ -1,6 +1,7 @@
+import { createHmac } from "node:crypto";
 import { SchedulingType } from "@calcom/prisma/enums";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ensureNexusEventTypeWebhook, ensureNexusUserWebhook } from "./eventTypes";
+import { ensureNexusEventTypeWebhook, ensureNexusUserWebhook, requestCalendarDraft } from "./eventTypes";
 import {
   nexusTeamEventTypeInputSchema,
   prepareAttendanceWebhook,
@@ -77,7 +78,46 @@ describe("service collective calendar", () => {
     ]);
   });
 
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("signs a calendar draft for the authenticated user's scope and rejects malformed output", async () => {
+    vi.stubEnv("NEXUS_AGENDA_MOTOR_WEBHOOK_URL", "https://example.test/webhook");
+    const target = webhookFor(payload);
+    db.webhook.findMany.mockResolvedValue([target]);
+    const draft = { title: "Reunião", length: 45, description: "Conversa inicial" };
+    const send = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(draft));
+    vi.stubGlobal("fetch", send);
+    await expect(requestCalendarDraft(10, " Exemplo ")).resolves.toEqual({
+      draft: { ...draft, slug: "reuniao" },
+    });
+    expect(db.webhook.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ userId: 10, eventTypeId: null, active: true }),
+      })
+    );
+    const [url, options] = send.mock.calls[0];
+    expect(String(url)).toBe(
+      `https://example.test/api/nexus/agenda/motor/calendario/rascunho?tenant=${payload.tenantId}&workspace=${payload.workspaceKey}`
+    );
+    const body = String(options?.body);
+    expect(JSON.parse(body)).toEqual({ request: "Exemplo", expiresAt: expect.any(Number) });
+    expect(options?.headers).toMatchObject({
+      "x-cal-signature-256": createHmac("sha256", target.secret)
+        .update(`agenda-calendar-draft:v1:${body}`)
+        .digest("hex"),
+    });
+    for (const invalid of [{ length: 0 }, { title: "<script>" }, { description: "www.example.test" }]) {
+      send.mockResolvedValueOnce(Response.json({ ...draft, ...invalid }));
+      await expect(requestCalendarDraft(10, "Exemplo")).resolves.toEqual({ error: "agenda_ai_invalid" });
+    }
+    db.webhook.findMany.mockResolvedValue([{ ...target, secret: "other" }]);
+    await expect(requestCalendarDraft(10, "Exemplo")).resolves.toEqual({ error: "agenda_ai_session" });
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(db.eventType.create).not.toHaveBeenCalled();
+  });
 
   it("subscribes new user and event webhooks without reviving inactive ones", async () => {
     const target = webhookFor(payload);
