@@ -48,11 +48,13 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
 
   const session = await getServerSession({ req: context.req });
   let tz: string | null = null;
+  let verifiedSeatEmail: string | undefined;
   let userTimeFormat: number | null = null;
   let requiresLoginToUpdate = false;
   if (session) {
     const caller = await createRouterCaller(meRouter);
     const user = await caller.get();
+    if (user.emailVerified) verifiedSeatEmail = user.email;
     tz = user.timeZone;
     userTimeFormat = user.timeFormat;
   }
@@ -187,7 +189,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
   const canViewHiddenData = isLoggedInUserHost;
 
   if (seated) {
-    await handleSeatsEventTypeOnBooking(eventType, bookingInfo, seatReferenceUid, isLoggedInUserHost, session?.user?.email);
+    await handleSeatsEventTypeOnBooking(eventType, bookingInfo, seatReferenceUid, isLoggedInUserHost, verifiedSeatEmail);
     if (!isLoggedInUserHost) {
       previousBooking = null;
       requiresLoginToUpdate = !bookingInfo.seatsReferences.length;

@@ -282,6 +282,7 @@ export class BookingsController_2024_08_13 {
 
     const { bookings, pagination } = await this.bookingsService.getBookings(queryParams, {
       email: user.email,
+      emailVerified: user.emailVerified,
       id: user.id,
       isSystemAdmin: user.isSystemAdmin,
       orgId: profile?.organizationId ?? undefined,

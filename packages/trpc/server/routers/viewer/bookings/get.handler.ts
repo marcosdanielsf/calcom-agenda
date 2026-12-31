@@ -820,20 +820,25 @@ export async function getBookings({
   );
 
   const seated = plainBookings.filter((b) => b.seatsReferences.length || b.eventType?.seatsPerTimeSlot);
-  const ownSeats = seated.length ? await prisma.bookingSeat.findMany({
+  const account = seated.length ? await prisma.user.findUnique({
+    where: { id: user.id },
+    select: { email: true, emailVerified: true },
+  }) : null;
+  const viewer = account?.emailVerified ? { id: user.id, email: account.email } : { id: user.id };
+  const ownSeats = viewer.email ? await prisma.bookingSeat.findMany({
     where: {
       bookingId: { in: seated.map((b) => b.id) },
-      attendee: { email: { equals: user.email, mode: "insensitive" } },
+      attendee: { email: { equals: viewer.email, mode: "insensitive" } },
     },
     select: { bookingId: true, referenceUid: true, data: true, attendee: { select: { email: true } } },
   }) : [];
   const byBooking = new Map(ownSeats
-    .filter((seat) => seat.attendee.email.toLowerCase() === user.email.toLowerCase())
+    .filter((seat) => seat.attendee.email.toLowerCase() === viewer.email?.toLowerCase())
     .map((seat) => [seat.bookingId, seat]));
 
   const bookings = await Promise.all(
     plainBookings.map(async (booking) => {
-      const access = seatVisibility(booking.user?.id, user, !!booking.eventType && managedEvents.has(booking.eventType.id),
+      const access = seatVisibility(booking.user?.id, viewer, !!booking.eventType && managedEvents.has(booking.eventType.id),
         booking.eventType?.seatsShowAttendees);
       const limited = !!(booking.seatsReferences.length || booking.eventType?.seatsPerTimeSlot) && !access.canManage;
       if (limited) {

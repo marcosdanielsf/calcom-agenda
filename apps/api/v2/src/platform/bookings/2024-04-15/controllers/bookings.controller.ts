@@ -189,7 +189,7 @@ export class BookingsController_2024_04_15 {
           bookingInfo,
           undefined,
           false,
-          user?.email
+          user?.emailVerified ? user.email : undefined
         );
         if (!event?.seatsShowAttendees && !bookingInfo.seatsReferences.length) {
           throw new NotFoundException(`Booking with UID=${bookingUid} does not exist.`);
