@@ -48,6 +48,8 @@ export const handleNewRecurringBooking = async function (
     areCalendarEventsEnabled: input.areCalendarEventsEnabled,
     isOwnerBooking: input.isOwnerBooking,
     expectedOrganizer: input.expectedOrganizer,
+    seriesRecurrence: input.seriesRecurrence,
+    seriesNotify: input.seriesNotify,
   };
 
   if (isRoundRobin) {

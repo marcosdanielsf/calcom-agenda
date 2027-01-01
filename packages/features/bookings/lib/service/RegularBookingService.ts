@@ -511,6 +511,8 @@ async function handler(
     internalServiceCollective,
     publicCollectiveBookingLink,
     expectedOrganizer,
+    seriesRecurrence,
+    seriesNotify = false,
     allowCustomLength = false,
     customTitle,
     forceUnconfirmed = false,
@@ -743,7 +745,7 @@ async function handler(
     (skipAvailabilityCheck ||
       requiresNexusPayment ||
       paymentAppData.price > 0 ||
-      !eventType.recurringEvent ||
+      (!eventType.recurringEvent && !seriesRecurrence) ||
       (!expectedOrganizer &&
         (eventType.userId !== userId || !!eventType.teamId || !!eventType.schedulingType)) ||
       !!eventType.metadata?.nexusServiceId)
@@ -1052,6 +1054,8 @@ async function handler(
         ? eventTypeWithUsers.users.filter((user: IsFixedAwareUserWithCredentials) => user.isFixed)
         : [];
 
+      // A série interna confere todas as datas antes da primeira gravação e devolve as indisponíveis.
+      const seriesConflicts: string[] = [];
       for (
         let i = 0;
         i < input.bookingData.allRecurringDates.length &&
@@ -1106,11 +1110,19 @@ async function handler(
               (error.message === ErrorCode.NoAvailableUsersFound ||
                 error.message === ErrorCode.BookingNotAllowedByRestrictionSchedule)
             ) {
-              throw new HttpError({ statusCode: 409, message: "agenda_new_booking_recurrence_conflict" });
+              seriesConflicts.push(start);
+              continue;
             }
             throw error;
           }
         }
+      }
+      if (seriesConflicts.length) {
+        throw new HttpError({
+          statusCode: 409,
+          message: "agenda_new_booking_recurrence_conflict",
+          data: { conflicts: seriesConflicts },
+        });
       }
     }
 
@@ -1558,9 +1570,10 @@ async function handler(
     };
 
   // Only attach recurring config when this booking belongs to a recurring series.
+  const recurringConfig = seriesRecurrence ?? eventType.recurringEvent;
   const computedRecurringEvent =
-    reqBody.recurringEventId && eventType.recurringEvent
-      ? { ...eventType.recurringEvent, count: recurringCount ?? eventType.recurringEvent.count }
+    reqBody.recurringEventId && recurringConfig
+      ? { ...recurringConfig, count: recurringCount ?? recurringConfig.count }
       : undefined;
 
   const { teamMembers, teamDestinationCalendars } = await computeTeamData({
@@ -1985,7 +1998,70 @@ async function handler(
 
       // A partial series must not invite participants or create a recurring event in another calendar.
       if (isInternalSeries) {
+        // Só a última ocorrência avisa: nesse ponto a série inteira está gravada. Repetir o pedido
+        // apenas relê a série, então o aviso não sai duas vezes.
+        const dates = input.bookingData.allRecurringDates;
+        const index = rawBookingData.currentRecurringIndex;
+        let seriesNotified = false;
+        // Link de videochamada não é gerado na série interna; melhor não avisar do que avisar sem link.
+        if (
+          seriesNotify &&
+          isConfirmedByDefault &&
+          !isDryRun &&
+          dates &&
+          index === dates.length - 1 &&
+          !evt.location?.startsWith("integrations:")
+        ) {
+          const firstUid = translator.fromUUID(
+            uuidv5(`agenda-grid:${reqBody.recurringEventId}:0`, uuidv5.URL)
+          );
+          const timeZone = evt.attendees[0].timeZone;
+          const format = new Intl.DateTimeFormat(evt.attendees[0].language.locale, {
+            weekday: "short",
+            day: "2-digit",
+            month: "2-digit",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            timeZone,
+          });
+          const list = dates.map(({ start }) => format.format(new Date(start))).join("; ");
+          const seriesNotes = [
+            `${evt.attendees[0].language.translate("agenda_series_dates")}: ${list}`,
+            additionalNotes,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+          // O convite anexo calcula em UTC: regra por dia da semana só entra se o dia for o mesmo lá.
+          const first = dayjs(dates[0].start);
+          const safeRule = !seriesRecurrence?.byweekday || first.tz(timeZone).day() === first.utc().day();
+          try {
+            await emailsAndSmsHandler.send({
+              action: BookingActionMap.confirmed,
+              data: {
+                eventType: { metadata: eventType.metadata, schedulingType: eventType.schedulingType },
+                eventNameObject,
+                evt: {
+                  ...evt,
+                  uid: firstUid,
+                  iCalUID: undefined,
+                  startTime: dayjs(dates[0].start).utc().format(),
+                  endTime: dayjs(dates[0].end).utc().format(),
+                  recurringEvent: safeRule ? evt.recurringEvent : undefined,
+                  additionalNotes: seriesNotes,
+                },
+                additionalInformation: {},
+                additionalNotes: seriesNotes,
+                customInputs,
+              },
+            });
+            seriesNotified = true;
+          } catch (error) {
+            tracingLogger.error("Series notification failed", safeStringify({ error: String(error) }));
+          }
+        }
         return {
+          seriesNotified,
           ...booking,
           user: { ...booking.user, email: null },
           paymentRequired: false,

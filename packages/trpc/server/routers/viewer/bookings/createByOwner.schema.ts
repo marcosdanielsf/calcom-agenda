@@ -1,5 +1,6 @@
 // Criado: 2026-10-13 22:3x BRT. Reserva criada pelo dono da agenda a partir da grade (clique na célula vazia).
 import { timeZoneSchema } from "@calcom/lib/dayjs/timeZone.schema";
+import { GRID_SERIES_FREQUENCIES } from "@calcom/lib/parse-dates";
 import { z } from "zod";
 
 export const ZCreateByOwnerInputSchema = z
@@ -26,6 +27,8 @@ export const ZCreateByOwnerInputSchema = z
         count: z.number().int().min(2).max(30),
         requestId: z.string().uuid(),
         reconcileOnly: z.boolean().optional(),
+        /** Ausente = frequência configurada no tipo de agendamento. */
+        frequency: z.enum(GRID_SERIES_FREQUENCIES).optional(),
       })
       .optional(),
   })

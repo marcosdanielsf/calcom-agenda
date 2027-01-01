@@ -18,7 +18,7 @@ import { ErrorCode } from "@calcom/lib/errorCodes";
 import { HttpError } from "@calcom/lib/http-error";
 import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import { usesNexusBooking } from "@calcom/lib/nexus-booking/server";
-import { buildGridBookingSeries } from "@calcom/lib/parse-dates";
+import { buildGridBookingSeries, gridSeriesRule } from "@calcom/lib/parse-dates";
 import { prisma } from "@calcom/prisma";
 import { CreationSource, SchedulingType } from "@calcom/prisma/enums";
 import { withBookingSeriesLock } from "@calcom/prisma/withBookingSeriesLock";
@@ -43,7 +43,11 @@ type OwnerBookingResult = {
   id: number | null;
   count?: number;
   seriesId?: string;
-  seriesState?: "complete" | "partial" | "unverified";
+  seriesState?: "complete" | "partial" | "unverified" | "conflict";
+  /** Inícios indisponíveis: nada foi gravado. */
+  conflicts?: string[];
+  /** Falso = série criada, mas o aviso pedido ao contato não saiu. */
+  notified?: boolean;
 };
 
 export async function createByOwnerHandler({
@@ -122,7 +126,7 @@ export async function createByOwnerHandler({
 
   const hostname = ctx.req?.headers?.host ?? "";
   if (input.recurrence) {
-    const { count, requestId, reconcileOnly } = input.recurrence;
+    const { count, requestId, reconcileOnly, frequency } = input.recurrence;
     const recurringEventId = uuidv5(`agenda-grid:${ctx.user.id}:${eventType.id}:${requestId}`, uuidv5.URL);
     const readSeries = async () => {
       const rows = await prisma.booking.findMany({
@@ -147,21 +151,26 @@ export async function createByOwnerHandler({
     };
     // The same request can arrive from two tabs with different selected hosts.
     // Hold a per-series lock until the final read, without queueing two writers.
-    return withBookingSeriesLock(recurringEventId, async (acquired) => {
+    return withBookingSeriesLock<OwnerBookingResult>(recurringEventId, async (acquired) => {
       if (!acquired) {
         throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_recurrence_unverified" });
       }
       const existing = await readSeries();
       if (existing.count || reconcileOnly) return existing;
-      const recurrence = parseRecurringEvent(eventType.recurringEvent);
+      const typeRecurrence = parseRecurringEvent(eventType.recurringEvent);
       const seriesTimeZone = host?.timeZone ?? eventType.owner?.timeZone;
+      const maxCount = typeRecurrence?.count ?? (frequency ? 30 : 0);
+      const recurrence =
+        frequency && seriesTimeZone
+          ? gridSeriesRule(frequency, input.start, seriesTimeZone, count)
+          : typeRecurrence;
       if (
         (!expectedOrganizer && eventType.schedulingType) ||
         clinicalOwnerId ||
         eventType.seatsPerTimeSlot ||
         !recurrence ||
         !seriesTimeZone ||
-        count > recurrence.count
+        count > maxCount
       ) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
@@ -181,8 +190,10 @@ export async function createByOwnerHandler({
       const { getRecurringBookingService } = await import(
         "@calcom/features/bookings/di/RecurringBookingService.container"
       );
+      const notify = input.notifyAttendee !== false;
+      let notified = false;
       try {
-        await getRecurringBookingService().createBooking({
+        const created = await getRecurringBookingService().createBooking({
           bookingData: dates.map((date) => ({
             ...bookingData,
             ...date,
@@ -195,13 +206,27 @@ export async function createByOwnerHandler({
             isOwnerBooking: !expectedOrganizer,
             expectedOrganizer,
             noEmail: true,
+            ...(frequency ? { seriesRecurrence: recurrence } : {}),
+            ...(notify ? { seriesNotify: true } : {}),
           },
           creationSource: CreationSource.WEBAPP,
         });
+        const last = created?.[created.length - 1];
+        notified = !!last && "seriesNotified" in last && last.seriesNotified === true;
       } catch (cause) {
         const recovered = await readSeries();
         if (recovered.count) return recovered;
         if (cause instanceof HttpError) {
+          const conflicts = cause.data?.conflicts;
+          if (Array.isArray(conflicts)) {
+            return {
+              uid: null,
+              id: null,
+              count: 0,
+              seriesState: "conflict",
+              conflicts: conflicts.map(String),
+            };
+          }
           if (
             cause.message === "agenda_new_booking_recurrence_conflict" ||
             cause.message === "agenda_new_booking_host_unavailable"
@@ -221,7 +246,7 @@ export async function createByOwnerHandler({
           cause,
         });
       }
-      return readSeries();
+      return { ...(await readSeries()), ...(notify ? { notified } : {}) };
     });
   }
 
