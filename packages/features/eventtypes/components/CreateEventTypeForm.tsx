@@ -25,6 +25,7 @@ export default function CreateEventTypeForm({
   pageSlug,
   isPending,
   urlPrefix,
+  additionalFields,
   SubmitButton,
 }: {
   form: UseFormReturn<CreateEventTypeFormValues>;
@@ -33,6 +34,7 @@ export default function CreateEventTypeForm({
   pageSlug?: string;
   isPending: boolean;
   urlPrefix?: string;
+  additionalFields?: ReactNode;
   SubmitButton: (isPending: boolean) => ReactNode;
 }) {
   const isPlatform = useIsPlatform();
@@ -151,6 +153,7 @@ export default function CreateEventTypeForm({
             />
           </div>
         </>
+        {additionalFields}
       </div>
       {SubmitButton(isPending)}
     </Form>

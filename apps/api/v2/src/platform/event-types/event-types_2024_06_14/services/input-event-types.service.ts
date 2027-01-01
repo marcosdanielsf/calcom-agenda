@@ -1,6 +1,10 @@
 import { slugifyLenient } from "@calcom/platform-libraries";
 import type { CredentialDataWithTeamName } from "@calcom/platform-libraries/app-store";
-import { getApps, getUsersCredentialsIncludeServiceAccountKey } from "@calcom/platform-libraries/app-store";
+import {
+  getApps,
+  getUsersCredentialsIncludeServiceAccountKey,
+  seatAllowedLocations,
+} from "@calcom/platform-libraries/app-store";
 import {
   EventTypeMetaDataSchema,
   EventTypeMetadata,
@@ -448,7 +452,8 @@ export class InputEventTypesService_2024_06_14 {
       requiresConfirmationDb = eventTypeDb?.requiresConfirmation ?? false;
     }
 
-    const seatsPerTimeSlotFinal = seatsPerTimeSlot ? seatsPerTimeSlot : seatsPerTimeSlotDb;
+    // null means the request turns seats off; only an absent field falls back to the stored value.
+    const seatsPerTimeSlotFinal = seatsPerTimeSlot !== undefined ? seatsPerTimeSlot : seatsPerTimeSlotDb;
     const seatsEnabledFinal = !!seatsPerTimeSlotFinal && seatsPerTimeSlotFinal > 0;
 
     const locationsFinal = locations !== undefined ? locations : locationsDb;
@@ -458,6 +463,17 @@ export class InputEventTypesService_2024_06_14 {
     this.validateSeatsRequiresConfirmationFalseRule(seatsEnabledFinal, requiresConfirmationFinal);
     this.validateMultipleLocationsSeatsDisabledRule(locationsFinal, seatsEnabledFinal);
     this.validateRequiresConfirmationSeatsDisabledRule(requiresConfirmationFinal, seatsEnabledFinal);
+
+    // Old classes keep what they have until seats or locations are saved again.
+    if (
+      seatsEnabledFinal &&
+      (seatsPerTimeSlot !== undefined || locations !== undefined) &&
+      seatAllowedLocations(locationsFinal).length !== locationsFinal.length
+    ) {
+      throw new BadRequestException(
+        "Locations Validation failed: Seats are enabled, so only locations set by the host are allowed."
+      );
+    }
 
     if (eventName) {
       await this.validateCustomEventNameInput(eventName);

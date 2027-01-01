@@ -256,6 +256,7 @@
   "seat_options_doesnt_support_confirmation": "La opción de plazas no admite el requisito de confirmación",
   "multilocation_doesnt_support_seats": "Múltiples ubicaciones no soportan la opción de asientos",
   "no_show_fee_doesnt_support_seats": "La tarifa por no presentarse no soporta la opción de asientos",
+  "seats_location_set_by_host_only": "En grupos, solo tú defines el lugar, para que los datos de un participante no lleguen a los demás.",
   "seats_option_doesnt_support_multi_location": "La opción de asientos no soporta múltiples ubicaciones",
   "team_upgrade_seats_details": "De los {{memberCount}} miembros de su equipo, no se han pagado {{unpaidCount}} licencia(s). A {{seatPrice}} $/m por licencia, el coste total estimado de su membresía es de {{totalCost}} $/mes.",
   "team_upgrade_banner_description": "Gracias por probar nuestro nuevo plan de equipo. Notamos que su equipo \"{{teamName}}\" necesita actualizarse.",

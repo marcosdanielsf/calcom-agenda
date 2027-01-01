@@ -85,12 +85,13 @@ import type { BookingRepository } from "../../repositories/BookingRepository";
 import { BookingActionMap, type BookingActionType, BookingEmailSmsHandler } from "../BookingEmailSmsHandler";
 import { getAllCredentialsIncludeServiceAccountKey } from "../getAllCredentialsForUsersOnEvent/getAllCredentials";
 import { refreshCredentials } from "../getAllCredentialsForUsersOnEvent/refreshCredentials";
+import { legacyLocationSeats, sharedSeatFields } from "../get-booking";
 import getBookingDataSchema from "../getBookingDataSchema";
 import type { LuckyUserService } from "../getLuckyUser";
 import { checkActiveBookingsLimitForBooker } from "../handleNewBooking/checkActiveBookingsLimitForBooker";
 import { checkIfBookerEmailIsBlocked } from "../handleNewBooking/checkIfBookerEmailIsBlocked";
 import type { Booking } from "../handleNewBooking/createBooking";
-import { createBooking } from "../handleNewBooking/createBooking";
+import { createBooking, SeatGroupAlreadyCreated } from "../handleNewBooking/createBooking";
 import { customEventName } from "../handleNewBooking/customEventName";
 import { ensureAvailableUsers } from "../handleNewBooking/ensureAvailableUsers";
 import { getBookingData } from "../handleNewBooking/getBookingData";
@@ -111,6 +112,7 @@ import { validateBookingTimeIsNotOutOfBounds } from "../handleNewBooking/validat
 import { validateEventLength } from "../handleNewBooking/validateEventLength";
 import handleSeats from "../handleSeats/handleSeats";
 import type { IBookingService } from "../interfaces/IBookingService";
+import { revalidateServiceCollectiveForWrite } from "../nexusServiceCollective";
 import type { BookingEventHandlerService } from "../onBookingEvents/BookingEventHandlerService";
 import type { BookingRescheduledPayload } from "../onBookingEvents/types";
 import { isWithinMinimumRescheduleNotice } from "../reschedule/isWithinMinimumRescheduleNotice";
@@ -498,7 +500,7 @@ async function handler(
     platformCancelUrl,
     platformBookingUrl,
     platformRescheduleUrl,
-    platformBookingLocation,
+    platformBookingLocation: requestedPlatformLocation,
     hostname,
     forcedSlug,
     areCalendarEventsEnabled = true,
@@ -506,10 +508,15 @@ async function handler(
     skipEventLimitsCheck = false,
     skipCalendarSyncTaskCreation = false,
     isOwnerBooking = false,
+    internalServiceCollective,
+    publicCollectiveBookingLink,
+    expectedOrganizer,
     allowCustomLength = false,
     customTitle,
+    forceUnconfirmed = false,
     traceContext: passedTraceContext,
   } = input;
+  const isInternalSeries = (isOwnerBooking || !!expectedOrganizer) && !!rawBookingData.recurringEventId;
   let bookingEmailsAndSmsTaskerAction: BookingActionType = BookingActionMap.requested;
 
   const traceContext = passedTraceContext
@@ -527,6 +534,9 @@ async function handler(
   const eventType = await getEventType({
     eventTypeId: rawBookingData.eventTypeId,
     eventTypeSlug: rawBookingData.eventTypeSlug,
+    internalServiceCollective: !skipAvailabilityCheck && !skipEventLimitsCheck && !isOwnerBooking &&
+      !allowCustomLength && !rawBookingData.rescheduleUid && !rawBookingData.recurringEventId
+      ? internalServiceCollective : undefined,
   });
 
   // Early validation: Check reschedule restrictions if rescheduling
@@ -540,6 +550,9 @@ async function handler(
         }
       : null,
   });
+
+  // On reschedule this carries the stored booking location, which old classes may have copied from a participant.
+  const platformBookingLocation = eventType.seatsPerTimeSlot ? undefined : requestedPlatformLocation;
 
   const bookingDataSchema = bookingDataSchemaGetter({
     view: rawBookingData.rescheduleUid ? "reschedule" : "booking",
@@ -665,6 +678,34 @@ async function handler(
     ? await getOriginalRescheduledBooking(rescheduleUid, !!eventType.seatsPerTimeSlot)
     : null;
 
+  // A class transfer requires a seat link, never just the group link.
+  const sourceCalendar = originalRescheduledBooking?.eventType;
+  const sourceMetadata = sourceCalendar?.metadata;
+  const fromClass = sourceMetadata && typeof sourceMetadata === "object" &&
+    !Array.isArray(sourceMetadata) && sourceMetadata.nexusClass === true;
+  const toClass = eventType.metadata && "nexusClass" in eventType.metadata && eventType.metadata.nexusClass === true;
+  const classMove: Parameters<typeof handleSeats>[0]["classMove"] =
+    fromClass && toClass && bookingSeat && sourceCalendar?.id === eventType.id &&
+    sourceCalendar.seatsPerTimeSlot && eventType.seatsPerTimeSlot &&
+    bookingSeat.attendee.email.toLowerCase() === bookerEmail.toLowerCase()
+      ? {
+          referenceUid: bookingSeat.referenceUid,
+          sourceId: bookingSeat.bookingId,
+          attendeeId: bookingSeat.attendeeId,
+          eventTypeId: sourceCalendar.id,
+          email: bookerEmail,
+          startTime: new Date(reqBody.start),
+          endTime: new Date(reqBody.end),
+        }
+      : undefined;
+  if (rescheduleUid && (
+    ((fromClass || toClass) && !classMove) ||
+    (eventType.seatsPerTimeSlot && eventType.disableRescheduling) ||
+    (sourceCalendar?.seatsPerTimeSlot && sourceCalendar.disableRescheduling)
+  )) {
+    throw new HttpError({ statusCode: 403, message: "rescheduling_is_disabled" });
+  }
+
   const paymentAppData = getPaymentAppData({
     ...eventType,
     metadata: eventTypeMetaDataSchemaWithTypedApps.parse(eventType.metadata),
@@ -679,8 +720,39 @@ async function handler(
     bookerEmail,
   });
   const { userReschedulingIsOwner } = confirmationFlags;
+  if (
+    expectedOrganizer &&
+    (skipAvailabilityCheck ||
+      eventType.teamId !== expectedOrganizer.teamId ||
+      eventType.schedulingType !== SchedulingType.ROUND_ROBIN ||
+      eventType.assignAllTeamMembers ||
+      eventType.assignRRMembersUsingSegment ||
+      eventType.seatsPerTimeSlot ||
+      eventType.hosts.some((host) => host.isFixed || host.groupId) ||
+      !eventType.hosts.some((host) => host.user.id === expectedOrganizer.id))
+  ) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+  }
   // Atualizado: 2026-12-06 05:59 BRT. Pix do Nexus segura inclusive criação/remarcação pelo dono.
   const requiresNexusPayment = eventType.metadata?.requiresBookingPayment === true;
+  if (internalServiceCollective && (requiresNexusPayment || paymentAppData.price > 0)) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_collective_stale" });
+  }
+  if (
+    isInternalSeries &&
+    (skipAvailabilityCheck ||
+      requiresNexusPayment ||
+      paymentAppData.price > 0 ||
+      !eventType.recurringEvent ||
+      (!expectedOrganizer &&
+        (eventType.userId !== userId || !!eventType.teamId || !!eventType.schedulingType)) ||
+      !!eventType.metadata?.nexusServiceId)
+  ) {
+    throw new HttpError({ statusCode: 400, message: "agenda_new_booking_recurrence_unavailable" });
+  }
+  if (forceUnconfirmed && (requiresNexusPayment || paymentAppData.price > 0)) {
+    throw new HttpError({ statusCode: 400, message: "unconfirmed_paid_booking_unsupported" });
+  }
   const requestMetadata =
     reqBody.metadata && typeof reqBody.metadata === "object" && !Array.isArray(reqBody.metadata)
       ? { ...reqBody.metadata }
@@ -695,26 +767,57 @@ async function handler(
   delete requestMetadata.nexusPaymentConfirmationState;
   delete requestMetadata.nexusPaymentConfirmationStartedAt;
   delete requestMetadata.nexusPaymentUnplacedReason;
+  delete requestMetadata.nexusRequestedByOperator;
+  delete requestMetadata.nexusProcessing;
+  if (eventType.seatsPerTimeSlot) {
+    delete requestMetadata.nexusSeatLocationSource;
+    delete requestMetadata.nexusSeatReasonSource;
+  }
+  delete requestMetadata.nexusCollectiveRoster;
+  delete requestMetadata.nexusPublicCollectiveRequest;
+  delete requestMetadata.nexusPublicCollectivePage;
+  delete requestMetadata.nexusPublicCollectiveOwner;
+  delete requestMetadata.nexusPublicCollectiveService;
+  delete requestMetadata.nexusPublicCollectiveScope;
+  if (forceUnconfirmed) requestMetadata.nexusRequestedByOperator = "true";
   // Marca de horario personalizado: so vale quando vem do servidor do Nexus, nunca do corpo de uma reserva publica.
   if (!allowCustomLength) delete requestMetadata.nexusCustomEnd;
   reqBody.metadata = requestMetadata;
-  const persistedBookingMetadata: Prisma.InputJsonObject = requiresNexusPayment
-    ? {
-        ...requestMetadata,
-        requiresBookingPayment: true,
-        nexusPaymentHoldCreatedAt: new Date().toISOString(),
-        nexusPaymentServiceId:
-          typeof eventType.metadata?.nexusServiceId === "string" ? eventType.metadata.nexusServiceId : "",
-      }
-    : requestMetadata;
+  const persistedBookingMetadata: Prisma.InputJsonObject = {
+    ...requestMetadata,
+    ...(internalServiceCollective
+      ? { nexusCollectiveRoster: [...internalServiceCollective.hostIds].sort((a, b) => a - b).join(",") }
+      : {}),
+    ...(eventType.metadata?.nexusServiceId &&
+    eventType.metadata.nexusProcessing &&
+    !eventType.seatsPerTimeSlot
+      ? { nexusProcessing: eventType.metadata.nexusProcessing }
+      : {}),
+    ...(requiresNexusPayment
+      ? {
+          requiresBookingPayment: true,
+          nexusPaymentHoldCreatedAt: new Date().toISOString(),
+          nexusPaymentServiceId:
+            typeof eventType.metadata?.nexusServiceId === "string" ? eventType.metadata.nexusServiceId : "",
+        }
+      : {}),
+  };
   const isConfirmedByDefault = requiresNexusPayment
     ? false
-    : confirmationFlags.isConfirmedByDefault || (isOwnerBooking && !(paymentAppData.price > 0));
+    : forceUnconfirmed
+      ? false
+      : confirmationFlags.isConfirmedByDefault || (isOwnerBooking && !(paymentAppData.price > 0));
 
-  // For unconfirmed bookings or round robin bookings with the same attendee and timeslot, return the original booking
+  if (classMove && (!isConfirmedByDefault || paymentAppData.price > 0 || originalRescheduledBooking?.paid ||
+    isInternalSeries || reqBody.recurringEventId || isDryRun)) {
+    throw new HttpError({ statusCode: 403, message: "rescheduling_is_disabled" });
+  }
+
+  // Series recovery is scoped to its own recurringEventId by the caller.
   if (
-    (!isConfirmedByDefault && !userReschedulingIsOwner) ||
-    eventType.schedulingType === SchedulingType.ROUND_ROBIN
+    !isInternalSeries &&
+    ((!isConfirmedByDefault && !userReschedulingIsOwner) ||
+      eventType.schedulingType === SchedulingType.ROUND_ROBIN)
   ) {
     const requiresPayment = !Number.isNaN(paymentAppData.price) && paymentAppData.price > 0;
 
@@ -727,6 +830,9 @@ async function handler(
     });
 
     if (existingBooking) {
+      if (expectedOrganizer && existingBooking.userId !== expectedOrganizer.id) {
+        throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+      }
       const hasPayments = existingBooking.payment.length > 0;
       const isPaidBooking = existingBooking.paid || !hasPayments;
 
@@ -736,6 +842,10 @@ async function handler(
 
       const bookingResponse = {
         ...existingBooking,
+        ...(eventType.seatsPerTimeSlot && {
+          ...sharedSeatFields({ ...existingBooking, eventType }, undefined, await legacyLocationSeats(existingBooking)),
+          attendees: [],
+        }),
         user: {
           ...existingBooking.user,
           email: null,
@@ -842,9 +952,23 @@ async function handler(
     rescheduleUid: reqBody.rescheduleUid || null,
     rrHostSubsetIds: rrHostSubsetIds ?? undefined,
   });
+  if (internalServiceCollective && (
+    fixedUsers.length !== internalServiceCollective.hostIds.length ||
+    !fixedUsers.every(({ id }) => internalServiceCollective.hostIds.includes(id))
+  )) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_collective_stale" });
+  }
 
   // We filter out users but ensure allHostUsers remain same.
   let users = [...qualifiedRRUsers, ...additionalFallbackRRUsers, ...fixedUsers];
+  const seriesOrganizer =
+    isInternalSeries && expectedOrganizer
+      ? users.find((user) => user.id === expectedOrganizer.id)
+      : undefined;
+  if (isInternalSeries && expectedOrganizer && !seriesOrganizer) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+  }
+  if (seriesOrganizer) users = [seriesOrganizer];
 
   const firstUser = users[0];
 
@@ -862,7 +986,7 @@ async function handler(
     });
   }
 
-  let luckyUserResponse;
+  let luckyUserResponse: { luckyUsers: number[] } | undefined;
   let isFirstSeat = true;
   let availableUsers: IsFixedAwareUser[] = [];
 
@@ -936,7 +1060,16 @@ async function handler(
       ) {
         const start = input.bookingData.allRecurringDates[i].start;
         const end = input.bookingData.allRecurringDates[i].end;
-        if (isTeamEvent) {
+        if (seriesOrganizer && i > 0) {
+          await validateBookingTimeIsNotOutOfBounds(
+            start,
+            reqBody.timeZone,
+            eventType,
+            eventTimeZone,
+            tracingLogger
+          );
+        }
+        if (isTeamEvent && !seriesOrganizer) {
           // each fixed user must be available
           for (const key in fixedUsers) {
             if (!skipAvailabilityCheck) {
@@ -953,8 +1086,8 @@ async function handler(
               );
             }
           }
-        } else {
-          if (!skipAvailabilityCheck) {
+        } else if (!skipAvailabilityCheck) {
+          try {
             await ensureAvailableUsers(
               eventTypeWithUsers,
               {
@@ -966,16 +1099,33 @@ async function handler(
               tracingLogger,
               calendarFetchMode
             );
+          } catch (error) {
+            if (
+              isInternalSeries &&
+              error instanceof Error &&
+              (error.message === ErrorCode.NoAvailableUsersFound ||
+                error.message === ErrorCode.BookingNotAllowedByRestrictionSchedule)
+            ) {
+              throw new HttpError({ statusCode: 409, message: "agenda_new_booking_recurrence_conflict" });
+            }
+            throw error;
           }
         }
       }
     }
 
-    if (!input.bookingData.allRecurringDates || input.bookingData.isFirstRecurringSlot) {
+    const checkCurrentAvailability =
+      !input.bookingData.allRecurringDates || input.bookingData.isFirstRecurringSlot || isInternalSeries;
+    if (checkCurrentAvailability) {
       try {
         if (!skipAvailabilityCheck) {
           availableUsers = await ensureAvailableUsers(
-            { ...eventTypeWithUsers, users: [...qualifiedRRUsers, ...fixedUsers] as IsFixedAwareUser[] },
+            {
+              ...eventTypeWithUsers,
+              users: seriesOrganizer
+                ? eventTypeWithUsers.users
+                : ([...qualifiedRRUsers, ...fixedUsers] as IsFixedAwareUser[]),
+            },
             {
               dateFrom: dayjs(reqBody.start).tz(reqBody.timeZone).format(),
               dateTo: dayjs(reqBody.end).tz(reqBody.timeZone).format(),
@@ -988,7 +1138,13 @@ async function handler(
         } else {
           availableUsers = [...qualifiedRRUsers, ...fixedUsers] as IsFixedAwareUser[];
         }
-      } catch {
+      } catch (error) {
+        if (expectedOrganizer) {
+          if (error instanceof Error && error.message === ErrorCode.NoAvailableUsersFound) {
+            throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+          }
+          throw error;
+        }
         if (additionalFallbackRRUsers.length) {
           tracingLogger.debug(
             "Qualified users not available, check for fallback users",
@@ -1027,7 +1183,11 @@ async function handler(
           throw new Error(ErrorCode.NoAvailableUsersFound);
         }
       }
-
+    }
+    if (seriesOrganizer) {
+      // An operator-selected organizer must remain the same even when another host is available.
+      users = availableUsers;
+    } else if (checkCurrentAvailability) {
       const fixedUserPool: IsFixedAwareUser[] = [];
       const nonFixedUsers: IsFixedAwareUser[] = [];
 
@@ -1195,6 +1355,12 @@ async function handler(
   const organizerUser = reqBody.teamMemberEmail
     ? (users.find((user) => user.email === reqBody.teamMemberEmail) ?? users[0])
     : users[0];
+  if (expectedOrganizer && organizerUser?.id !== expectedOrganizer.id) {
+    throw new HttpError({ statusCode: 409, message: "agenda_new_booking_host_unavailable" });
+  }
+  if (isInternalSeries && organizerUser?.id !== (expectedOrganizer?.id ?? userId)) {
+    throw new HttpError({ statusCode: 400, message: "agenda_new_booking_recurrence_unavailable" });
+  }
 
   const tOrganizer = await getTranslation(organizerUser?.locale ?? "en", "common");
   const allCredentials = await getAllCredentialsIncludeServiceAccountKey(organizerUser, eventType);
@@ -1305,7 +1471,9 @@ async function handler(
     tracingLogger.info("Removed guests from the booking", guestsRemoved);
   }
 
-  const seed = `${organizerUser.username}:${dayjs(reqBody.start).utc().format()}:${Date.now()}`;
+  const seed = isInternalSeries
+    ? `agenda-grid:${reqBody.recurringEventId}:${rawBookingData.currentRecurringIndex}`
+    : `${organizerUser.username}:${dayjs(reqBody.start).utc().format()}:${Date.now()}`;
   const uid = translator.fromUUID(uuidv5(seed, uuidv5.URL));
 
   // For static link based video apps, it would have the static URL value instead of it's type(e.g. integrations:campfire_video)
@@ -1628,10 +1796,11 @@ async function handler(
   }
 
   // For seats, if the booking already exists then we want to add the new attendee to the existing booking
-  if (eventType.seatsPerTimeSlot) {
+  const joinSeatGroup = async (retry = false) => {
     const newBooking = await handleSeats({
+      classMove,
       rescheduleUid,
-      reqBookingUid: reqBody.bookingUid,
+      reqBookingUid: retry ? undefined : reqBody.bookingUid,
       eventType,
       evt,
       invitee,
@@ -1669,6 +1838,8 @@ async function handler(
     if (newBooking) {
       const bookingResponse = {
         ...newBooking,
+        ...(newBooking.seatReferenceUid &&
+          sharedSeatFields({ ...newBooking, eventType }, responses, await legacyLocationSeats(newBooking))),
         user: {
           ...newBooking.user,
           email: null,
@@ -1688,20 +1859,27 @@ async function handler(
             }
           : null,
       };
-    } else {
-      // Rescheduling logic for the original seated event was handled in handleSeats
-      // We want to use new booking logic for the new time slot
-      originalRescheduledBooking = null;
-      const updatedEvt = CalendarEventBuilder.fromEvent(evt)
-        ?.withIdentifiers({
-          iCalUID: getICalUID({
-            attendeeId: bookingSeat?.attendeeId,
-          }),
-        })
-        .build();
-
-      evt = updatedEvt;
     }
+  };
+  if (eventType.seatsPerTimeSlot) {
+    const joined = await joinSeatGroup();
+    if (joined) return joined;
+    // A disappearing destination skipped the availability check and cannot be recreated here.
+    if (classMove && (!isFirstSeat || !classMove.syncSource || !classMove.notify)) {
+      throw new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
+    }
+    // Rescheduling logic for the original seated event was handled in handleSeats
+    // We want to use new booking logic for the new time slot
+    originalRescheduledBooking = null;
+    const updatedEvt = CalendarEventBuilder.fromEvent(evt)
+      ?.withIdentifiers({
+        iCalUID: getICalUID({
+          attendeeId: bookingSeat?.attendeeId,
+        }),
+      })
+      .build();
+
+    evt = updatedEvt;
   }
 
   const changedOrganizer =
@@ -1734,6 +1912,8 @@ async function handler(
   let referencesToCreate: PartialReference[] = [];
 
   let booking: CreatedBooking | null = null;
+  // A failed credential lookup must leave the original seat in place.
+  const classCredentials = classMove ? await refreshCredentials(allCredentials) : undefined;
 
   tracingLogger.debug(
     "Going to create booking in DB now",
@@ -1750,7 +1930,29 @@ async function handler(
 
   try {
     if (!isDryRun) {
+      if (internalServiceCollective) {
+        if (!isConfirmedByDefault) {
+          throw new HttpError({ statusCode: 409, message: "agenda_new_booking_collective_stale" });
+        }
+        await revalidateServiceCollectiveForWrite(
+          userId,
+          internalServiceCollective,
+          organizerUser.id,
+          Date.parse(reqBody.end) - Date.parse(reqBody.start)
+        );
+      }
+      const firstSeat = eventType.seatsPerTimeSlot
+        ? {
+            referenceUid: classMove?.referenceUid ?? uuid(),
+            move: classMove,
+            email: bookingData.responses.email,
+            phoneNumber: bookingData.responses.attendeePhoneNumber,
+            data: { description: additionalNotes, responses },
+            metadata: persistedBookingMetadata,
+          }
+        : undefined;
       booking = await createBooking({
+        firstSeat,
         uid,
         persistedMetadata: persistedBookingMetadata,
         rescheduledBy: reqBody.rescheduledBy,
@@ -1777,11 +1979,31 @@ async function handler(
         originalRescheduledBooking,
         creationSource: input.bookingData.creationSource,
         tracking: reqBody.tracking,
+        publicCollectiveBookingLink,
       });
+      await classMove?.syncSource?.();
+
+      // A partial series must not invite participants or create a recurring event in another calendar.
+      if (isInternalSeries) {
+        return {
+          ...booking,
+          user: { ...booking.user, email: null },
+          paymentRequired: false,
+          isDryRun: false,
+          seatReferenceUid: undefined,
+          videoCallUrl: null,
+          previousBooking: null,
+        };
+      }
 
       if (booking?.userId) {
         const usersRepository = new UsersRepository();
-        await usersRepository.updateLastActiveAt(booking.userId);
+        try {
+          await usersRepository.updateLastActiveAt(booking.userId);
+        } catch (error) {
+          if (!classMove) throw error;
+          tracingLogger.warn("Failed to update last activity after class transfer", { bookingUid: booking.uid });
+        }
         const organizerUserAvailability = availableUsers.find((user) => user.id === booking?.userId);
 
         criticalLogger.info(`Booking created`, {
@@ -1811,38 +2033,7 @@ async function handler(
           .build();
       }
 
-      if (booking?.id && eventType.seatsPerTimeSlot) {
-        const currentAttendee = booking.attendees.find(
-          (attendee) =>
-            attendee.email === bookingData.responses.email ||
-            (bookingData.responses.attendeePhoneNumber &&
-              attendee.phoneNumber === bookingData.responses.attendeePhoneNumber)
-        );
-
-        // Save description to bookingSeat
-        const uniqueAttendeeId = uuid();
-        await deps.prismaClient.bookingSeat.create({
-          data: {
-            referenceUid: uniqueAttendeeId,
-            data: {
-              description: additionalNotes,
-              responses,
-            },
-            metadata: persistedBookingMetadata,
-            booking: {
-              connect: {
-                id: booking.id,
-              },
-            },
-            attendee: {
-              connect: {
-                id: currentAttendee?.id,
-              },
-            },
-          },
-        });
-        evt.attendeeSeatId = uniqueAttendeeId;
-      }
+      if (firstSeat) evt.attendeeSeatId = firstSeat.referenceUid;
     } else {
       const { booking: dryRunBooking, troubleshooterData: _troubleshooterData } = buildDryRunBooking({
         eventTypeId,
@@ -1863,6 +2054,14 @@ async function handler(
       };
     }
   } catch (_err) {
+    if (_err instanceof SeatGroupAlreadyCreated) {
+      // Never replay a reschedule. It may have already moved the original attendee.
+      if (!rescheduleUid) {
+        const joined = await joinSeatGroup(true);
+        if (joined) return joined;
+      }
+      throw new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
+    }
     const err = getServerErrorFromUnknown(_err);
     tracingLogger.error(`Booking ${eventTypeId} failed`, "Error when saving booking to db", err.message);
     if (err.cause && typeof err.cause === "object" && "code" in err.cause && err.cause.code === "P2002") {
@@ -1875,7 +2074,7 @@ async function handler(
   }
 
   // After polling videoBusyTimes, credentials might have been changed due to refreshment, so query them again.
-  const credentials = await refreshCredentials(allCredentials);
+  const credentials = classCredentials ?? (await refreshCredentials(allCredentials));
   const apps = eventTypeAppMetadataOptionalSchema.parse(eventType?.metadata?.apps);
   const eventManager =
     !isDryRun && !skipCalendarSyncTaskCreation
@@ -2108,6 +2307,7 @@ async function handler(
     referencesToCreate = createManager.referencesToCreate;
     videoCallUrl = evt.videoCallData?.url ? evt.videoCallData.url : null;
 
+    const additionalInformation: AdditionalInformation = {};
     if (results.length > 0 && results.every((res) => !res.success)) {
       const error = {
         errorCode: "BookingCreatingMeetingFailed",
@@ -2119,8 +2319,6 @@ async function handler(
         safeStringify({ error, results })
       );
     } else {
-      const additionalInformation: AdditionalInformation = {};
-
       if (results.length) {
         // Handle Google Meet results
         // We use the original booking location since the evt location changes to daily
@@ -2185,14 +2383,15 @@ async function handler(
 
         if (!isDryRun && evt.iCalUID !== booking.iCalUID) {
           // The eventManager could change the iCalUID. At this point we can update the DB record
-          await deps.prismaClient.booking.update({
-            where: {
-              id: booking.id,
-            },
-            data: {
-              iCalUID: evt.iCalUID || booking.iCalUID,
-            },
-          });
+          try {
+            await deps.prismaClient.booking.update({
+              where: { id: booking.id },
+              data: { iCalUID: evt.iCalUID || booking.iCalUID },
+            });
+          } catch (error) {
+            if (!classMove) throw error;
+            tracingLogger.warn("Failed to update iCalUID after class transfer", { bookingUid: booking.uid });
+          }
         }
       }
       if (!noEmail) {
@@ -2215,6 +2414,7 @@ async function handler(
         }
       }
     }
+    await classMove?.notify?.({ ...evt, additionalInformation });
   } else {
     // If isConfirmedByDefault is false, then booking can't be considered ACCEPTED and thus EventManager has no role to play. Booking is created as PENDING
     tracingLogger.debug(
@@ -2480,7 +2680,10 @@ async function handler(
     await handleWebhookTrigger({
       subscriberOptions,
       eventTrigger,
-      webhookData,
+      webhookData:
+        eventTrigger === WebhookTriggerEvents.BOOKING_RESCHEDULED && bookingSeat
+          ? { ...webhookData, rescheduleSeatUid: bookingSeat.referenceUid }
+          : webhookData,
       isDryRun,
       traceContext,
     });

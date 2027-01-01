@@ -192,6 +192,7 @@ export interface CalendarEvent {
   requiresConfirmation?: boolean | null;
   destinationCalendar?: DestinationCalendar[] | null;
   cancellationReason?: string | null;
+  isWholeBookingChange?: boolean;
   rejectionReason?: string | null;
   hideCalendarNotes?: boolean;
   hideCalendarEventDetails?: boolean;

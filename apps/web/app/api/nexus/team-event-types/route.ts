@@ -7,11 +7,14 @@ import { NEXUS_TEAM_EVENT_TYPES_AUDIENCE } from "@lib/nexus-sso/config";
 import { verifyNexusEventTypesToken } from "@lib/nexus-sso/eventTypes";
 import {
   consumeJti,
+  findLinkedUser,
   NexusSsoEmailConflictError,
   NexusSsoJtiReusedError,
   resolveNexusUser,
 } from "@lib/nexus-sso/provision";
 import {
+  calendarPreferences,
+  calendarPreferencesSchema,
   NexusTeamWebhookUnconfiguredError,
   nexusTeamEventTypeInputSchema,
   runNexusTeamEventTypeOp,
@@ -51,8 +54,24 @@ async function handler(req: NextRequest) {
   } catch {
     return reply({ error: "bad_request" }, 400);
   }
-  const parsed = nexusTeamEventTypeInputSchema.safeParse(json);
+  const parsed = nexusTeamEventTypeInputSchema.or(calendarPreferencesSchema).safeParse(json);
   if (!parsed.success) return reply({ error: "bad_request" }, 400);
+  if (
+    parsed.data.op === "calendar_preferences" &&
+    (claims.tenantId !== parsed.data.tenantId ||
+      claims.workspaceKey !== parsed.data.workspaceKey ||
+      claims.sub.slice(claims.sub.indexOf(":") + 1) !== parsed.data.workspaceKey ||
+      !/^[^:\s]+:/.test(claims.sub))
+  ) {
+    return reply({ error: "invalid_token" }, 401);
+  }
+  if (
+    parsed.data.op === "upsert" &&
+    parsed.data.calendar.publicLink &&
+    claims.sub !== `${parsed.data.calendar.publicLink.authorizedBy}:${parsed.data.workspaceKey}`
+  ) {
+    return reply({ error: "invalid_token" }, 401);
+  }
 
   try {
     await consumeJti(claims.jti, claims.exp);
@@ -61,6 +80,29 @@ async function handler(req: NextRequest) {
     throw e;
   }
 
+  if (parsed.data.op === "calendar_preferences") {
+    let stage = "account_lookup";
+    try {
+      const user = await findLinkedUser(claims.sub);
+      if (!user || user.email.toLowerCase() !== claims.email.toLowerCase())
+        return reply({ error: "account_not_linked" }, 404);
+      stage = "calendar_preferences";
+      const preferences = await calendarPreferences(user, parsed.data);
+      if (!preferences) return reply({ error: "calendar_unavailable" }, 409);
+      return reply(preferences, 200);
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      log.error("falha nas preferências de calendário", {
+        stage,
+        action: parsed.data.change?.kind ?? "read",
+        code:
+          typeof code === "string" && /^(?:P\d{4}|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND)$/.test(code)
+            ? code
+            : "unknown",
+      });
+      return reply({ error: "agenda_unavailable" }, 503);
+    }
+  }
   try {
     // Ler nao cria conta: so a escrita precisa do dono.
     const ownerId =
@@ -71,7 +113,8 @@ async function handler(req: NextRequest) {
     if (!calendars) return reply({ error: "not_found" }, 404);
     return reply({ calendars }, 200);
   } catch (e) {
-    if (e instanceof NexusTeamWebhookUnconfiguredError) return reply({ error: "agenda_webhook_unconfigured" }, 503);
+    if (e instanceof NexusTeamWebhookUnconfiguredError)
+      return reply({ error: "agenda_webhook_unconfigured" }, 503);
     if (e instanceof NexusSsoEmailConflictError) return reply({ error: "agenda_email_conflict" }, 409);
     throw e;
   }

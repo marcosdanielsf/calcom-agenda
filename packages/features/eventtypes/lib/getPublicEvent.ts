@@ -3,9 +3,11 @@ import type { LocationObject } from "@calcom/app-store/locations";
 import { privacyFilteredLocations } from "@calcom/app-store/locations";
 import { getAppFromSlug } from "@calcom/app-store/utils";
 import { eventTypeMetaDataSchemaWithTypedApps } from "@calcom/app-store/zod-utils";
+import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import dayjs from "@calcom/dayjs";
 import { getBookingFieldsWithSystemFields } from "@calcom/features/bookings/lib/getBookingFields";
 import { getDefaultEvent, getUsernameList } from "@calcom/features/eventtypes/lib/defaultEvents";
+import { PermissionCheckService } from "@calcom/features/membership/permissionCheckService";
 import { UserRepository } from "@calcom/features/users/repositories/UserRepository";
 import { getOrgOrTeamAvatar, getPlaceholderAvatar } from "@calcom/lib/defaultAvatarImage";
 import { getUserAvatarUrl } from "@calcom/lib/getAvatarUrl";
@@ -25,7 +27,6 @@ import {
 } from "@calcom/prisma/zod-utils";
 import type { UserProfile } from "@calcom/types/UserProfile";
 
-import { PermissionCheckService } from "@calcom/features/membership/permissionCheckService";
 const getSlugOrRequestedSlug = (slug: string) => ({ slug });
 const getBookerBaseUrlSync = (_orgSlug?: string | number | null): string =>
   process.env.NEXT_PUBLIC_WEBAPP_URL || "https://app.cal.com";
@@ -447,7 +448,16 @@ export const getPublicEvent = async (
     });
   }
 
-  if (!event) return null;
+  if (
+    !event ||
+    isNexusServiceCollective(event.metadata) ||
+    (event.metadata &&
+      typeof event.metadata === "object" &&
+      !Array.isArray(event.metadata) &&
+      "nexusBookingPaused" in event.metadata &&
+      event.metadata.nexusBookingPaused === true)
+  )
+    return null;
 
   const eventMetaData = eventTypeMetaDataSchemaWithTypedApps.parse(event.metadata || {});
   const teamMetadata = teamMetadataSchema.parse(event.team?.metadata || {});

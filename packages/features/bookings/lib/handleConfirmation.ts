@@ -1,3 +1,4 @@
+import { MeetLocationType } from "@calcom/app-store/constants";
 import { eventTypeAppMetadataOptionalSchema } from "@calcom/app-store/zod-utils";
 import { sendScheduledEmailsAndSMS } from "@calcom/emails/email-manager";
 import type { EventManagerUser } from "@calcom/features/bookings/lib/EventManager";
@@ -24,7 +25,7 @@ export async function handleConfirmation(args: {
   user: EventManagerUser & { username: string | null };
   evt: CalendarEvent;
   recurringEventId?: string;
-  prisma: PrismaClient;
+  prisma: Pick<PrismaClient, "booking">;
   bookingId: number;
   booking: {
     startTime: Date;
@@ -59,6 +60,15 @@ export async function handleConfirmation(args: {
   emailsEnabled?: boolean;
   platformClientParams?: PlatformClientParams;
   traceContext: TraceContext;
+  operatorDecision?: {
+    attemptId: string;
+    onPrepared: (undo: (retainedUids: readonly string[]) => Promise<void>) => void;
+    enqueueWebhook: (confirmedEvent: {
+      bookerUrl: string;
+      meetingUrl: string;
+      location: string | null | undefined;
+    }) => Promise<void>;
+  };
 }) {
   const {
     user,
@@ -71,20 +81,23 @@ export async function handleConfirmation(args: {
     emailsEnabled = true,
     platformClientParams,
     traceContext,
+    operatorDecision,
   } = args;
   const eventType = booking.eventType;
   const eventTypeMetadata = EventTypeMetaDataSchema.parse(eventType?.metadata || {});
   const apps = eventTypeAppMetadataOptionalSchema.parse(eventTypeMetadata?.apps);
   const eventManager = new EventManager(user, apps);
   const areCalendarEventsEnabled = platformClientParams?.areCalendarEventsEnabled ?? true;
+  const requiresMeetLink = Boolean(operatorDecision) && evt.location === MeetLocationType;
   const scheduleResult = await eventManager.create(evt, { skipCalendarEvent: !areCalendarEventsEnabled });
   const results = scheduleResult.results;
   const metadata: AdditionalInformation = {};
   const spanContext = distributedTracing.createSpan(traceContext, "handle_confirmation");
 
   const tracingLogger = distributedTracing.getTracingLogger(spanContext);
+  const bookingFailed = results.length > 0 && results.every((res) => !res.success);
 
-  if (results.length > 0 && results.every((res) => !res.success)) {
+  if (bookingFailed) {
     const error = {
       errorCode: "BookingCreatingMeetingFailed",
       message: "Booking failed",
@@ -94,7 +107,10 @@ export async function handleConfirmation(args: {
   } else {
     if (results.length) {
       // TODO: Handle created event metadata more elegantly
-      metadata.hangoutLink = results[0].createdEvent?.hangoutLink;
+      metadata.hangoutLink = operatorDecision
+        ? results.find((result) => result.success && result.createdEvent?.hangoutLink)?.createdEvent
+            ?.hangoutLink
+        : results[0].createdEvent?.hangoutLink;
       metadata.conferenceData = results[0].createdEvent?.conferenceData;
       metadata.entryPoints = results[0].createdEvent?.entryPoints;
     }
@@ -104,7 +120,7 @@ export async function handleConfirmation(args: {
       const isAttendeeConfirmationEmailDisabled =
         eventTypeMetadata?.disableStandardEmails?.confirmation?.attendee || false;
 
-      if (emailsEnabled) {
+      if (emailsEnabled && !operatorDecision) {
         await sendScheduledEmailsAndSMS(
           { ...evt, additionalInformation: metadata },
           undefined,
@@ -117,6 +133,59 @@ export async function handleConfirmation(args: {
       tracingLogger.error(error);
     }
   }
+  const videoCallUrl = metadata.hangoutLink ? metadata.hangoutLink : evt.videoCallData?.url || "";
+  // EventManager can fall back to a different video app when Google Calendar is unavailable.
+  const googleMeetLink = requiresMeetLink
+    ? results.find(
+        (result) =>
+          result.success &&
+          result.type === "google_calendar" &&
+          result.createdEvent?.hangoutLink?.startsWith("https://meet.google.com/")
+      )?.createdEvent?.hangoutLink
+    : undefined;
+  const meetingUrl = requiresMeetLink
+    ? (googleMeetLink ?? "")
+    : getVideoCallUrlFromCalEvent(evt) || videoCallUrl;
+  const confirmationData = {
+    status: BookingStatus.ACCEPTED,
+    references: { create: scheduleResult.referencesToCreate },
+    metadata: {
+      ...(typeof booking.metadata === "object" ? booking.metadata : {}),
+      ...(operatorDecision ? { nexusConfirmationAttempt: operatorDecision.attemptId } : {}),
+      videoCallUrl: meetingUrl,
+    },
+  } satisfies Prisma.BookingUpdateInput;
+
+  if (operatorDecision) {
+    const undo = async (retainedUids: readonly string[] = []) => {
+      const createdReferences = scheduleResult.referencesToCreate.filter(
+        (reference) => reference.uid && !retainedUids.includes(reference.uid)
+      );
+      if (createdReferences.length) {
+        await eventManager.deleteEventsAndMeetings({
+          event: evt,
+          bookingReferences: createdReferences,
+          verifyDeletion: true,
+        });
+      }
+    };
+    // The caller already claimed the decision in the same transaction.
+    // Publish only its scoped outbox event after creating the calendar and meeting.
+    try {
+      if (bookingFailed || (requiresMeetLink && !meetingUrl) || !evt.bookerUrl) {
+        throw new Error("Operator confirmation could not create the calendar event and meeting");
+      }
+      await prisma.booking.update({ where: { id: bookingId }, data: confirmationData });
+      await operatorDecision.enqueueWebhook({ bookerUrl: evt.bookerUrl, meetingUrl, location: evt.location });
+      operatorDecision.onPrepared(undo);
+    } catch (error) {
+      await undo().catch((cleanupError: unknown) => tracingLogger.error(cleanupError));
+      throw error;
+    }
+    return;
+  }
+
+  let rescheduleUid: string | null = null;
   let updatedBookings: {
     id: number;
     status: BookingStatus;
@@ -153,9 +222,6 @@ export async function handleConfirmation(args: {
       } | null;
     } | null;
   }[] = [];
-
-  const videoCallUrl = metadata.hangoutLink ? metadata.hangoutLink : evt.videoCallData?.url || "";
-  const meetingUrl = getVideoCallUrlFromCalEvent(evt) || videoCallUrl;
 
   let acceptedBookings: {
     oldStatus: BookingStatus;
@@ -246,17 +312,9 @@ export async function handleConfirmation(args: {
       where: {
         id: bookingId,
       },
-      data: {
-        status: BookingStatus.ACCEPTED,
-        references: {
-          create: scheduleResult.referencesToCreate,
-        },
-        metadata: {
-          ...(typeof booking.metadata === "object" ? booking.metadata : {}),
-          videoCallUrl: meetingUrl,
-        },
-      },
+      data: confirmationData,
       select: {
+        fromReschedule: true,
         eventType: {
           select: {
             slug: true,
@@ -299,6 +357,8 @@ export async function handleConfirmation(args: {
         id: true,
       },
     });
+    // Approval sends BOOKING_CREATED even when the guest moved an existing booking.
+    rescheduleUid = updatedBooking.fromReschedule;
     updatedBookings.push(updatedBooking);
     acceptedBookings = [
       {
@@ -403,6 +463,7 @@ export async function handleConfirmation(args: {
     const payload: EventPayloadType = {
       ...evt,
       ...eventTypeInfo,
+      ...(rescheduleUid ? { rescheduleUid } : {}),
       bookingId,
       eventTypeId: eventType?.id,
       status: "ACCEPTED",

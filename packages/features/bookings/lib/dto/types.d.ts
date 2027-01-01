@@ -42,10 +42,16 @@ export type PlatformParams = {
   allowCustomLength?: boolean;
   /** Titulo da reserva escolhido pelo Nexus; substitui o modelo do tipo so nesta reserva. */
   customTitle?: string;
+  /** Sinal interno do servidor para criar reserva gratuita pendente de confirmacao. */
+  forceUnconfirmed?: boolean;
 };
 
 export type CreateBookingMeta = {
   userId?: number;
+  internalServiceCollective?: import("../nexusServiceCollective").InternalServiceCollective;
+  publicCollectiveBookingLink?: import("../nexusServiceCollective").PublicCollectiveBookingLink;
+  /** Identidade já autorizada no servidor para a criação pela grade. */
+  expectedOrganizer?: { id: number; teamId: number };
   userUuid?: string;
   // These used to come from headers but now we're passing them as params
   hostname?: string;

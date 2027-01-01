@@ -6,6 +6,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader } from "@calcom/ui/co
 import { Form, TextField } from "@calcom/ui/components/form";
 import { showToast } from "@calcom/ui/components/toast";
 import { useForm } from "react-hook-form";
+import { useDataTable } from "~/data-table/hooks";
+import { segmentTableIdentifier } from "../../hooks/useSegments";
 
 type FormValues = {
   name: string;
@@ -25,27 +27,30 @@ export function RenameSegmentDialog({
     },
   });
   const utils = trpc.useUtils();
+  const { tableIdentifier, segmentId, setSegmentId } = useDataTable();
 
-  const updateSegment = { mutate: (_args: Record<string, unknown>) => {}, isPending: false };
+  const updateSegment = trpc.viewer.filterSegments.update.useMutation({
+    onSuccess: async (savedSegment) => {
+      await utils.viewer.filterSegments.list.invalidate({
+        tableIdentifier: segmentTableIdentifier(tableIdentifier),
+      });
+      if (segmentId?.type === "user" && segmentId.id === savedSegment.id) {
+        setSegmentId(segmentId, { ...savedSegment, type: "user" });
+      }
+      onClose();
+    },
+    onError: () => showToast(t("error"), "error"),
+  });
   const isPending = updateSegment.isPending;
 
   const handleSubmit = (data: FormValues) => {
-    if (!segment) {
-      return;
-    }
-    if (segment.scope === "TEAM") {
-      updateSegment.mutate({
-        ...segment,
-        scope: "TEAM",
-        teamId: segment.teamId ?? 0,
-        name: data.name,
-      });
+    if (!segment || !data.name.trim()) {
       return;
     }
     updateSegment.mutate({
-      ...segment,
+      id: segment.id,
       scope: "USER",
-      name: data.name,
+      name: data.name.trim(),
     });
   };
 

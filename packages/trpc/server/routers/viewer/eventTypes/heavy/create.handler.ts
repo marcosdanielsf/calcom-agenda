@@ -1,5 +1,7 @@
 import { getDefaultLocations } from "@calcom/app-store/_utils/getDefaultLocations";
 import { DailyLocationType } from "@calcom/app-store/constants";
+import { seatAllowedLocations } from "@calcom/app-store/locations";
+import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { EventTypeRepository } from "@calcom/features/eventtypes/repositories/eventTypeRepository";
 import type { PrismaClient } from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
@@ -38,6 +40,9 @@ type CreateOptions = {
 };
 
 export const createHandler = async ({ ctx, input }: CreateOptions) => {
+  if (isNexusServiceCollective(input.metadata)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "agenda_service_calendar_managed" });
+  }
   const {
     schedulingType,
     teamId,
@@ -45,6 +50,7 @@ export const createHandler = async ({ ctx, input }: CreateOptions) => {
     locations: inputLocations,
     scheduleId,
     calVideoSettings,
+    hostless,
     ...rest
   } = input;
 
@@ -65,17 +71,33 @@ export const createHandler = async ({ ctx, input }: CreateOptions) => {
     });
   }
 
-  const locations: EventTypeLocation[] =
+  const locations: EventTypeLocation[] = hostless ? [] :
     inputLocations && inputLocations.length !== 0 ? inputLocations : await getDefaultLocations(ctx.user);
+  if (input.seatsPerTimeSlot !== undefined && locations.length > 1) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "multilocation_doesnt_support_seats" });
+  }
+
+  if (input.seatsPerTimeSlot !== undefined && seatAllowedLocations(locations).length !== locations.length) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "seats_location_set_by_host_only" });
+  }
 
   const isCalVideoLocationActive = locations.some((location) => location.type === DailyLocationType);
 
   const data: Prisma.EventTypeCreateInput = {
     ...rest,
+    // Mesmas restrições do editor de vagas. Nenhum participante vê os dados dos demais.
+    ...(input.seatsPerTimeSlot !== undefined
+      ? { disableGuests: true, disableRescheduling: false, requiresConfirmation: false, seatsShowAttendees: false }
+      : {}),
     owner: teamId ? undefined : { connect: { id: userId } },
-    metadata: (metadata as Prisma.InputJsonObject) ?? undefined,
+    ...(hostless && { hidden: true }),
+    metadata: hostless
+      ? { nexusHostless: true, nexusBookingPaused: true }
+      : input.seatsPerTimeSlot !== undefined
+      ? { ...metadata, nexusClass: true } as Prisma.InputJsonObject
+      : (metadata as Prisma.InputJsonObject) ?? undefined,
     // Only connecting the current user for non-managed event types and non team event types
-    users: isManagedEventType || schedulingType ? undefined : { connect: { id: userId } },
+    users: hostless || isManagedEventType || schedulingType ? undefined : { connect: { id: userId } },
     locations,
     schedule: scheduleId ? { connect: { id: scheduleId } } : undefined,
   };

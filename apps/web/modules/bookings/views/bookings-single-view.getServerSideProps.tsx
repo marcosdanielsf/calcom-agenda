@@ -1,5 +1,6 @@
 import { eventTypeMetaDataSchemaWithTypedApps } from "@calcom/app-store/zod-utils";
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
+import { canManageSeatBooking, hasSeatLocationSource } from "@calcom/features/bookings/lib/get-booking";
 import getBookingInfo from "@calcom/features/bookings/lib/getBookingInfo";
 import { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import { getDefaultEvent } from "@calcom/features/eventtypes/lib/defaultEvents";
@@ -47,11 +48,13 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
 
   const session = await getServerSession({ req: context.req });
   let tz: string | null = null;
+  let verifiedSeatEmail: string | undefined;
   let userTimeFormat: number | null = null;
   let requiresLoginToUpdate = false;
   if (session) {
     const caller = await createRouterCaller(meRouter);
     const user = await caller.get();
+    if (user.emailVerified) verifiedSeatEmail = user.email;
     tz = user.timeZone;
     userTimeFormat = user.timeFormat;
   }
@@ -179,14 +182,30 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     );
   };
 
-  const isLoggedInUserHost = checkIfUserIsHost(userId);
-  const eventTeamId = eventType.team?.id ?? eventType.parent?.teamId;
-  const isLoggedInUserTeamMember = false;
+  const seated = !!(eventType.seatsPerTimeSlot || bookingInfo.seatsReferences.length);
+  const isLoggedInUserHost = seated
+    ? await canManageSeatBooking(bookingInfo.user?.id, bookingInfo.eventTypeId, userId)
+    : checkIfUserIsHost(userId);
+  const canViewHiddenData = isLoggedInUserHost;
 
-  const canViewHiddenData = isLoggedInUserHost || isLoggedInUserTeamMember;
-
-  if (bookingInfo !== null && eventType.seatsPerTimeSlot) {
-    await handleSeatsEventTypeOnBooking(eventType, bookingInfo, seatReferenceUid, isLoggedInUserHost);
+  if (seated) {
+    await handleSeatsEventTypeOnBooking(eventType, bookingInfo, seatReferenceUid, isLoggedInUserHost, verifiedSeatEmail);
+    if (!isLoggedInUserHost) {
+      const hidden = bookingInfoRaw.location;
+      if (
+        hidden &&
+        hidden !== bookingInfo.location &&
+        !hasSeatLocationSource(bookingInfoRaw.metadata) &&
+        Array.isArray(eventType.locations)
+      ) {
+        // A configured option can repeat the private answer in the page props.
+        eventType.locations = eventType.locations.filter(
+          (option) => !option || typeof option !== "object" || !Object.values(option).includes(hidden)
+        );
+      }
+      previousBooking = null;
+      requiresLoginToUpdate = !bookingInfo.seatsReferences.length;
+    }
   }
 
   const payment = await prisma.payment.findFirst({
@@ -263,6 +282,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
       ...(tz && { tz }),
       userTimeFormat,
       requiresLoginToUpdate,
+      ownSeatReferenceUid: seated && !isLoggedInUserHost ? bookingInfo.seatsReferences[0]?.referenceUid ?? null : null,
       rescheduledToUid,
       isLoggedInUserHost,
       canViewHiddenData,

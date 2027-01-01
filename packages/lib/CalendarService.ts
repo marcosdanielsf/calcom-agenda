@@ -842,8 +842,10 @@ export default abstract class BaseCalendarService implements Calendar {
         return newCalendars;
       }, []);
     } catch (reason) {
-      logger.error(reason);
-
+      // A DAV error can contain the account URL and request headers.
+      logger.error("Unable to list calendars", {
+        reason: reason instanceof Error ? reason.name : typeof reason,
+      });
       throw reason;
     }
   }

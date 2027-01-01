@@ -13,6 +13,15 @@ import { paymentDataSelect } from "@calcom/prisma/selects/payment";
 export { slugify } from "@calcom/lib/slugify";
 export { slugifyLenient } from "@calcom/lib/slugify-lenient";
 export { getBookingForReschedule };
+export {
+  sharedSeatLocation,
+  editedSeatLocationMetadata,
+  sharedSeatReason,
+  seatOptionValue,
+  seatVisibility,
+  canManageSeatBooking,
+  handleSeatsEventTypeOnBooking,
+} from "@calcom/features/bookings/lib/get-booking";
 
 export { getWebhookProducer } from "@calcom/features/di/webhooks/containers/webhook";
 export { getUsernameList } from "@calcom/features/eventtypes/lib/defaultEvents";

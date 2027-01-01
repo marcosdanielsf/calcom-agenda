@@ -1,6 +1,5 @@
-import { z } from "zod";
-
 import { ZTextFilterValue } from "@calcom/features/data-table/lib/types";
+import { z } from "zod";
 
 // Note: offset has .default(0), so input type has it optional but output type has it required
 type BookingStatus = "upcoming" | "recurring" | "past" | "cancelled" | "unconfirmed";
@@ -11,8 +10,12 @@ type TGetInputSchemaFilters = {
   status?: BookingStatus;
   statuses?: BookingStatus[];
   eventTypeIds?: number[];
+  nexusResponsibleOnly?: boolean;
+  nexusService?: boolean;
+  nexusRental?: boolean;
   attendeeEmail?: string | z.infer<typeof ZTextFilterValue>;
   attendeeName?: string | z.infer<typeof ZTextFilterValue>;
+  bookingSearch?: string;
   bookingUid?: string;
   afterStartDate?: string;
   beforeEndDate?: string;
@@ -50,8 +53,12 @@ export const ZGetInputSchema: z.ZodType<TGetInputSchema, z.ZodTypeDef, TGetInput
     status: z.enum(["upcoming", "recurring", "past", "cancelled", "unconfirmed"]).optional(),
     statuses: z.enum(["upcoming", "recurring", "past", "cancelled", "unconfirmed"]).array().optional(),
     eventTypeIds: z.number().array().optional(),
+    nexusResponsibleOnly: z.boolean().optional(),
+    nexusService: z.boolean().optional(),
+    nexusRental: z.boolean().optional(),
     attendeeEmail: z.union([z.string(), ZTextFilterValue]).optional(),
     attendeeName: z.union([z.string(), ZTextFilterValue]).optional(),
+    bookingSearch: z.string().trim().max(100).optional(),
     bookingUid: z.string().optional(),
     afterStartDate: z.string().optional(),
     beforeEndDate: z.string().optional(),

@@ -269,6 +269,7 @@ class GoogleCalendarService implements Calendar {
           await calendar.events.patch({
             calendarId: selectedCalendar,
             eventId: event.id || "",
+            sendUpdates: "none",
             requestBody: {
               location: getLocation({
                 videoCallData: calEvent.videoCallData,
@@ -305,6 +306,7 @@ class GoogleCalendarService implements Calendar {
             // Update the same event but this time we know the hangout link
             calendarId: selectedCalendar,
             eventId: event.id || "",
+            sendUpdates: "none",
             requestBody: {
               description: getRichDescription({
                 ...calEvent,
@@ -401,10 +403,6 @@ class GoogleCalendarService implements Calendar {
       });
     }
 
-    if (event.conferenceData && event.location === MeetLocationType) {
-      payload["conferenceData"] = event.conferenceData;
-    }
-
     const calendar = await this.authedCalendar();
 
     const selectedCalendar =
@@ -413,10 +411,27 @@ class GoogleCalendarService implements Calendar {
         : undefined) || "primary";
 
     try {
+      if (event.location === MeetLocationType && event.conferenceData) {
+        payload.conferenceData = event.conferenceData;
+        if (event.conferenceData.createRequest) {
+          // A reschedule may change the booking UID while retaining the same Google event.
+          const { data } = await calendar.events.get({
+            calendarId: selectedCalendar,
+            eventId: uid,
+            fields: "conferenceData",
+          });
+          const existing = data.conferenceData;
+          if (
+            existing?.conferenceSolution?.key?.type === "hangoutsMeet" ||
+            existing?.createRequest?.status?.statusCode === "pending"
+          ) {
+            payload.conferenceData = existing;
+          }
+        }
+      }
       const evt = await calendar.events.update({
         calendarId: selectedCalendar,
         eventId: uid,
-        sendNotifications: true,
         sendUpdates: "none",
         requestBody: payload,
         conferenceDataVersion: 1,
@@ -432,6 +447,7 @@ class GoogleCalendarService implements Calendar {
           // Update the same event but this time we know the hangout link
           calendarId: selectedCalendar,
           eventId: evt.data.id || "",
+          sendUpdates: "none",
           requestBody: {
             description: getRichDescription({
               ...event,

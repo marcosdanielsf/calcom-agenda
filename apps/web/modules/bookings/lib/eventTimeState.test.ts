@@ -1,6 +1,38 @@
 import type { CalendarEvent } from "@calcom/features/calendars/weeklyview/types/events";
 import { describe, expect, it } from "vitest";
 import { GOOGLE_BUSY_COLOR, PAST_EVENT_CLASS, UPCOMING_BUSY_CLASS, withTimeState } from "./eventTimeState";
+import { nexusBookingStatusKey } from "./validStatuses";
+
+describe("nexusBookingStatusKey", () => {
+  const bookerAbsent = { id: 1, noShow: true };
+  const guestAbsent = { id: 2, noShow: true };
+
+  it("distinguishes true absence from the default value, independently of attendee order", () => {
+    const booking = { status: "ACCEPTED", attendees: [guestAbsent, bookerAbsent] };
+    expect(nexusBookingStatusKey(booking)).toBe("agenda_booking_no_show");
+    expect(
+      nexusBookingStatusKey({ ...booking, attendees: [guestAbsent, { id: 1, noShow: false }] })
+    ).toBeNull();
+  });
+
+  it("requires an explicit attendance decision for this booker", () => {
+    const booking = { status: "ACCEPTED", attendees: [guestAbsent, { id: 1, noShow: false }] };
+    const metadata = { nexusAttendedBookerId: 1 };
+    expect(nexusBookingStatusKey({ ...booking, metadata })).toBe("agenda_booking_attended");
+    expect(nexusBookingStatusKey({ ...booking, metadata: { nexusAttendedBookerId: 2 } })).toBeNull();
+    expect(nexusBookingStatusKey({ ...booking, metadata, attendees: [bookerAbsent] })).toBe(
+      "agenda_booking_no_show"
+    );
+  });
+
+  it("shows the terminal booking state and avoids a booking-wide absence for a single seat", () => {
+    const booking = { status: "ACCEPTED", attendees: [bookerAbsent] };
+    expect(nexusBookingStatusKey({ ...booking, status: "REJECTED" })).toBe("rejected");
+    expect(nexusBookingStatusKey({ ...booking, status: "CANCELLED" })).toBe("cancelled");
+    expect(nexusBookingStatusKey({ ...booking, status: "PENDING" })).toBe("unconfirmed");
+    expect(nexusBookingStatusKey({ ...booking, eventType: { seatsPerTimeSlot: 5 } })).toBeNull();
+  });
+});
 
 const now = new Date("2026-10-15T12:00:00.000Z");
 

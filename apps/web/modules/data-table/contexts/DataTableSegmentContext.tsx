@@ -163,37 +163,41 @@ export function DataTableSegmentProvider({
     ]
   );
 
+  // Editing a system view detaches its name without resetting the user's new criteria.
+  const detachSegment = useCallback(() => {
+    pendingSegmentRef.current = null;
+    setSegmentIdRaw(null);
+    setSelectedSegment(undefined);
+    setSegmentPreference({ tableIdentifier, segmentId: null });
+  }, [setSegmentIdRaw, setSegmentPreference, tableIdentifier]);
+
   const setSegmentId = useCallback(
-    (segmentId: SegmentIdentifier | null, providedSegment?: CombinedFilterSegment) => {
+    (segmentId: SegmentIdentifier | null, providedSegment?: CombinedFilterSegment, restore = false) => {
       if (!segmentId) {
-        pendingSegmentRef.current = null;
-        setSegmentIdRaw(null);
-        setSelectedSegment(undefined);
-        setSegmentPreference({
-          tableIdentifier,
-          segmentId: null,
-        });
+        detachSegment();
+        if (tableIdentifier === "bookings" || tableIdentifier.startsWith("/bookings")) {
+          setColumnVisibility({});
+          setSorting([]);
+          setColumnSizing({});
+          setSearchTerm(null);
+          setPageIndex(0);
+          setPageSize(defaultPageSize);
+          setActiveFilters([]);
+        }
         return;
       }
 
       const segment = providedSegment || findSelectedSegment(String(segmentId.id));
       if (!segment) {
-        pendingSegmentRef.current = null;
-        setSegmentIdRaw(null);
-        setSelectedSegment(undefined);
-        setSegmentPreference({
-          tableIdentifier,
-          segmentId: null,
-        });
+        detachSegment();
         return;
       }
 
       setSegmentIdRaw(String(segmentId.id));
       setSelectedSegment(segment);
-      setSegmentPreference({
-        tableIdentifier,
-        segmentId,
-      });
+      if (!restore) {
+        setSegmentPreference({ tableIdentifier, segmentId });
+      }
 
       if (validateActiveFilters === "loading") {
         pendingSegmentRef.current = { segmentId, segment };
@@ -205,6 +209,15 @@ export function DataTableSegmentProvider({
     },
     [
       setSegmentIdRaw,
+      setColumnVisibility,
+      setColumnSizing,
+      setSorting,
+      setSearchTerm,
+      setPageIndex,
+      setPageSize,
+      defaultPageSize,
+      detachSegment,
+      setActiveFilters,
       setSegmentPreference,
       tableIdentifier,
       findSelectedSegment,
@@ -227,7 +240,7 @@ export function DataTableSegmentProvider({
       return;
     }
     if (fetchedPreferredSegmentId && !segmentIdRaw) {
-      setSegmentId(fetchedPreferredSegmentId);
+      setSegmentId(fetchedPreferredSegmentId, undefined, true);
     } else if (segmentIdRaw) {
       const segment = findSelectedSegment(segmentIdRaw);
       setSelectedSegment(segment);
@@ -246,9 +259,9 @@ export function DataTableSegmentProvider({
 
   const clearSystemSegmentSelectionIfExists = useCallback(() => {
     if (selectedSegment?.type === "system") {
-      setSegmentId(null);
+      detachSegment();
     }
-  }, [selectedSegment, setSegmentId]);
+  }, [selectedSegment, detachSegment]);
 
   const hasStateChanged = useMemo(() => {
     if (!selectedSegment) return false;

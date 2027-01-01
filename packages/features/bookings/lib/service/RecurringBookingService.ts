@@ -28,7 +28,7 @@ export const handleNewRecurringBooking = async function (
   });
   const appsStatus: AppsStatus[] | undefined = undefined;
 
-  const numSlotsToCheckForAvailability = 1;
+  const numSlotsToCheckForAvailability = input.isOwnerBooking || input.expectedOrganizer ? data.length : 1;
 
   let thirdPartyRecurringEventId = null;
 
@@ -46,6 +46,8 @@ export const handleNewRecurringBooking = async function (
     platformBookingUrl: input.platformBookingUrl,
     platformBookingLocation: input.platformBookingLocation,
     areCalendarEventsEnabled: input.areCalendarEventsEnabled,
+    isOwnerBooking: input.isOwnerBooking,
+    expectedOrganizer: input.expectedOrganizer,
   };
 
   if (isRoundRobin) {
@@ -132,7 +134,7 @@ export const handleNewRecurringBooking = async function (
 };
 
 export interface IRecurringBookingServiceDependencies {
-  regularBookingService: RegularBookingService;
+  regularBookingService: Pick<RegularBookingService, "createBooking">;
 }
 
 /**

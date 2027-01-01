@@ -5,6 +5,7 @@ import {
   useCalendarStore,
 } from "@calcom/features/calendars/weeklyview/state/store";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
+import type { TimeFormat } from "@calcom/lib/timeFormat";
 import classNames from "@calcom/ui/classNames";
 import type React from "react";
 import { useEffect, useMemo, useRef } from "react";
@@ -21,7 +22,7 @@ import { HorizontalLines } from "./horizontalLines";
 import { Spinner } from "./spinner/Spinner";
 import { VerticalLines } from "./verticalLines";
 
-type CalendarProps = CalendarComponentProps & { mobileSupported?: boolean };
+type CalendarProps = CalendarComponentProps & { mobileSupported?: boolean; timeFormat?: TimeFormat };
 
 function CalendarInner(props: CalendarProps) {
   const container = useRef<HTMLDivElement | null>(null);
@@ -45,10 +46,29 @@ function CalendarInner(props: CalendarProps) {
   const updateCurrentTimeOnFocus = useCalendarStore((state) => state.updateCurrentTimeOnFocus ?? false);
   const highlightToday = useCalendarStore((state) => state.highlightToday ?? false);
 
-  const days = useMemo(() => getDaysBetweenDates(startDate, endDate), [startDate, endDate]);
+  const days = useMemo(() => {
+    if (!props.timeFormat) return getDaysBetweenDates(startDate, endDate);
+    const first = dayjs(startDate).tz(timezone).format("YYYY-MM-DD");
+    const last = dayjs(endDate).tz(timezone).format("YYYY-MM-DD");
+    const result = [];
+    for (
+      let key = first;
+      key <= last && result.length < 7;
+      key = dayjs(key).add(1, "day").format("YYYY-MM-DD")
+    ) {
+      result.push(dayjs.tz(key, timezone));
+    }
+    return result;
+  }, [startDate, endDate, timezone, props.timeFormat]);
   // Com um dia só na tela a coluna inteira seria "hoje": o destaque só vale na semana.
   const todayIndex =
-    highlightToday && days.length > 1 ? days.findIndex((day) => dayjs().isSame(day, "day")) : -1;
+    highlightToday && days.length > 1
+      ? days.findIndex((day) =>
+          props.timeFormat
+            ? day.format("YYYY-MM-DD") === dayjs().tz(timezone).format("YYYY-MM-DD")
+            : dayjs().isSame(day, "day")
+        )
+      : -1;
 
   const hours = useMemo(
     () => getHoursToDisplay(startHour || 0, endHour || 23, timezone),
@@ -81,6 +101,7 @@ function CalendarInner(props: CalendarProps) {
             style={{ width: "165%" }}
             className="flex max-w-full flex-none flex-col sm:max-w-none md:max-w-full">
             <DateValues
+              accountTimeZone={props.timeFormat ? timezone : undefined}
               containerNavRef={containerNav}
               days={days}
               showBorder={showBorder}
@@ -90,6 +111,7 @@ function CalendarInner(props: CalendarProps) {
             <div className="relative flex flex-auto">
               <CurrentTime
                 timezone={timezone}
+                timeFormat={props.timeFormat}
                 scrollToCurrentTime={scrollToCurrentTime}
                 updateOnFocus={updateCurrentTimeOnFocus}
               />
@@ -115,6 +137,7 @@ function CalendarInner(props: CalendarProps) {
                 }>
                 <HorizontalLines
                   hours={hours}
+                  timeFormat={props.timeFormat}
                   numberOfGridStopsPerCell={usersCellsStopsPerHour}
                   containerOffsetRef={containerOffset}
                   borderColor={borderColor}
@@ -128,7 +151,11 @@ function CalendarInner(props: CalendarProps) {
                   {days.map((day, i) => {
                     return (
                       <li key={day.toISOString()} className="relative" style={{ gridColumnStart: i + 1 }}>
-                        <EventList day={day} />
+                        <EventList
+                          day={day}
+                          timezone={props.timeFormat ? timezone : undefined}
+                          timeFormat={props.timeFormat}
+                        />
                         {/* <BlockedList day={day} containerRef={container} /> */}
                       </li>
                     );
@@ -152,6 +179,7 @@ function CalendarInner(props: CalendarProps) {
                         {/* While startDate < endDate:  */}
                         {availableTimeslots ? (
                           <AvailableCellsForDay
+                            timeFormat={props.timeFormat}
                             key={days[i].toISOString()}
                             timezone={timezone}
                             day={days[i]}
@@ -164,6 +192,7 @@ function CalendarInner(props: CalendarProps) {
                               const key = `${i}-${j}`;
                               return (
                                 <EmptyCell
+                                  timeFormat={props.timeFormat}
                                   key={key}
                                   highlighted={i === todayIndex}
                                   day={days[i]}

@@ -1,18 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
-import { shallow } from "zustand/shallow";
-
 import dayjs from "@calcom/dayjs";
-import classNames from "@calcom/ui/classNames";
-
 import { useCalendarStore } from "@calcom/features/calendars/weeklyview/state/store";
 import { calculateEventLayouts, createLayoutMap } from "@calcom/features/calendars/weeklyview/utils/overlap";
+import type { TimeFormat } from "@calcom/lib/timeFormat";
+import classNames from "@calcom/ui/classNames";
+import { useEffect, useMemo, useState } from "react";
+import { shallow } from "zustand/shallow";
 import { Event } from "./Event";
 
 type Props = {
   day: dayjs.Dayjs;
+  timezone?: string;
+  timeFormat?: TimeFormat;
 };
 
-export function EventList({ day }: Props) {
+export function EventList({ day, timezone, timeFormat }: Props) {
   const { startHour, events, eventOnClick, selectedBookingUid } = useCalendarStore(
     (state) => ({
       startHour: state.startHour,
@@ -27,9 +28,13 @@ export function EventList({ day }: Props) {
 
   const dayEvents = useMemo(() => {
     return events.filter((event) => {
-      return dayjs(event.start).isSame(day, "day") && !event.options?.allDay;
+      return (
+        (timezone
+          ? dayjs(event.start).tz(timezone).format("YYYY-MM-DD") === day.format("YYYY-MM-DD")
+          : dayjs(event.start).isSame(day, "day")) && !event.options?.allDay
+      );
     });
-  }, [events, day]);
+  }, [events, day, timezone]);
 
   const layoutMap = useMemo(() => {
     const layouts = calculateEventLayouts(dayEvents);
@@ -39,8 +44,8 @@ export function EventList({ day }: Props) {
   const eventCalculations = useMemo(() => {
     return new Map(
       dayEvents.map((event) => {
-        const eventStart = dayjs(event.start);
-        const eventEnd = dayjs(event.end);
+        const eventStart = timezone ? dayjs(event.start).tz(timezone) : dayjs(event.start);
+        const eventEnd = timezone ? dayjs(event.end).tz(timezone) : dayjs(event.end);
         const eventDuration = eventEnd.diff(eventStart, "minutes");
         const eventStartHour = eventStart.hour();
         const eventStartDiff = (eventStartHour - (startHour || 0)) * 60 + eventStart.minute();
@@ -55,7 +60,7 @@ export function EventList({ day }: Props) {
         ];
       })
     );
-  }, [dayEvents, startHour]);
+  }, [dayEvents, startHour, timezone]);
 
   // Find which overlap group the hovered event belongs to
   const hoveredEventLayout = hoveredEventId ? layoutMap.get(hoveredEventId) : null;
@@ -123,6 +128,8 @@ export function EventList({ day }: Props) {
             }}>
             <Event
               event={event}
+              timezone={timezone}
+              timeFormat={timeFormat}
               eventDuration={eventDuration}
               onEventClick={eventOnClick}
               isHovered={isHovered}

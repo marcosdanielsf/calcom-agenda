@@ -29,7 +29,7 @@ import { CredentialRepository } from "@calcom/features/credentials/repositories/
 import { symmetricDecrypt } from "@calcom/lib/crypto";
 import type { DestinationCalendar } from "@calcom/prisma/client";
 import type { CredentialForCalendarService } from "@calcom/types/Credential";
-import EventManager from "./EventManager";
+import EventManager, { getLocationRequestFromIntegration } from "./EventManager";
 
 vi.mock("@calcom/prisma", () => ({
   prisma,
@@ -67,6 +67,7 @@ function buildCalDAVCredential(data: {
     user: { email: "test@example.com" },
     teamId: null,
     appId: "caldav-calendar",
+    encryptedKey: null,
     invalid: false,
     delegatedTo: null,
     delegationCredentialId: null,
@@ -85,6 +86,7 @@ function buildDestinationCalendar(data: {
     userId: 1,
     eventTypeId: null,
     credentialId: null,
+    customCalendarReminder: null,
     primaryEmail: null,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -106,6 +108,7 @@ function buildCalendarCredential(data: {
     user: { email: "test@example.com" },
     teamId: null,
     appId: "google-calendar",
+    encryptedKey: null,
     invalid: false,
     delegatedTo: null,
     delegationCredentialId: null,
@@ -126,11 +129,25 @@ function buildVideoCredential(data: {
     user: { email: "test@example.com" },
     teamId: null,
     appId: "zoom",
+    encryptedKey: null,
     invalid: false,
     delegatedTo: null,
     delegationCredentialId: null,
   };
 }
+
+describe("Meet conference requests", () => {
+  it("isolates bookings and reuses the same request for a retry", () => {
+    const requestId = (uid?: string): string | undefined =>
+      getLocationRequestFromIntegration("integrations:google:meet", uid)?.conferenceData.createRequest
+        .requestId;
+    const first = requestId("booking-a");
+    expect(first).toBeTruthy();
+    expect(requestId("booking-a")).toBe(first);
+    expect(requestId("booking-b")).not.toBe(first);
+    expect(requestId()).not.toBe(requestId());
+  });
+});
 
 describe("EventManager CalDAV credential validation", () => {
   let eventManager: EventManager;
@@ -141,6 +158,15 @@ describe("EventManager CalDAV credential validation", () => {
       credentials: [],
       destinationCalendar: null,
     });
+  });
+
+  it("keeps legacy cleanup tolerant but refuses an unverified organizer removal", async () => {
+    const event = { uid: "test" } as Parameters<EventManager["cancelEvent"]>[0];
+    const refs = [{ uid: "remote", type: "unknown_calendar", credentialId: 88,
+      externalCalendarId: null, thirdPartyRecurringEventId: null }];
+    await expect(eventManager.cancelEvent(event, refs, false, true)).rejects.toThrow("External cancellation not confirmed");
+    await expect(eventManager.cancelEvent(event, refs, false)).resolves.toBeUndefined();
+    await expect(eventManager.cancelEvent(event, [], false, true)).resolves.toBeUndefined();
   });
 
   describe("extractServerUrlFromCredential", () => {

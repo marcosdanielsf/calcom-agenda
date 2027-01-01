@@ -4,6 +4,7 @@ import {
   updateMeetingTokenIfExpired,
 } from "@calcom/app-store/dailyvideo/lib/VideoApiAdapter";
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
+import { canManageSeatBooking, seatVisibility } from "@calcom/features/bookings/lib/get-booking";
 import { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import { EventTypeRepository } from "@calcom/features/eventtypes/repositories/eventTypeRepository";
 import { getCalVideoReference } from "@calcom/features/get-cal-video-reference";
@@ -211,7 +212,10 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
 
   const sessionUserId = session?.user?.impersonatedBy ? session.user.impersonatedBy.id : session?.user.id;
   const sessionUserEmail = session?.user?.email;
-  const isOrganizer = await checkIfUserIsHost({
+  const seated = !!(booking.eventType?.seatsPerTimeSlot || booking._count.seatsReferences);
+  const isOrganizer = seated
+    ? await canManageSeatBooking(booking.user?.id, booking.eventType?.id, sessionUserId)
+    : await checkIfUserIsHost({
     booking: {
       eventTypeId: bookingObj.eventType?.id,
       user: bookingObj.user,
@@ -277,6 +281,10 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     isOrganizer,
   });
 
+  const seatGuest = seated && !isOrganizer;
+  const access = seatVisibility(booking.user?.id, session?.user, isOrganizer, booking.eventType?.seatsShowAttendees);
+  const hideOrganizerEmail = !!booking.eventType?.hideOrganizerEmail;
+
   return {
     props: {
       meetingUrl: videoReference.meetingUrl ?? "",
@@ -284,14 +292,20 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
         meetingPassword: videoReference.meetingPassword,
       }),
       booking: {
-        ...bookingObj,
-        ...(bookingObj.description && { description: md.render(bookingObj.description) }),
-        user: bookingObj.user
+        uid: booking.uid,
+        title: seatGuest ? booking.eventType?.title ?? "" : booking.title,
+        startTime: bookingObj.startTime,
+        endTime: bookingObj.endTime,
+        eventType: { hideOrganizerEmail },
+        attendees: seatGuest ? booking.attendees.filter(({ email }) => access.visible(email)) : booking.attendees,
+        description: !seatGuest && booking.description ? md.render(booking.description) : null,
+        user: booking.user
           ? {
-              ...bookingObj.user,
-              organization: profile?.organization,
+              name: booking.user.name,
+              timeZone: booking.user.timeZone,
+              email: hideOrganizerEmail ? null : booking.user.email,
             }
-          : bookingObj.user,
+          : null,
       },
       hasTeamPlan: !!hasTeamPlan,
       calVideoLogo,

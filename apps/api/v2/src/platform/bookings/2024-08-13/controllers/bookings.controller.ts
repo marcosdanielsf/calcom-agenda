@@ -282,7 +282,9 @@ export class BookingsController_2024_08_13 {
 
     const { bookings, pagination } = await this.bookingsService.getBookings(queryParams, {
       email: user.email,
+      emailVerified: user.emailVerified,
       id: user.id,
+      isSystemAdmin: user.isSystemAdmin,
       orgId: profile?.organizationId ?? undefined,
     });
 
@@ -528,8 +530,11 @@ export class BookingsController_2024_08_13 {
       `,
   })
   @HttpCode(HttpStatus.OK)
-  async getCalendarLinks(@Param("bookingUid") bookingUid: string): Promise<CalendarLinksOutput_2024_08_13> {
-    const calendarLinks = await this.bookingsService.getCalendarLinks(bookingUid);
+  async getCalendarLinks(
+    @Param("bookingUid") bookingUid: string,
+    @GetUser() user: ApiAuthGuardUser
+  ): Promise<CalendarLinksOutput_2024_08_13> {
+    const calendarLinks = await this.bookingsService.getCalendarLinks(bookingUid, user);
 
     return {
       status: SUCCESS_STATUS,

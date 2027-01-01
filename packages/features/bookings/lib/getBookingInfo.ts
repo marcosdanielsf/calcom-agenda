@@ -9,7 +9,10 @@ const getBookingInfo = async (uid: string) => {
     return { bookingInfoRaw: undefined, bookingInfo: undefined };
   }
 
-  const bookingInfo = getBookingWithResponses(bookingInfoRaw);
+  const bookingInfo = getBookingWithResponses(
+    bookingInfoRaw,
+    !!(bookingInfoRaw.eventType?.seatsPerTimeSlot || bookingInfoRaw.seatsReferences.length)
+  );
 
   return { bookingInfoRaw, bookingInfo };
 };

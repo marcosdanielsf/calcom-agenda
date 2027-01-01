@@ -6,7 +6,7 @@ export const DEST_ROUTES = {
   availability: "/availability",
   // Integrações do Nexus abre direto nos calendários conectados: a loja de apps mostra nome de fornecedor.
   apps: "/settings/my-account/calendars",
-  settings: "/settings/my-account/profile",
+  settings: "/settings/my-account/general",
 } as const;
 
 export type NexusSsoDest = keyof typeof DEST_ROUTES;

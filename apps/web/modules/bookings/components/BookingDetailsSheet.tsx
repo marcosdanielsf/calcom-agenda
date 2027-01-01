@@ -36,6 +36,8 @@ import assignmentReasonBadgeTitleMap from "@lib/booking/assignmentReasonBadgeTit
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { z } from "zod";
+import { useNexusShell } from "~/shell/NexusShell";
+import { nexusBookingStatusKey } from "../lib/validStatuses";
 import { AcceptBookingButton } from "../../../components/booking/AcceptBookingButton";
 import { BookingActionsDropdown } from "../../../components/booking/actions/BookingActionsDropdown";
 import { BookingActionsStoreProvider } from "../../../components/booking/actions/BookingActionsStoreProvider";
@@ -228,6 +230,8 @@ function BookingDetailsSheetInner({
   const startTime = dayjs(booking.startTime).tz(userTimeZone);
   const endTime = dayjs(booking.endTime).tz(userTimeZone);
 
+  const nexus = useNexusShell();
+  const nexusStatus = nexus ? nexusBookingStatusKey(booking) : null;
   const statusBadge = useMemo(() => {
     if (booking.rescheduled) {
       return {
@@ -238,9 +242,11 @@ function BookingDetailsSheetInner({
 
     switch (booking.status) {
       case "ACCEPTED":
-        return { variant: "green" as const, label: t("confirmed") };
+        return nexusStatus === "agenda_booking_no_show"
+          ? { variant: "red" as const, label: t(nexusStatus) }
+          : { variant: "green" as const, label: t(nexusStatus ?? "confirmed") };
       case "PENDING":
-        return { variant: "orange" as const, label: t("pending") };
+        return { variant: "orange" as const, label: t(nexusStatus ?? "pending") };
       case "CANCELLED":
         return { variant: "red" as const, label: t("cancelled") };
       case "REJECTED":
@@ -248,7 +254,7 @@ function BookingDetailsSheetInner({
       default:
         return { variant: "gray" as const, label: booking.status };
     }
-  }, [booking.status, booking.rescheduled, t]);
+  }, [booking.status, booking.rescheduled, nexusStatus, t]);
 
   const isPending = booking.status === BookingStatus.PENDING;
 
@@ -469,6 +475,7 @@ function BookingDetailsSheetInner({
             )}
 
             <BookingActionsDropdown
+              key={booking.uid}
               booking={{
                 ...booking,
                 listingStatus:
@@ -484,6 +491,7 @@ function BookingDetailsSheetInner({
               }}
               usePortal={false}
               context="details"
+              onOwnerChange={handleClose}
             />
           </div>
         </SheetFooter>

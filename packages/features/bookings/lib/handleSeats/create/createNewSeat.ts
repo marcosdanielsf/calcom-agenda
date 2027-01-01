@@ -50,8 +50,12 @@ export async function addSeatToBooking(input: AddSeatInput, prismaClient: Prisma
     const freshBooking = await tx.booking.findUnique({
       where: { uid: input.bookingUid },
       select: {
+        id: true,
+        status: true,
+        eventType: { select: { seatsPerTimeSlot: true, metadata: true } },
         attendees: {
           select: {
+            email: true,
             bookingSeat: {
               select: { id: true },
             },
@@ -62,6 +66,18 @@ export async function addSeatToBooking(input: AddSeatInput, prismaClient: Prisma
 
     if (!freshBooking) {
       throw new HttpError({ statusCode: 404, message: "Booking not found" });
+    }
+
+    const metadata = freshBooking.eventType?.metadata;
+    if (metadata && typeof metadata === "object" && !Array.isArray(metadata) && metadata.nexusClass === true) {
+      if (freshBooking.id !== input.bookingId || freshBooking.status !== BookingStatus.ACCEPTED ||
+          metadata.nexusBookingPaused || !freshBooking.eventType?.seatsPerTimeSlot ||
+          freshBooking.attendees.some(({ email }) => email.toLowerCase() === input.attendee.email.toLowerCase())) {
+        throw new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
+      }
+      if (freshBooking.attendees.length >= freshBooking.eventType.seatsPerTimeSlot) {
+        throw new HttpError({ statusCode: 409, message: ErrorCode.BookingSeatsFull });
+      }
     }
 
     // Check seat availability with fresh data

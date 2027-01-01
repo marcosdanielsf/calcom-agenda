@@ -27,7 +27,9 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
   const bookingObj = Object.assign(
     {},
     {
-      title: booking.title,
+      title: booking.eventType?.seatsPerTimeSlot || booking._count.seatsReferences
+        ? booking.eventType?.title ?? ""
+        : booking.title,
       startTime: booking.startTime.toString(),
       endTime: booking.endTime.toString(),
     }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { trpc } from "@calcom/trpc/react";
@@ -18,17 +18,8 @@ type EventCalendarSwitchProps = ICalendarSwitchProps & {
 };
 
 const CalendarSwitch = (props: ICalendarSwitchProps) => {
-  const {
-    title,
-    externalId,
-    type,
-    isChecked,
-    name,
-    credentialId,
-    delegationCredentialId,
-    eventTypeId,
-    disabled,
-  } = props;
+  const { externalId, type, isChecked, name, credentialId, delegationCredentialId, eventTypeId, disabled } =
+    props;
   const [checkedInternal, setCheckedInternal] = useState(isChecked);
   const utils = trpc.useUtils();
   const { t } = useLocale();
@@ -52,7 +43,7 @@ const CalendarSwitch = (props: ICalendarSwitchProps) => {
           body: JSON.stringify(body),
         });
 
-        if (!res.ok) {
+        if (!res.ok || (await res.json().catch(() => null))?.selected !== true) {
           throw new Error("Something went wrong");
         }
       } else {
@@ -63,7 +54,8 @@ const CalendarSwitch = (props: ICalendarSwitchProps) => {
           },
         });
 
-        if (!res.ok) {
+        const receipt = await res.json().catch(() => null);
+        if (!res.ok || receipt?.selected !== false || receipt?.removed !== true) {
           throw new Error("Something went wrong");
         }
       }
@@ -72,11 +64,14 @@ const CalendarSwitch = (props: ICalendarSwitchProps) => {
       await utils.viewer.apps.integrations.invalidate();
       await utils.viewer.calendars.connectedCalendars.invalidate();
     },
-    onError() {
-      setCheckedInternal(false);
-      showToast(`Something went wrong when toggling "${title}"`, "error");
+    onError(_error, { isOn }) {
+      setCheckedInternal(!isOn);
+      showToast(t("something_went_wrong"), "error");
     },
   });
+  useEffect(() => {
+    if (!mutation.isPending) setCheckedInternal(isChecked);
+  }, [isChecked, mutation.isPending]);
   return (
     <div className={classNames("my-2 flex flex-row items-center")}>
       <div className="flex pl-2">
@@ -84,9 +79,9 @@ const CalendarSwitch = (props: ICalendarSwitchProps) => {
           id={externalId}
           checked={checkedInternal}
           disabled={disabled || mutation.isPending}
-          onCheckedChange={async (isOn: boolean) => {
+          onCheckedChange={(isOn: boolean) => {
             setCheckedInternal(isOn);
-            await mutation.mutate({ isOn });
+            mutation.mutate({ isOn });
           }}
         />
       </div>
@@ -104,9 +99,7 @@ const CalendarSwitch = (props: ICalendarSwitchProps) => {
           {t("adding_events_to")}
         </span>
       )}
-      {mutation.isPending && (
-        <RotateCwIcon className="text-muted h-4 w-4 animate-spin ltr:ml-1 rtl:mr-1" />
-      )}
+      {mutation.isPending && <RotateCwIcon className="text-muted h-4 w-4 animate-spin ltr:ml-1 rtl:mr-1" />}
     </div>
   );
 };

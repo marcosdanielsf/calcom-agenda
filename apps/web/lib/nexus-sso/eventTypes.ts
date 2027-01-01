@@ -2,7 +2,11 @@
 // O catalogo (preco, foto, categoria) e do Nexus; aqui ficam so o que a reserva precisa:
 // titulo, duracao, descricao, visibilidade e ordem. Plano no repo do Nexus:
 // docs/plans/2026-10-08-1645-agenda-servicos-v2-catalogo-nexus-horario-motor.md.
-import { randomBytes, randomUUID } from "node:crypto";
+import { seatAllowedLocations } from "@calcom/app-store/locations";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import process from "node:process";
+import { MAX_SERVICE_BUFFER_MINUTES } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
+import { MAX_EVENT_DURATION_MINUTES, MIN_EVENT_DURATION_MINUTES } from "@calcom/lib/constants";
 import slugify from "@calcom/lib/slugify";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
@@ -76,6 +80,7 @@ export async function verifyNexusEventTypesToken(
 export const nexusEventTypeInputSchema = z
   .object({
     nexusServiceId: z.string().uuid(),
+    nexusServiceTipo: z.enum(["servico", "aluguel"]).optional(),
     eventTypeId: z.number().int().positive().nullable(),
     title: z.string().trim().min(1).max(200),
     lengthMinutes: z.number().int().min(1).max(1440),
@@ -84,6 +89,16 @@ export const nexusEventTypeInputSchema = z
     position: z.number().int().min(0).max(100000),
     // Vagas por horario (reserva em grupo). Ausente = nao mexe; nulo = volta a um cliente por horario.
     seatsPerTimeSlot: z.number().int().min(2).max(100).nullable().optional(),
+    beforeEventBuffer: z.number().int().min(0).max(MAX_SERVICE_BUFFER_MINUTES).optional(),
+    afterEventBuffer: z.number().int().min(0).max(MAX_SERVICE_BUFFER_MINUTES).optional(),
+    nexusProcessing: z
+      .object({
+        inicioMin: z.number().int().positive(),
+        duracaoMin: z.number().int().positive(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     // Atendimento em domicilio: true garante a pergunta obrigatoria de endereco na reserva, false
     // tira essa pergunta, ausente = nao mexe nas perguntas (Nexus antigo).
     requireServiceAddress: z.boolean().optional(),
@@ -97,9 +112,106 @@ export const nexusEventTypeInputSchema = z
   .strict()
   .refine((v) => (v.tenantId === undefined) === (v.workspaceKey === undefined), {
     message: "tenantId e workspaceKey vem juntos",
-  });
+  })
+  .refine(
+    (v) =>
+      !v.nexusProcessing ||
+      (!v.seatsPerTimeSlot && v.nexusProcessing.inicioMin + v.nexusProcessing.duracaoMin < v.lengthMinutes),
+    {
+      path: ["nexusProcessing"],
+    }
+  );
 
 export type NexusEventTypeInput = z.infer<typeof nexusEventTypeInputSchema>;
+
+const plainDraftText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .refine((text) => !/[<>]|https?:\/\/|www\.|\]\s*\(/i.test(text));
+const draftSchema = z
+  .object({
+    title: plainDraftText(100).refine(
+      (text) => new RegExp("[\\p{L}\\p{N}]", "u").test(text) && !/[\r\n]/.test(text)
+    ),
+    length: z.number().int().min(MIN_EVENT_DURATION_MINUTES).max(MAX_EVENT_DURATION_MINUTES),
+    description: plainDraftText(500),
+  })
+  .strict();
+
+export async function requestCalendarDraft(userId: number, input: string) {
+  const request = z.string().trim().min(1).max(600).safeParse(input);
+  const invalid = { error: "agenda_ai_invalid" } as const;
+  const unavailable = { error: "agenda_ai_error" } as const;
+  const reopen = { error: "agenda_ai_session" } as const;
+  if (!request.success) return invalid;
+  try {
+    const base = new URL(process.env.NEXUS_AGENDA_MOTOR_WEBHOOK_URL?.trim() ?? "");
+    const local = process.env.NODE_ENV !== "production" && base.hostname === "127.0.0.1";
+    if ((!local && base.protocol !== "https:") || base.username || base.password || base.search || base.hash)
+      return unavailable;
+    const hooks = await prisma.webhook.findMany({
+      where: {
+        userId,
+        eventTypeId: null,
+        teamId: null,
+        appId: null,
+        platform: false,
+        platformOAuthClientId: null,
+        payloadTemplate: null,
+        active: true,
+        subscriberUrl: { startsWith: `${base.href}?` },
+      },
+      select: { subscriberUrl: true, secret: true },
+      take: 2,
+    });
+    if (hooks.length !== 1) return reopen;
+    const stored = new URL(hooks[0].subscriberUrl);
+    const tenantId = stored.searchParams.get("tenant");
+    const workspaceKey = stored.searchParams.get("workspace");
+    if (
+      !tenantId ||
+      !z.string().uuid().safeParse(tenantId).success ||
+      !workspaceKey ||
+      workspaceKey.length > 100
+    )
+      return reopen;
+    // A user-editable subscription cannot authorize a different account.
+    const expected = webhookFor({ tenantId, workspaceKey });
+    if (expected.subscriberUrl !== stored.href || expected.secret !== hooks[0].secret) return reopen;
+    const endpoint = new URL("/api/nexus/agenda/motor/calendario/rascunho", base.origin);
+    endpoint.search = stored.search;
+    const body = JSON.stringify({ request: request.data, expiresAt: Math.floor(Date.now() / 1000) + 25 });
+    const signature = createHmac("sha256", expected.secret)
+      .update(`agenda-calendar-draft:v1:${body}`)
+      .digest("hex");
+    const response = await fetch(endpoint, {
+      method: "POST",
+      body,
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(25000),
+      headers: { "Content-Type": "application/json", "x-cal-signature-256": signature },
+    });
+    if (response.status === 412) return { error: "agenda_ai_key" } as const;
+    if (response.status === 429) return { error: "agenda_ai_limit" } as const;
+    if (response.status === 401 || response.status === 400) return reopen;
+    const result: unknown = await response.json().catch(() => null);
+    if (!response.ok)
+      return response.status === 502 &&
+        z.object({ error: z.literal("draft_invalid") }).safeParse(result).success
+        ? invalid
+        : unavailable;
+    const draft = draftSchema.safeParse(result);
+    if (!draft.success) return invalid;
+    const slug = slugify(draft.data.title);
+    if (!slug) return invalid;
+    return { draft: { ...draft.data, slug } };
+  } catch {
+    return unavailable;
+  }
+}
 
 /** Escopo da conta quando o corpo traz os dois campos; null para corpo antigo. */
 export function eventTypeScopeOf(
@@ -112,32 +224,14 @@ export function eventTypeScopeOf(
 
 /**
  * Deixa UM webhook no tipo, apontando para o endereco escopado da conta. Idempotente: acha o
- * webhook do mesmo destino-base (mesmo que de outra conta, se a pagina mudou) e atualiza; so cria
- * quando nao ha nenhum. Webhook de outro destino, posto por outra pessoa, nao e tocado.
+ * webhook do mesmo destino-base e escopo e atualiza; so cria quando nao ha nenhum.
+ * Webhook de outra subconta ou destino nao e repontado.
  */
 export async function ensureNexusEventTypeWebhook(
   eventTypeId: number,
   webhook: { subscriberUrl: string; secret: string }
 ): Promise<void> {
-  const base = webhook.subscriberUrl.split("?")[0];
-  const existing = await prisma.webhook.findMany({
-    where: { eventTypeId, subscriberUrl: { startsWith: base } },
-    select: { id: true },
-    orderBy: { id: "asc" },
-  });
-  const data = { ...webhook, active: true, eventTriggers: WEBHOOK_TRIGGERS };
-  if (existing.length > 0) {
-    await prisma.webhook.update({ where: { id: existing[0].id }, data });
-    // Webhook nao tem unique por tipo e destino: duas chamadas ao mesmo tempo podem ter criado dois.
-    // Sobrando um por destino, a reserva nao avisa o Nexus duas vezes.
-    if (existing.length > 1) {
-      await prisma.webhook.deleteMany({ where: { id: { in: existing.slice(1).map((w) => w.id) } } });
-    }
-    return;
-  }
-  await prisma.webhook.create({
-    data: { ...data, id: randomUUID(), eventType: { connect: { id: eventTypeId } } },
-  });
+  await ensureSubscription({ eventTypeId }, webhook);
 }
 
 /**
@@ -153,21 +247,86 @@ export async function ensureNexusUserWebhook(
   userId: number,
   webhook: { subscriberUrl: string; secret: string }
 ): Promise<void> {
+  await ensureSubscription({ userId, eventTypeId: null }, webhook);
+}
+
+async function ensureSubscription(
+  target: { userId: number; eventTypeId: null } | { eventTypeId: number },
+  webhook: { subscriberUrl: string; secret: string }
+) {
   const base = webhook.subscriberUrl.split("?")[0];
+  const where = {
+    ...target,
+    teamId: null,
+    appId: null,
+    platform: false,
+    platformOAuthClientId: null,
+    payloadTemplate: null,
+    OR: [{ subscriberUrl: base }, { subscriberUrl: { startsWith: `${base}?` } }],
+  };
   const existing = await prisma.webhook.findMany({
-    where: { userId, eventTypeId: null, teamId: null, subscriberUrl: { startsWith: base } },
-    select: { id: true },
+    where,
+    select: { id: true, active: true, eventTriggers: true, subscriberUrl: true },
     orderBy: { id: "asc" },
   });
-  const data = { ...webhook, active: true, eventTriggers: WEBHOOK_TRIGGERS };
-  if (existing.length > 0) {
-    await prisma.webhook.update({ where: { id: existing[0].id }, data });
-    if (existing.length > 1) {
-      await prisma.webhook.deleteMany({ where: { id: { in: existing.slice(1).map((w) => w.id) } } });
+  if (target.eventTypeId && existing.length) {
+    const desired = new URL(webhook.subscriberUrl).searchParams;
+    for (const row of existing) {
+      const saved = new URL(row.subscriberUrl).searchParams;
+      if (
+        (saved.has("tenant") || saved.has("workspace")) &&
+        (saved.get("tenant") !== desired.get("tenant") || saved.get("workspace") !== desired.get("workspace"))
+      ) {
+        throw new Error("nexus-event-types: webhook de outra subconta");
+      }
+    }
+  }
+  if (!existing.length) {
+    // Dois upserts do mesmo calendário podem ler vazio juntos. O id estável impede duas assinaturas ativas.
+    const eventTypeId = target.eventTypeId;
+    const hash = eventTypeId
+      ? createHash("sha256").update(`nexus-webhook:${eventTypeId}:${base}`).digest("hex")
+      : null;
+    const id = hash
+      ? `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`
+      : randomUUID();
+    try {
+      await prisma.webhook.create({
+        data: { ...target, ...webhook, active: true, eventTriggers: WEBHOOK_TRIGGERS, id },
+      });
+    } catch (error) {
+      if (
+        !hash ||
+        !(typeof error === "object" && error !== null && "code" in error && error.code === "P2002")
+      )
+        throw error;
+      const winner = await prisma.webhook.findUnique({
+        where: { id },
+        select: { eventTypeId: true, subscriberUrl: true, secret: true, active: true },
+      });
+      if (
+        winner?.eventTypeId !== eventTypeId ||
+        winner.subscriberUrl !== webhook.subscriberUrl ||
+        winner.secret !== webhook.secret ||
+        !winner.active
+      )
+        throw error;
     }
     return;
   }
-  await prisma.webhook.create({ data: { ...data, id: randomUUID(), user: { connect: { id: userId } } } });
+  // An inactive row is a deliberate opt-out, including when disabled between read and update.
+  const [first, ...duplicates] = existing.filter((row) => row.active);
+  if (!first) return;
+  const eventTriggers = Array.from(new Set([...WEBHOOK_TRIGGERS, ...first.eventTriggers]));
+  const updated = await prisma.webhook.updateMany({
+    where: { ...where, id: first.id, active: true },
+    data: { ...webhook, eventTriggers },
+  });
+  if (updated.count && duplicates.length) {
+    await prisma.webhook.deleteMany({
+      where: { ...where, active: true, id: { in: duplicates.map((row) => row.id) } },
+    });
+  }
 }
 
 // A Agenda ordena por `position` decrescente; no Nexus a ordem 0 vem primeiro.
@@ -254,7 +413,7 @@ export async function upsertNexusEventType(
   userId: number,
   input: NexusEventTypeInput
 ): Promise<{ eventTypeId: number; slug: string }> {
-  const select = { id: true, slug: true, bookingFields: true, metadata: true } as const;
+  const select = { id: true, slug: true, bookingFields: true, metadata: true, locations: true } as const;
   let existing = input.eventTypeId
     ? await prisma.eventType.findFirst({ where: { id: input.eventTypeId, userId }, select })
     : null;
@@ -270,6 +429,8 @@ export async function upsertNexusEventType(
     description: input.description,
     hidden: input.hidden,
     position: POSITION_TOPO - input.position,
+    ...(input.beforeEventBuffer === undefined ? {} : { beforeEventBuffer: input.beforeEventBuffer }),
+    ...(input.afterEventBuffer === undefined ? {} : { afterEventBuffer: input.afterEventBuffer }),
     ...(input.seatsPerTimeSlot === undefined
       ? {}
       : input.seatsPerTimeSlot === null
@@ -289,7 +450,14 @@ export async function upsertNexusEventType(
     input.requireServiceAddress === undefined
       ? null
       : bookingFieldsWithServiceAddress(existing?.bookingFields ?? null, input.requireServiceAddress);
-  const withFields = bookingFields ? { ...data, bookingFields } : data;
+  // Turning a type into a class drops the locations a participant would fill in.
+  const stored = input.seatsPerTimeSlot && Array.isArray(existing?.locations) ? existing.locations : null;
+  const allowed = stored ? seatAllowedLocations(stored as { type: string }[]) : null;
+  const withFields = {
+    ...data,
+    ...(bookingFields ? { bookingFields } : {}),
+    ...(allowed && allowed.length !== stored?.length ? { locations: allowed } : {}),
+  };
   const currentMetadata =
     existing?.metadata && typeof existing.metadata === "object" && !Array.isArray(existing.metadata)
       ? existing.metadata
@@ -297,6 +465,14 @@ export async function upsertNexusEventType(
   const metadata = {
     ...currentMetadata,
     nexusServiceId: input.nexusServiceId,
+    ...(input.nexusServiceTipo === undefined ? {} : { nexusServiceTipo: input.nexusServiceTipo }),
+    ...(input.nexusProcessing === undefined
+      ? {}
+      : {
+          nexusProcessing: input.nexusProcessing
+            ? `${input.nexusProcessing.inicioMin}:${input.nexusProcessing.duracaoMin}`
+            : null,
+        }),
     ...(input.requiresBookingPayment === undefined
       ? {}
       : { requiresBookingPayment: input.requiresBookingPayment }),
@@ -304,7 +480,12 @@ export async function upsertNexusEventType(
   if (existing) {
     const updated = await prisma.eventType.update({
       where: { id: existing.id },
-      data: input.requiresBookingPayment === undefined ? withFields : { ...withFields, metadata },
+      data:
+        input.requiresBookingPayment === undefined &&
+        input.nexusProcessing === undefined &&
+        input.nexusServiceTipo === undefined
+          ? withFields
+          : { ...withFields, metadata },
       select,
     });
     return { eventTypeId: updated.id, slug: updated.slug };

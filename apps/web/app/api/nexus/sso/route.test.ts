@@ -27,7 +27,10 @@ vi.mock("@calcom/prisma", async () => {
 vi.mock("@calcom/lib/logger", () => ({
   default: { getSubLogger: () => logSpies, ...logSpies },
 }));
-vi.mock("@calcom/lib/constants", () => ({ WEBAPP_URL: "https://agenda.socialfy.me" }));
+vi.mock("@calcom/lib/constants", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@calcom/lib/constants")>()),
+  WEBAPP_URL: "https://agenda.socialfy.me",
+}));
 vi.mock("@calcom/lib/server/username", () => ({
   isUsernameReservedDueToMigration: vi.fn().mockResolvedValue(false),
 }));
@@ -260,7 +263,7 @@ describe("POST /api/nexus/sso, sucesso", () => {
       bookings: "/bookings/upcoming",
       availability: "/availability",
       apps: "/settings/my-account/calendars",
-      settings: "/settings/my-account/profile",
+      settings: "/settings/my-account/general",
     };
     for (const [dest, route] of Object.entries(map)) {
       const res = await call(await okReq({ dest, theme: "neon" }));

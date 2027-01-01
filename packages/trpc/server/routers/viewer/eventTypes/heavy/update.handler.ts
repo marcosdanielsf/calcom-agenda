@@ -1,7 +1,9 @@
 import type { appDataSchemas } from "@calcom/app-store/apps.schemas.generated";
 import { DailyLocationType } from "@calcom/app-store/constants";
+import { seatAllowedLocations } from "@calcom/app-store/locations";
 import { eventTypeAppMetadataOptionalSchema } from "@calcom/app-store/zod-utils";
 import { CalVideoSettingsRepository } from "@calcom/features/calVideoSettings/repositories/CalVideoSettingsRepository";
+import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { HashedLinkRepository } from "@calcom/features/hashedLink/lib/repository/HashedLinkRepository";
 import { HashedLinkService } from "@calcom/features/hashedLink/lib/service/HashedLinkService";
 import { MembershipRepository } from "@calcom/features/membership/repositories/MembershipRepository";
@@ -58,6 +60,9 @@ type UpdateOptions = {
 export type UpdateEventTypeReturn = Awaited<ReturnType<typeof updateHandler>>;
 
 export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
+  if (isNexusServiceCollective(input.metadata)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "agenda_service_calendar_managed" });
+  }
   const {
     schedule,
     instantMeetingSchedule,
@@ -98,7 +103,9 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
   const eventType = await ctx.prisma.eventType.findUniqueOrThrow({
     where: { id },
     select: {
+      updatedAt: true,
       title: true,
+      metadata: true,
       locations: true,
       description: true,
       seatsPerTimeSlot: true,
@@ -176,6 +183,10 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
     },
   });
 
+  if (isNexusServiceCollective(eventType.metadata)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "agenda_service_calendar_managed" });
+  }
+
   if (input.teamId && eventType.team?.id && input.teamId !== eventType.team.id) {
     throw new TRPCError({ code: "UNAUTHORIZED" });
   }
@@ -189,6 +200,13 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
       code: "BAD_REQUEST",
       message: "Recurring Events and Offer Seats cannot be active at the same time.",
     });
+  }
+
+  if (finalSeatsPerTimeSlot && (locations !== undefined || seatsPerTimeSlot !== undefined)) {
+    const parsed = eventTypeLocations.safeParse((locations === undefined ? eventType.locations : locations) ?? []);
+    if (parsed.success && seatAllowedLocations(parsed.data).length !== parsed.data.length) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "seats_location_set_by_host_only" });
+    }
   }
 
   const teamId = input.teamId || eventType.team?.id;
@@ -698,14 +716,60 @@ export const updateHandler = async ({ ctx, input }: UpdateOptions) => {
   };
 
   let updatedEventType: UpdatedEventTypeResult;
+  // A edição comum nunca deve reativar reservas a partir de um formulário antigo.
+  if (rest.metadata !== undefined) {
+    const current = eventType.metadata;
+    const paused =
+      current &&
+      typeof current === "object" &&
+      !Array.isArray(current) &&
+      current.nexusBookingPaused === true;
+    if (paused) data.metadata = { ...rest.metadata, nexusBookingPaused: true };
+    else if (rest.metadata && "nexusBookingPaused" in rest.metadata) {
+      const next = { ...rest.metadata };
+      delete next.nexusBookingPaused;
+      data.metadata = next;
+    }
+  }
+  // Keep server-owned markers when the editor submits a partial metadata object.
+  const original = eventType.metadata;
+  if (
+    rest.metadata !== undefined &&
+    original && typeof original === "object" && !Array.isArray(original) &&
+    typeof original.nexusServiceId === "string" &&
+    (original.nexusServiceTipo === "aluguel" || original.nexusServiceTipo === "servico")
+  ) {
+    const next = data.metadata === Prisma.DbNull ? {} : (data.metadata as Prisma.InputJsonObject);
+    data.metadata = { ...next, nexusServiceId: original.nexusServiceId, nexusServiceTipo: original.nexusServiceTipo };
+  }
+  if (original && typeof original === "object" && !Array.isArray(original) && original.nexusHostless === true) {
+    if (users?.length || seatsPerTimeSlot) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "agenda_hostless_hint" });
+    }
+    data.hidden = true;
+    if (rest.metadata !== undefined) {
+      const next = data.metadata === Prisma.DbNull ? {} : data.metadata as Prisma.InputJsonObject;
+      data.metadata = { ...next, nexusHostless: true, nexusBookingPaused: true };
+    }
+  }
+  if (original && typeof original === "object" && !Array.isArray(original) && original.nexusClass === true) {
+    if (!(seatsPerTimeSlot === undefined ? eventType.seatsPerTimeSlot : seatsPerTimeSlot)) {
+      data.disableRescheduling = true;
+    }
+    if (rest.metadata !== undefined) {
+      const next = data.metadata === Prisma.DbNull ? {} : data.metadata as Prisma.InputJsonObject;
+      data.metadata = { ...next, nexusClass: true };
+    }
+  }
   try {
     updatedEventType = await ctx.prisma.eventType.update({
-      where: { id },
+      where: { id, ...(rest.metadata !== undefined && { updatedAt: eventType.updatedAt }) },
       data,
       select: updatedEventTypeSelect,
     });
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError) {
+      if (e.code === "P2025") throw new TRPCError({ code: "CONFLICT" });
       if (e.code === "P2002") {
         // instead of throwing a 500 error, catch the conflict and throw a 400 error.
         throw new TRPCError({ message: "error_event_type_url_duplicate", code: "BAD_REQUEST" });

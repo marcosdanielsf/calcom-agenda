@@ -5,6 +5,7 @@ import { z } from "zod";
 export const ZCreateByOwnerInputSchema = z
   .object({
     eventTypeId: z.number().int().positive(),
+    hostId: z.number().int().positive().optional(),
     start: z.string().datetime({ offset: true }),
     end: z.string().datetime({ offset: true }),
     timeZone: timeZoneSchema,
@@ -20,6 +21,13 @@ export const ZCreateByOwnerInputSchema = z
     notes: z.string().trim().max(2000).optional(),
     /** Falso = sem e-mail de confirmação (reserva registrada depois do fato, por exemplo). Padrão: avisa. */
     notifyAttendee: z.boolean().optional(),
+    recurrence: z
+      .object({
+        count: z.number().int().min(2).max(30),
+        requestId: z.string().uuid(),
+        reconcileOnly: z.boolean().optional(),
+      })
+      .optional(),
   })
   .refine((input) => new Date(input.end).getTime() > new Date(input.start).getTime(), {
     message: "agenda_new_booking_end_before_start",

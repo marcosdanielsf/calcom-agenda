@@ -1,9 +1,10 @@
 // @vitest-environment node
 // Atualizado: 2026-12-02 15:16 BRT. Contrato HTTP real do retorno clínico correlacionado.
 
+import type { ClinicalReturnBooking, ClinicalReturnDeps } from "@lib/nexus-sso/clinicalReturn";
+import { TRPCError } from "@trpc/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClinicalReturnBooking, ClinicalReturnDeps } from "@lib/nexus-sso/clinicalReturn";
 
 const mocks = vi.hoisted(() => ({
   claims: {
@@ -16,6 +17,10 @@ const mocks = vi.hoisted(() => ({
     workspaceKey: "location-1",
   } as Record<string, unknown>,
   clinicalDeps: null as ClinicalReturnDeps | null,
+  agendaDeps: vi.fn(),
+  commonDeps: vi.fn(),
+  decideBooking: vi.fn(),
+  consumeJti: vi.fn(),
 }));
 
 vi.mock("@calcom/lib/checkRateLimitAndThrowError", () => ({ checkRateLimitAndThrowError: vi.fn() }));
@@ -24,12 +29,12 @@ vi.mock("@calcom/lib/logger", () => ({
 }));
 vi.mock("@calcom/lib/nexus-booking/server", () => ({ usesNexusBooking: () => false }));
 vi.mock("@lib/nexus-sso/agendaIaDeps", () => ({
-  createAgendaIaDeps: vi.fn(),
-  createCommonAppointmentDeps: vi.fn(),
+  createAgendaIaDeps: mocks.agendaDeps,
+  createCommonAppointmentDeps: mocks.commonDeps,
   createClinicalReturnDeps: () => mocks.clinicalDeps,
 }));
 vi.mock("@lib/nexus-sso/provision", () => ({
-  consumeJti: vi.fn(),
+  consumeJti: mocks.consumeJti,
   resolveNexusUser: vi.fn(async () => ({ id: 71 })),
   NexusSsoEmailConflictError: class NexusSsoEmailConflictError extends Error {},
   NexusSsoJtiReusedError: class NexusSsoJtiReusedError extends Error {},
@@ -100,6 +105,9 @@ async function call(body: unknown) {
 }
 
 beforeEach(() => {
+  mocks.consumeJti.mockClear();
+  mocks.agendaDeps.mockReset().mockReturnValue({ decideBooking: mocks.decideBooking });
+  mocks.decideBooking.mockReset().mockResolvedValue({ uid: "booking-uid-12345678", status: "accepted" });
   vi.stubEnv("NEXUS_AGENDA_SSO_PUBLIC_KEY", "public-key");
   mocks.clinicalDeps = deps();
   mocks.claims = {
@@ -111,6 +119,76 @@ beforeEach(() => {
     tenantId: "tenant-1",
     workspaceKey: "location-1",
   };
+});
+
+describe("agenda slots", () => {
+  const { binding, correlationId, timeZone } = input();
+  const personal = { op: "slots", eventTypeId: 11, startTime: START, endTime: END, timeZone };
+  const { serviceRef, practitionerRef, durationMinutes, authorizedDate: date } = binding;
+
+  it.each([
+    personal,
+    { op: "clinical_return_slots", correlationId, date, timeZone, binding },
+    {
+      op: "appointment_slots",
+      date,
+      timeZone,
+      binding: { serviceRef, practitionerRef, durationMinutes, authorizedDate: date },
+    },
+  ])("devolve 404 para calendário indisponível em $op", async (body) => {
+    const slots = vi.fn().mockRejectedValue(new TRPCError({ code: "NOT_FOUND" }));
+    mocks.agendaDeps.mockReturnValue({ eventTypeOwner: async () => 71, slots });
+    mocks.clinicalDeps = { ...deps(), slots };
+    mocks.commonDeps.mockReturnValue(mocks.clinicalDeps);
+    const response = await call(body);
+    expect(slots).toHaveBeenCalledOnce();
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "not_found" });
+  });
+
+  it("preserva falhas inesperadas", async () => {
+    const slots = vi.fn().mockRejectedValue(new TRPCError({ code: "INTERNAL_SERVER_ERROR" }));
+    mocks.agendaDeps.mockReturnValue({ eventTypeOwner: async () => 71, slots });
+    expect((await call(personal)).status).toBe(500);
+  });
+});
+
+describe("POST /api/nexus/agenda-ia, decisão do operador", () => {
+  it("relê só os identificadores solicitados, com proprietário e subconta verificados", async () => {
+    const request = { op: "booking_state", uids: ["appointment-1", "appointment-1"] };
+    expect((await call(request)).status).toBe(401);
+    mocks.claims.sub = "nexus-user-1:location-1";
+    expect((await call({ ...request, ownerId: 99 })).status).toBe(400);
+    expect((await call({ ...request, uids: [] })).status).toBe(400);
+    expect((await call({ ...request, uids: Array(51).fill("appointment-1") })).status).toBe(400);
+    expect(mocks.consumeJti).not.toHaveBeenCalled();
+    const bookingStates = vi.fn().mockResolvedValue([]);
+    mocks.agendaDeps.mockReturnValue({ bookingStates });
+    const response = await call(request);
+    expect(response.status).toBe(200);
+    expect(bookingStates).toHaveBeenCalledWith(71, ["appointment-1"]);
+    await expect(response.json()).resolves.toEqual({ bookings: [] });
+  });
+
+  const body = { op: "decide", uid: "booking-uid-12345678", decision: "confirm" };
+
+  it("resolve proprietário e subconta dos claims verificados", async () => {
+    mocks.claims.sub = "nexus-user-1:location-1";
+    const response = await call(body);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ uid: body.uid, status: "accepted" });
+    expect(mocks.agendaDeps).toHaveBeenCalledWith({ tenantId: "tenant-1", workspaceKey: "location-1" });
+    expect(mocks.decideBooking).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerId: 71, uid: body.uid, decision: "confirm" })
+    );
+  });
+
+  it("rejeita subconta inconsistente antes do JTI e não aceita proprietário no corpo", async () => {
+    expect((await call(body)).status).toBe(401);
+    expect((await call({ ...body, ownerId: 7 })).status).toBe(400);
+    expect(mocks.consumeJti).not.toHaveBeenCalled();
+    expect(mocks.decideBooking).not.toHaveBeenCalled();
+  });
 });
 
 afterEach(() => vi.unstubAllEnvs());

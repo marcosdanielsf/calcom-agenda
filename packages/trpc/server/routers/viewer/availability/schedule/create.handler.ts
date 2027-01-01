@@ -1,9 +1,9 @@
+import { ScheduleService } from "@calcom/features/schedules/services/ScheduleService";
 import { DEFAULT_SCHEDULE, getAvailabilityFromSchedule } from "@calcom/lib/availability";
+import { HttpError } from "@calcom/lib/http-error";
 import { prisma } from "@calcom/prisma";
 import type { Prisma } from "@calcom/prisma/client";
-
 import { TRPCError } from "@trpc/server";
-
 import type { TrpcSessionUser } from "../../../../types";
 import type { TCreateInputSchema } from "./create.schema";
 
@@ -45,7 +45,16 @@ export const createHandler = async ({ input, ctx }: CreateOptions) => {
     ...(input.eventTypeId && { eventType: { connect: { id: input.eventTypeId } } }),
   };
 
-  const availability = getAvailabilityFromSchedule(input.schedule || DEFAULT_SCHEDULE);
+  let availability: ReturnType<typeof getAvailabilityFromSchedule>;
+  try {
+    const { weekly } = ScheduleService.normalizeSchedule({ schedule: input.schedule });
+    availability = getAvailabilityFromSchedule(weekly ?? DEFAULT_SCHEDULE);
+  } catch (error) {
+    if (error instanceof HttpError && error.statusCode === 400) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+    }
+    throw error;
+  }
   data.availability = {
     createMany: {
       data: availability.map((schedule) => ({
@@ -58,20 +67,14 @@ export const createHandler = async ({ input, ctx }: CreateOptions) => {
 
   data.timeZone = user.timeZone;
 
-  const schedule = await prisma.schedule.create({
-    data,
+  return prisma.$transaction(async (tx) => {
+    const schedule = await tx.schedule.create({ data });
+    if (!user.defaultScheduleId) {
+      await tx.user.updateMany({
+        where: { id: user.id, defaultScheduleId: null },
+        data: { defaultScheduleId: schedule.id },
+      });
+    }
+    return { schedule };
   });
-
-  if (!user.defaultScheduleId) {
-    await prisma.user.update({
-      where: {
-        id: user.id,
-      },
-      data: {
-        defaultScheduleId: schedule.id,
-      },
-    });
-  }
-
-  return { schedule };
 };

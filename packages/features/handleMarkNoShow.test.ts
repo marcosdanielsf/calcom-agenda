@@ -289,6 +289,7 @@ describe("handleMarkNoShow", () => {
       const attendees = DB.attendees[bookingUid] ?? [];
       return Promise.resolve({
         ...booking,
+        status: "ACCEPTED",
         attendees: attendees.map((a) => ({ ...a })),
       });
     });
@@ -490,6 +491,17 @@ describe("handleMarkNoShow", () => {
           userId: 999,
         })
       ).rejects.toThrow();
+    });
+
+    it.each(["CANCELLED", "REJECTED", "PENDING"])("refuses attendee changes on %s bookings", async (status) => {
+      const bookingUid = "not-confirmed";
+      createMockBooking({ uid: bookingUid });
+      createMockAttendee({ bookingUid, email: "attendee@example.com" });
+      mockFindByUidIncludeEventTypeAndReferences.mockResolvedValueOnce({ ...DB.bookings[bookingUid], status });
+      await expect(handleMarkNoShow({
+        bookingUid, attendees: [{ email: "attendee@example.com", noShow: true }], userId: 123,
+      })).rejects.toThrow();
+      expect(DB.attendees[bookingUid][0].noShow).not.toBe(true);
     });
 
     it("should throw 403 when booking hasn't started yet", async () => {

@@ -5,7 +5,8 @@ import type useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 import BookingListItem from "@calcom/web/components/booking/BookingListItem";
 import { createColumnHelper } from "@tanstack/react-table";
 import { useMemo } from "react";
-
+import { useDataTable } from "~/data-table/hooks/useDataTable";
+import { useNexusShell } from "~/shell/NexusShell";
 import type { BookingListingStatus, RowData } from "../types";
 
 export function useBookingListColumns({
@@ -22,9 +23,18 @@ export function useBookingListColumns({
   handleBookingClick: (bookingUid: string) => void;
 }) {
   const { t } = useLocale();
+  const { columnVisibility, offset } = useDataTable();
+  const nexus = useNexusShell();
 
   return useMemo(() => {
     const columnHelper = createColumnHelper<RowData>();
+    const visibleFields = (["attendees", "status", "time", "calendar", "organizer"] as const)
+      .filter((key) => columnVisibility[key] !== false);
+    const gridTemplateColumns = [
+      "48px", "minmax(128px, 1.15fr)",
+      ...visibleFields.map((key) => key === "time" ? "minmax(136px, 1.1fr)" : "minmax(94px, 1fr)"),
+      "minmax(76px, 0.65fr)",
+    ].join(" ");
 
     return [
       columnHelper.accessor((row) => !isSeparatorRow(row) && row.booking.eventType.id, {
@@ -119,6 +129,14 @@ export function useBookingListColumns({
       }),
       columnHelper.display({
         id: "customView",
+        header: () => nexus ? (
+          <div className="nexus-booking-list-head" style={{ gridTemplateColumns }}>
+            <span>#</span>
+            <span>{t("title")}</span>
+            {visibleFields.map((key) => <span key={key}>{t(key)}</span>)}
+            <span>{t("actions")}</span>
+          </div>
+        ) : null,
         cell: (props) => {
           const row = props.row.original;
 
@@ -142,10 +160,13 @@ export function useBookingListColumns({
               recurringInfo={recurringInfo}
               {...(bookingsV3Enabled && { onClick: () => handleBookingClick(booking.uid) })}
               {...booking}
+              nexusColumns={nexus ? columnVisibility : undefined}
+              nexusRowNumber={nexus ? offset + props.table.getRowModel().rows.slice(0, props.row.index + 1).filter(item => !isSeparatorRow(item.original)).length : undefined}
+              nexusGridTemplate={nexus ? gridTemplateColumns : undefined}
             />
           );
         },
       }),
     ];
-  }, [user, status, t, bookingsV3Enabled, handleBookingClick]);
+  }, [user, status, t, bookingsV3Enabled, handleBookingClick, nexus, columnVisibility, offset]);
 }

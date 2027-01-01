@@ -521,6 +521,16 @@ export const isAttendeeInputRequired = (locationType: string) => {
   return location.attendeeInputType;
 };
 
+// A class holds one location for every seat: a value typed by one participant would reach all the others.
+export const seatAllowedLocations = <T extends { type: string }>(eventLocations: T[]) =>
+  eventLocations.filter(({ type }) => !isAttendeeInputRequired(type));
+
+export const seatLocationType = (eventLocations: { type: string }[], requested?: string | null): string => {
+  const allowed = seatAllowedLocations(eventLocations);
+  const chosen = allowed.find(({ type }) => type === requested) ?? allowed[0];
+  return chosen?.type ?? DefaultEventLocationTypeEnum.Conferencing;
+};
+
 export const locationsResolver = (t: TFunction) => {
   return z
     .array(

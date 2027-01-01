@@ -280,13 +280,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
               timeZone: createdSeatedBooking.attendees[0].timeZone,
               language: createdSeatedBooking.attendees[0].language,
               absent: false,
-              seatUid: createdSeatedBooking.seatUid,
-              bookingFieldsResponses: {
-                guests: [],
-                name: createdSeatedBooking.attendees[0].name,
-                ...createdSeatedBooking.attendees[0].bookingFieldsResponses,
-              },
-              metadata: createdSeatedBooking.attendees[0].metadata,
+              bookingFieldsResponses: {},
             });
             const secondAttendee = data.attendees.find((attendee) => attendee.name === nameAttendeeTwo);
             expect(secondAttendee).toEqual({
@@ -328,12 +322,14 @@ describe("Bookings Endpoints 2024-08-13", () => {
 
           if (responseDataIsGetSeatedBooking(responseBody.data)) {
             const data: GetSeatedBookingOutput_2024_08_13 = responseBody.data;
-            const expected = structuredClone(createdSeatedBooking);
-            // note(Lauris): seatUid in get response resides only in each attendee object
-            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-            // @ts-expect-error
-            delete expected.seatUid;
-            expect(data).toEqual(expected);
+            expect(data.uid).toEqual(createdSeatedBooking.uid);
+            expect(data.attendees).toHaveLength(2);
+            for (const attendee of data.attendees) {
+              expect(attendee.seatUid).toBeUndefined();
+              expect(attendee.phoneNumber).toBeUndefined();
+              expect(attendee.bookingFieldsResponses).toEqual({});
+              expect(attendee.metadata).toBeUndefined();
+            }
           } else {
             throw new Error(
               "Invalid response data - expected recurring booking but received non array response"
@@ -355,12 +351,19 @@ describe("Bookings Endpoints 2024-08-13", () => {
           expect(responseBody.data.length).toEqual(1);
 
           const seatedBooking = responseBody.data[0];
-          const seatedBookingExpected = structuredClone(createdSeatedBooking);
-          // note(Lauris): seatUid in get response resides only in each attendee object
-          // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-          // @ts-expect-error
-          delete seatedBookingExpected.seatUid;
-          expect(seatedBooking).toEqual(seatedBookingExpected);
+          expect(seatedBooking.uid).toEqual(createdSeatedBooking.uid);
+          expect(seatedBooking.attendees).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                seatUid: expect.any(String),
+                bookingFieldsResponses: expect.objectContaining({ codingLanguage: "TypeScript" }),
+              }),
+              expect.objectContaining({
+                seatUid: createdSeatedBooking.seatUid,
+                bookingFieldsResponses: expect.objectContaining({ codingLanguage: "Rust" }),
+              }),
+            ])
+          );
         });
     });
 
@@ -387,6 +390,8 @@ describe("Bookings Endpoints 2024-08-13", () => {
               slug: seatedEventSlug,
             });
             expect(data.attendees.length).toEqual(2);
+            expect(data.attendees.find((a) => a.name === nameAttendeeOne)?.seatUid).toBeUndefined();
+            expect(data.attendees.find((a) => a.name === nameAttendeeTwo)?.seatUid).toBe(createdSeatedBooking.seatUid);
           } else {
             throw new Error(
               "Invalid response data - expected seated booking but received non seated booking response"
@@ -555,7 +560,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
         .expect(400);
 
       expect(response.body.error.message).toEqual(
-        `Booking with uid=${createdSeatedBooking.uid} is a seated booking which means you have to provide seatUid in the request body to specify which seat specifically you want to reschedule. First, fetch the booking using the GET /v2/bookings/{uid} endpoint and then within the attendees array you will find the seatUid of the booking you want to reschedule. Second, provide the seatUid in the request body to specify which seat specifically you want to reschedule using the POST /v2/bookings/{uid}/reschedule endpoint.`
+        `Booking with uid=${createdSeatedBooking.uid} requires the seatUid returned when the seat was booked. Provide it in the reschedule request.`
       );
     });
 
@@ -657,7 +662,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
 
       const firstRescheduleBody: RescheduleSeatedBookingInput_2024_08_13 = {
         start: new Date(Date.UTC(2030, 0, 10, 11, 0, 0)).toISOString(),
-        seatUid: testBooking.attendees[0].seatUid,
+        seatUid: testBooking.seatUid,
       };
 
       const firstRescheduleResponse = await request(app.getHttpServer())
@@ -680,7 +685,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
 
       const secondRescheduleBody: RescheduleSeatedBookingInput_2024_08_13 = {
         start: new Date(Date.UTC(2030, 0, 10, 12, 0, 0)).toISOString(),
-        seatUid: testBooking.attendees[0].seatUid,
+        seatUid: testBooking.seatUid,
       };
 
       const secondRescheduleResponse = await request(app.getHttpServer())
@@ -703,7 +708,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
 
       const thirdRescheduleBody: RescheduleSeatedBookingInput_2024_08_13 = {
         start: new Date(Date.UTC(2030, 0, 10, 13, 0, 0)).toISOString(),
-        seatUid: testBooking.attendees[0].seatUid,
+        seatUid: testBooking.seatUid,
       };
 
       const thirdRescheduleResponse = await request(app.getHttpServer())
@@ -1108,7 +1113,7 @@ describe("Bookings Endpoints 2024-08-13", () => {
 
     function responseDataIsGetSeatedBooking(data: any): data is GetSeatedBookingOutput_2024_08_13 {
       return data?.attendees?.every((attendee: any) =>
-        Object.prototype.hasOwnProperty.call(attendee, "seatUid")
+        Object.prototype.hasOwnProperty.call(attendee, "bookingFieldsResponses")
       );
     }
 

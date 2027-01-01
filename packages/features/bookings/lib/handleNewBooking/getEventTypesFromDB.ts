@@ -16,6 +16,7 @@ import {
 
 const getEventTypesFromDBSelect = {
   id: true,
+  hidden: true,
   customInputs: true,
   disableGuests: true,
   restrictionScheduleId: true,

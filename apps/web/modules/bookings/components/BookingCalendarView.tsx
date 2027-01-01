@@ -1,17 +1,22 @@
 "use client";
 
 import dayjs from "@calcom/dayjs";
-import { useTimePreferences } from "@calcom/features/bookings/lib";
 import type { CalendarEvent } from "@calcom/features/calendars/weeklyview/types/events";
 import { useIsomorphicLayoutEffect } from "@calcom/lib/hooks/useIsomorphicLayoutEffect";
+import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { useGetTheme } from "@calcom/lib/hooks/useTheme";
+import type { TimeFormat } from "@calcom/lib/timeFormat";
 import { Calendar } from "@calcom/web/modules/calendars/weeklyview/components/Calendar";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNexusShell } from "~/shell/NexusShell";
 import { useGoogleBusyEvents } from "../hooks/useGoogleBusyEvents";
 import { withTimeState } from "../lib/eventTimeState";
+import { buildGoogleBusyEvents } from "../lib/googleBusy";
 import { NEW_BOOKING_GRID_STEP_MINUTES } from "../lib/newBooking";
+import { nexusBookingStatusKey } from "../lib/validStatuses";
 import { useBookingDetailsSheetStore } from "../store/bookingDetailsSheetStore";
 import type { BookingOutput } from "../types";
+import type { Block, CalendarKind } from "./PersonalTimeBlocks";
 
 // Folga entre a grade e o fim da tela, igual ao respiro lateral da casca do Nexus (sm:p-6).
 const GRID_BOTTOM_GAP_PX = 24;
@@ -19,23 +24,36 @@ const GRID_MIN_HEIGHT_PX = 320;
 const NOW_TICK_MS = 60_000;
 
 type BookingCalendarViewProps = {
+  kind?: CalendarKind;
+  blocks?: Block[];
+  onBlockClick?: (block: Block) => void;
+  showPersonal?: boolean;
   bookings: BookingOutput[];
   rangeStart: dayjs.Dayjs;
   dayCount: number;
+  timezone: string;
+  timeFormat: TimeFormat;
   /** Clique numa célula vazia da grade (como no Google Agenda) abre o novo agendamento naquele horário */
   onEmptyCellClick?: (start: Date) => void;
 };
 
 export function BookingCalendarView({
+  kind = "all",
+  blocks = [],
+  onBlockClick,
+  showPersonal = true,
   bookings,
   rangeStart,
   dayCount,
+  timezone,
+  timeFormat,
   onEmptyCellClick,
 }: BookingCalendarViewProps) {
   const setSelectedBookingUid = useBookingDetailsSheetStore((state) => state.setSelectedBookingUid);
   const selectedBookingUid = useBookingDetailsSheetStore((state) => state.selectedBookingUid);
-  const { timezone } = useTimePreferences();
   const { resolvedTheme, forcedTheme } = useGetTheme();
+  const { t } = useLocale();
+  const nexus = useNexusShell();
 
   // A grade ocupa a tela até embaixo: altura medida a partir de onde ela começa, não um desconto fixo.
   const gridRef = useRef<HTMLDivElement>(null);
@@ -86,6 +104,7 @@ export function BookingCalendarView({
         return new Date(a.endTime).getTime() - new Date(b.endTime).getTime();
       })
       .map((booking, idx) => {
+        const label = nexus ? nexusBookingStatusKey(booking) : null;
         // Parse eventTypeColor and extract the appropriate color based on theme
         const eventTypeColor =
           booking.eventType?.eventTypeColor &&
@@ -93,7 +112,7 @@ export function BookingCalendarView({
 
         return {
           id: idx,
-          title: booking.title,
+          title: label ? `${t(label)} · ${booking.title}` : booking.title,
           start: new Date(booking.startTime),
           end: new Date(booking.endTime),
           options: {
@@ -104,8 +123,42 @@ export function BookingCalendarView({
         };
       });
 
-    return withTimeState([...bookingEvents, ...googleBusyEvents], now);
-  }, [bookings, googleBusyEvents, rangeStart, dayCount, resolvedTheme, forcedTheme, now]);
+    const personal = blocks.flatMap((block, index) =>
+      buildGoogleBusyEvents([block], { rangeStart, dayCount, timezone, label: block.title }).map(
+        (piece, part) => ({
+          ...piece,
+          id: -1 - index * 100 - part,
+          source: "block:" + block.id,
+          options: {
+            className: "bg-muted text-emphasis border-l-4 border-red-300",
+            "data-test-id": "personal-time-block",
+          },
+        })
+      )
+    );
+    return withTimeState(
+      [
+        ...(kind === "blocks" ? [] : bookingEvents),
+        ...(kind === "appointments" || !showPersonal ? [] : googleBusyEvents),
+        ...personal,
+      ],
+      now
+    );
+  }, [
+    blocks,
+    kind,
+    showPersonal,
+    timezone,
+    bookings,
+    googleBusyEvents,
+    rangeStart,
+    dayCount,
+    nexus,
+    t,
+    resolvedTheme,
+    forcedTheme,
+    now,
+  ]);
 
   return (
     <>
@@ -116,6 +169,7 @@ export function BookingCalendarView({
         style={{ height: gridHeight === null ? "calc(100dvh - 12rem)" : `${gridHeight}px` }}>
         <Calendar
           timezone={timezone}
+          timeFormat={timeFormat}
           sortEvents
           startHour={0}
           endHour={23}
@@ -131,6 +185,11 @@ export function BookingCalendarView({
           borderColor="subtle"
           selectedBookingUid={selectedBookingUid}
           onEventClick={(event) => {
+            const block = blocks.find((item) => event.source === "block:" + item.id);
+            if (block) {
+              onBlockClick?.(block);
+              return;
+            }
             const bookingUid = event.options?.bookingUid;
             if (bookingUid) {
               setSelectedBookingUid(bookingUid);

@@ -1,6 +1,4 @@
-import { checkAdminOrOwner } from "@calcom/features/auth/lib/checkAdminOrOwner";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
-import type { FilterSegmentScope } from "@calcom/prisma/enums";
 import { trpc } from "@calcom/trpc/react";
 import { Button } from "@calcom/ui/components/button";
 import {
@@ -10,44 +8,29 @@ import {
   DialogHeader,
   DialogTrigger,
 } from "@calcom/ui/components/dialog";
-import { Form, Input, Label, Select, Switch } from "@calcom/ui/components/form";
+import { Form, Input, Label } from "@calcom/ui/components/form";
 import { RadioField, RadioGroup } from "@calcom/ui/components/radio";
 import { showToast } from "@calcom/ui/components/toast";
-import { useSession } from "next-auth/react";
 import posthog from "posthog-js";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useDataTable } from "~/data-table/hooks";
+import { segmentTableIdentifier } from "../../hooks/useSegments";
 
 interface FormValues {
   name: string;
-  scope: FilterSegmentScope;
-  teamId?: number;
 }
 
 export function SaveFilterSegmentButton() {
-  const createSegmentMutation = {
-    mutate: (_args: Record<string, unknown>) => {},
-    mutateAsync: async (_args: Record<string, unknown>) => ({ id: "" }),
-  };
-  const updateSegmentMutation = {
-    mutate: (_args: Record<string, unknown>) => {},
-    mutateAsync: async (_args: Record<string, unknown>) => ({}),
-  };
-  const createSegment = (args: Record<string, unknown>) => createSegmentMutation.mutate(args);
-  const updateSegment = (args: Record<string, unknown>) => updateSegmentMutation.mutate(args);
   const { t } = useLocale();
   const utils = trpc.useUtils();
   const [isOpen, setIsOpen] = useState(false);
-  const [isTeamSegment, setIsTeamSegment] = useState(false);
-  const [selectedTeamId, setSelectedTeamId] = useState<number>();
-  const session = useSession();
-  const isAdminOrOwner = checkAdminOrOwner(session.data?.user?.org?.role);
+  const createSegmentMutation = trpc.viewer.filterSegments.create.useMutation();
+  const updateSegmentMutation = trpc.viewer.filterSegments.update.useMutation();
 
   const form = useForm<FormValues>({
     defaultValues: {
       name: "",
-      scope: "USER",
     },
   });
 
@@ -78,16 +61,10 @@ export function SaveFilterSegmentButton() {
     setSaveMode(selectedSegment && selectedSegment.type === "user" ? "update" : "create");
   }, [selectedSegment, isOpen]);
 
-  const teams = null as { id: number; name: string; slug: string | null }[] | null;
-
-  const onSubmit = (values: FormValues) => {
-    if (isTeamSegment && !selectedTeamId) {
-      showToast(t("please_select_team"), "error");
-      return;
-    }
-
+  const onSubmit = async (values: FormValues) => {
+    if (saveMode === "create" && !values.name.trim()) return;
     const segmentData = {
-      tableIdentifier,
+      tableIdentifier: segmentTableIdentifier(tableIdentifier),
       activeFilters,
       sorting,
       columnVisibility,
@@ -96,54 +73,40 @@ export function SaveFilterSegmentButton() {
       searchTerm,
     };
 
-    if (saveMode === "update" && selectedSegment && selectedSegment.type === "user") {
-      const scope = selectedSegment.scope;
-      if (scope === "TEAM") {
-        updateSegment({
+    try {
+      let savedSegment;
+      if (saveMode === "update" && selectedSegment?.type === "user" && selectedSegment.scope === "USER") {
+        savedSegment = await updateSegmentMutation.mutateAsync({
           id: selectedSegment.id,
-          scope,
-          teamId: selectedSegment.teamId || 0,
+          scope: "USER",
           name: selectedSegment.name,
           ...segmentData,
         });
       } else {
-        updateSegment({
-          id: selectedSegment.id,
-          scope,
-          name: selectedSegment.name,
+        savedSegment = await createSegmentMutation.mutateAsync({
           ...segmentData,
-        });
-      }
-    } else {
-      if (isTeamSegment) {
-        createSegment({
-          ...segmentData,
-          name: values.name,
-          scope: "TEAM",
-          teamId: selectedTeamId || 0,
-        });
-      } else {
-        createSegment({
-          ...segmentData,
-          name: values.name,
+          name: values.name.trim(),
           scope: "USER",
         });
       }
+      await utils.viewer.filterSegments.list.invalidate({ tableIdentifier: segmentData.tableIdentifier });
+      setSegmentId({ type: "user", id: savedSegment.id }, { ...savedSegment, type: "user" });
+      setIsOpen(false);
+    } catch {
+      showToast(t("error"), "error");
     }
   };
 
   const handleOpenChange = (open: boolean) => {
     if (!open) {
       // Reset form state when dialog closes
-      setIsTeamSegment(false);
-      setSelectedTeamId(undefined);
       setSaveMode(selectedSegment && selectedSegment.type === "user" ? "update" : "create");
       form.reset();
     }
     setIsOpen(open);
   };
 
-  if (!isSegmentEnabled) {
+  if (!isSegmentEnabled || segmentTableIdentifier(tableIdentifier) !== "bookings") {
     return (
       <Button StartIcon="bookmark" color="secondary" disabled>
         {t("save")}
@@ -190,40 +153,15 @@ export function SaveFilterSegmentButton() {
               </div>
             )}
 
-            {isAdminOrOwner && saveMode === "create" && (
-              <>
-                <div className="-ml-2 mt-4">
-                  <Switch
-                    id="teamSegment"
-                    label={t("save_for_team")}
-                    checked={isTeamSegment}
-                    onCheckedChange={setIsTeamSegment}
-                    labelOnLeading
-                  />
-                </div>
-
-                {isTeamSegment && teams && teams.length > 0 && (
-                  <div className="mt-1.5">
-                    <Select<{ value: string; label: string }>
-                      options={teams.map((team) => ({
-                        value: team.id.toString(),
-                        label: team.name,
-                      }))}
-                      onChange={(option) => setSelectedTeamId(parseInt(option?.value || "0"))}
-                      placeholder={t("select_team")}
-                      data-testid="save-filter-segment-team-select"
-                      required
-                    />
-                  </div>
-                )}
-              </>
-            )}
-
             <DialogFooter>
               <Button type="button" color="minimal" onClick={() => setIsOpen(false)}>
                 {t("cancel")}
               </Button>
-              <Button type="submit">{t("save")}</Button>
+              <Button
+                type="submit"
+                loading={createSegmentMutation.isPending || updateSegmentMutation.isPending}>
+                {t("save")}
+              </Button>
             </DialogFooter>
           </div>
         </Form>

@@ -1,16 +1,15 @@
-import { revalidateAvailabilityList } from "app/(use-page-wrapper)/(main-nav)/availability/actions";
-import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
-
 import { Dialog } from "@calcom/features/components/controlled-dialog";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { HttpError } from "@calcom/lib/http-error";
 import { trpc } from "@calcom/trpc/react";
 import { Button } from "@calcom/ui/components/button";
-import { DialogContent, DialogFooter, DialogTrigger, DialogClose } from "@calcom/ui/components/dialog";
-import { Form } from "@calcom/ui/components/form";
-import { InputField } from "@calcom/ui/components/form";
+import { DialogClose, DialogContent, DialogFooter, DialogTrigger } from "@calcom/ui/components/dialog";
+import { Form, InputField } from "@calcom/ui/components/form";
 import { showToast } from "@calcom/ui/components/toast";
+import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
+import { revalidateAvailabilityList } from "app/(use-page-wrapper)/(main-nav)/availability/actions";
+import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
 
 export function NewScheduleButton({
   name = "new-schedule",
@@ -21,6 +20,7 @@ export function NewScheduleButton({
 }) {
   const router = useRouter();
   const { t } = useLocale();
+  const nexus = useNexusShell() && !fromEventType;
 
   const form = useForm<{
     name: string;
@@ -30,45 +30,39 @@ export function NewScheduleButton({
 
   const createMutation = trpc.viewer.availability.schedule.create.useMutation({
     onSuccess: async ({ schedule }) => {
-      await router.push(`/availability/${schedule.id}${fromEventType ? "?fromEventType=true" : ""}`);
+      await Promise.allSettled([
+        revalidateAvailabilityList(),
+        utils.viewer.availability.list.invalidate(),
+        utils.viewer.me.get.invalidate(),
+      ]);
+      router.push(`/availability/${schedule.id}${fromEventType ? "?fromEventType=true" : ""}`);
       showToast(t("schedule_created_successfully", { scheduleName: schedule.name }), "success");
-      revalidateAvailabilityList();
-      utils.viewer.availability.list.setData(undefined, (data) => {
-        const newSchedule = { ...schedule, isDefault: false, availability: [] };
-        if (!data)
-          return {
-            schedules: [newSchedule],
-          };
-        return {
-          ...data,
-          schedules: [...data.schedules, newSchedule],
-        };
-      });
     },
     onError: (err) => {
-      if (err instanceof HttpError) {
-        const message = `${err.statusCode}: ${err.message}`;
-        showToast(message, "error");
-      }
-
       if (err.data?.code === "UNAUTHORIZED") {
-        const message = `${err.data.code}: ${t("error_schedule_unauthorized_create")}`;
-        showToast(message, "error");
+        showToast(t("error_schedule_unauthorized_create"), "error");
+        return;
       }
+      if (err instanceof HttpError) {
+        showToast(`${err.statusCode}: ${err.message}`, "error");
+        return;
+      }
+      showToast(t("something_went_wrong"), "error");
     },
   });
 
   return (
     <Dialog name={name} clearQueryParamsOnClose={["copy-schedule-id"]}>
       <DialogTrigger asChild>
-        <Button variant="fab" data-testid={name} StartIcon="plus" size="sm">
-          {t("new")}
+        <Button variant={nexus ? "button" : "fab"} data-testid={name} StartIcon="plus" size="sm">
+          {nexus ? "Crie a programação" : t("new")}
         </Button>
       </DialogTrigger>
       <DialogContent title={t("add_new_schedule")}>
         <Form
           form={form}
           handleSubmit={(values) => {
+            if (createMutation.isPending) return;
             createMutation.mutate(values);
           }}>
           <InputField
@@ -78,13 +72,14 @@ export function NewScheduleButton({
             required
             placeholder={t("default_schedule_name")}
             {...register("name", {
-              setValueAs: (v) => (!v || v.trim() === "" ? null : v),
+              setValueAs: (value: unknown) => (typeof value === "string" ? value.trim() : ""),
+              required: t("name_required"),
             })}
           />
           <DialogFooter>
             <DialogClose />
             <Button type="submit" loading={createMutation.isPending}>
-              {t("continue")}
+              {nexus ? t("create") : t("continue")}
             </Button>
           </DialogFooter>
         </Form>

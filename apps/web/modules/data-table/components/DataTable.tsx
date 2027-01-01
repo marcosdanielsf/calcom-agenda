@@ -283,14 +283,14 @@ type RowToRender<TData> = {
 
 function SeparatorRowRenderer({ separator, className }: { separator: SeparatorRow; className?: string }) {
   return (
-    <div
+    <td
       className={classNames(
         "bg-cal-muted text-emphasis w-full px-3 py-2 font-semibold",
         separator.className,
         className
       )}>
       {separator.label}
-    </div>
+    </td>
   );
 }
 

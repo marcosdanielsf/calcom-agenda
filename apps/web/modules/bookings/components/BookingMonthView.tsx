@@ -5,29 +5,58 @@ import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { useGetTheme } from "@calcom/lib/hooks/useTheme";
 import classNames from "@calcom/ui/classNames";
 import { useMemo } from "react";
-import { buildMonthGrid, countBookingsByDay, groupBookingsByDay } from "../lib/calendarRange";
+import { useNexusShell } from "~/shell/NexusShell";
+import { useGoogleBusyEvents } from "../hooks/useGoogleBusyEvents";
+import { buildMonthGrid, groupBookingsByDay } from "../lib/calendarRange";
+import { buildGoogleBusyEvents } from "../lib/googleBusy";
+import { nexusBookingStatusKey } from "../lib/validStatuses";
 import type { BookingOutput } from "../types";
+import type { Block, CalendarKind } from "./PersonalTimeBlocks";
 
 type BookingMonthViewProps = {
+  kind?: CalendarKind;
+  blocks?: Block[];
+  showPersonal?: boolean;
   bookings: BookingOutput[];
   anchor: dayjs.Dayjs;
   weekStart: number;
+  timezone: string;
   onDayClick: (day: dayjs.Dayjs) => void;
 };
 
 const MAX_TITLES = 2;
 
-export function BookingMonthView({ bookings, anchor, weekStart, onDayClick }: BookingMonthViewProps) {
-  const { i18n } = useLocale();
+export function BookingMonthView({
+  bookings,
+  anchor,
+  weekStart,
+  timezone,
+  onDayClick,
+  kind = "all",
+  blocks = [],
+  showPersonal = true,
+}: BookingMonthViewProps) {
+  const { t, i18n } = useLocale();
+  const nexus = useNexusShell();
   const { resolvedTheme, forcedTheme } = useGetTheme();
   const colorKey = !forcedTheme && resolvedTheme === "dark" ? "darkEventTypeColor" : "lightEventTypeColor";
-  // Mesmo fuso da grade Dia/Semana, que usa o relógio do navegador
-  const timezone = useMemo(() => dayjs.tz.guess(), []);
 
   const grid = useMemo(() => buildMonthGrid(anchor, weekStart), [anchor, weekStart]);
   const byDay = useMemo(() => groupBookingsByDay(bookings, timezone), [bookings, timezone]);
-  const counts = useMemo(() => countBookingsByDay(bookings, timezone), [bookings, timezone]);
-  const todayKey = dayjs().format("YYYY-MM-DD");
+  const rangeStart = grid[0][0].startOf("day");
+  const dayCount = grid.length * 7;
+  const google = useGoogleBusyEvents({ bookings, rangeStart, dayCount, timezone });
+  const busyDays = useMemo(
+    () =>
+      groupBookingsByDay(
+        [...google, ...buildGoogleBusyEvents(blocks, { rangeStart, dayCount, timezone, label: "" })].map(
+          (item) => ({ title: item.title, startTime: item.start })
+        ),
+        timezone
+      ),
+    [google, blocks, rangeStart, dayCount, timezone]
+  );
+  const todayKey = dayjs().tz(timezone).format("YYYY-MM-DD");
 
   const weekdayFormatter = useMemo(
     () => new Intl.DateTimeFormat(i18n.language, { weekday: "short" }),
@@ -35,12 +64,25 @@ export function BookingMonthView({ bookings, anchor, weekStart, onDayClick }: Bo
   );
 
   return (
-    <div data-testid="booking-month-grid" className="border-subtle overflow-hidden rounded-2xl border">
-      <div className="border-subtle bg-muted grid grid-cols-7 border-b">
+    <div
+      data-testid="booking-month-grid"
+      className={
+        nexus
+          ? "border-subtle min-h-0 flex-1 overflow-auto border-r"
+          : "border-subtle overflow-hidden rounded-2xl border"
+      }>
+      <div
+        className={classNames(
+          "border-subtle grid grid-cols-7 border-b",
+          nexus ? "bg-default sticky top-0 z-10" : "bg-muted"
+        )}>
         {grid[0].map((day) => (
           <div
             key={day.day()}
-            className="text-subtle truncate px-1 py-2 text-center text-xs font-medium capitalize">
+            className={classNames(
+              "text-subtle truncate px-1 py-2 text-center font-medium",
+              nexus ? "border-subtle border-r text-xs last:border-0 md:text-base" : "text-xs capitalize"
+            )}>
             {weekdayFormatter.format(day.toDate())}
           </div>
         ))}
@@ -51,10 +93,73 @@ export function BookingMonthView({ bookings, anchor, weekStart, onDayClick }: Bo
           className="border-subtle grid grid-cols-7 border-b last:border-b-0">
           {row.map((day) => {
             const key = day.format("YYYY-MM-DD");
-            const dayBookings = byDay.get(key) ?? [];
-            const count = counts.get(key) ?? 0;
+            const dayBookings = kind === "blocks" ? [] : (byDay.get(key) ?? []);
+            const busy = kind === "appointments" || !showPersonal ? [] : (busyDays.get(key) ?? []);
+            const count = dayBookings.length + busy.length;
             const isToday = key === todayKey;
             const inMonth = day.month() === anchor.month();
+            if (nexus) {
+              const visible = 15;
+              const items = [
+                ...busy.map((entry, index) => ({
+                  key: "busy-" + index,
+                  title: entry.title,
+                  time: entry.startTime,
+                  busy: true,
+                  pending: false,
+                  color: undefined,
+                })),
+                ...dayBookings.map((booking) => {
+                  const status = nexusBookingStatusKey(booking);
+                  return {
+                    key: booking.uid,
+                    title: status ? `${t(status)} · ${booking.title}` : booking.title,
+                    time: booking.startTime,
+                    busy: false,
+                    pending: booking.status === "PENDING",
+                    color: booking.eventType?.eventTypeColor?.[colorKey],
+                  };
+                }),
+              ].sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  data-testid={`booking-month-day-${key}`}
+                  data-count={count}
+                  aria-current={isToday ? "date" : undefined}
+                  data-outside-month={!inMonth || undefined}
+                  onClick={() => onDayClick(day)}
+                  className="border-subtle hover:bg-subtle flex min-h-16 min-w-0 flex-col gap-1 border-r px-0.5 py-1 text-left last:border-r-0 sm:min-h-24">
+                  <span className="flex flex-col-reverse items-center justify-between gap-1 px-1 sm:flex-row">
+                    {count > 0 && (
+                      <span
+                        data-testid="booking-month-count"
+                        className="rounded-full bg-blue-50 px-1.5 text-xs font-medium text-blue-800 sm:sr-only dark:bg-blue-950 dark:text-blue-200">
+                        {count}
+                      </span>
+                    )}
+                    <span className="nexus-month-date">{day.date()}</span>
+                  </span>
+                  {items.slice(0, visible).map((item) => (
+                    <span
+                      key={item.key}
+                      title={item.title}
+                      data-testid={item.busy ? undefined : "booking-month-title"}
+                      className="nexus-month-event hidden truncate sm:block"
+                      data-state={item.busy ? "busy" : item.pending ? "pending" : "booking"}
+                      style={item.color ? { borderLeftColor: item.color } : undefined}>
+                      {item.title}
+                    </span>
+                  ))}
+                  {count > visible && (
+                    <span className="text-emphasis hidden truncate px-1 text-sm font-medium sm:block">
+                      {t("agenda_more", { count: count - visible })}
+                    </span>
+                  )}
+                </button>
+              );
+            }
             return (
               <button
                 type="button"
@@ -82,6 +187,15 @@ export function BookingMonthView({ bookings, anchor, weekStart, onDayClick }: Bo
                     </span>
                   )}
                 </span>
+                {busy
+                  .slice(0, Math.max(0, MAX_TITLES - Math.min(dayBookings.length, MAX_TITLES)))
+                  .map((entry, index) => (
+                    <span
+                      key={index}
+                      className="bg-muted text-subtle hidden truncate rounded border-l-4 border-red-300 px-1 text-xs sm:block">
+                      {entry.title}
+                    </span>
+                  ))}
                 {dayBookings.slice(0, MAX_TITLES).map((booking) => {
                   const color = booking.eventType?.eventTypeColor?.[colorKey];
                   return (

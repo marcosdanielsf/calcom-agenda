@@ -6,7 +6,11 @@ import { useFieldArray } from "react-hook-form";
 import type { UseFormGetValues, UseFormSetValue, Control, FormState } from "react-hook-form";
 
 import type { EventLocationType } from "@calcom/app-store/locations";
-import { getLocationByType, MeetLocationType } from "@calcom/app-store/locations";
+import {
+  getLocationByType,
+  isAttendeeInputRequired,
+  MeetLocationType,
+} from "@calcom/app-store/locations";
 import { useIsPlatform } from "@calcom/atoms/hooks/useIsPlatform";
 import type { LocationCustomClassNames } from "@calcom/features/eventtypes/components/locations/types";
 import type { LocationFormValues, EventTypeSetupProps } from "@calcom/features/eventtypes/lib/types";
@@ -107,6 +111,8 @@ const Locations: React.FC<LocationsProps> = ({
     name: "locations",
   });
 
+  const seatsEnabled = !!getValues("seatsPerTimeSlot");
+
   const locationOptions = props.locationOptions.map((locationOption) => {
     const options = locationOption.options.filter((option) => {
       // Skip "Organizer's Default App" for non-team members
@@ -115,12 +121,16 @@ const Locations: React.FC<LocationsProps> = ({
 
     return {
       ...locationOption,
-      options,
+      options: seatsEnabled
+        ? options.map((option) => ({
+            ...option,
+            disabled: option.disabled || !!isAttendeeInputRequired(option.value),
+          }))
+        : options,
     };
   });
 
   const [animationRef] = useAutoAnimate<HTMLUListElement>();
-  const seatsEnabled = !!getValues("seatsPerTimeSlot");
 
   const validLocations =
     getValues("locations")?.filter((location) => {
@@ -182,6 +192,7 @@ const Locations: React.FC<LocationsProps> = ({
                   name={`locations[${index}].type`}
                   placeholder={t("select")}
                   options={locationOptions}
+                  isOptionDisabled={(o) => !!o.disabled}
                   isDisabled={disableLocationProp}
                   defaultValue={option}
                   isSearchable={false}
@@ -326,6 +337,7 @@ const Locations: React.FC<LocationsProps> = ({
               defaultMenuIsOpen={showEmptyLocationSelect}
               placeholder={t("select")}
               options={locationOptions}
+              isOptionDisabled={(o) => !!o.disabled}
               value={selectedNewOption}
               isDisabled={disableLocationProp}
               defaultValue={defaultValue}
@@ -415,6 +427,7 @@ const Locations: React.FC<LocationsProps> = ({
           </li>
         )}
       </ul>
+      {seatsEnabled && <p className="text-subtle mt-2 text-sm">{t("seats_location_set_by_host_only")}</p>}
       {props.showAppStoreLink && !isPlatform && (
         <p className="text-default mt-2 text-sm">
           <ServerTrans

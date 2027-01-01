@@ -1,4 +1,4 @@
-import { OrganizerDefaultConferencingAppType } from "@calcom/app-store/locations";
+import { OrganizerDefaultConferencingAppType, seatLocationType } from "@calcom/app-store/locations";
 import dayjs from "@calcom/dayjs";
 import { getCalEventResponses } from "@calcom/features/bookings/lib/getCalEventResponses";
 import { ErrorCode } from "@calcom/lib/errorCodes";
@@ -43,7 +43,9 @@ const _getBookingData = async <T extends z.ZodType>({
       name: reqBodyWithLegacyProps.name,
       email: reqBodyWithLegacyProps.email,
       guests: reqBodyWithLegacyProps.guests,
-      location: reqBodyWithLegacyProps.location || "",
+      location: eventType.seatsPerTimeSlot
+        ? seatLocationType(eventType.locations, reqBodyWithLegacyProps.location)
+        : reqBodyWithLegacyProps.location || "",
       smsReminderNumber: reqBodyWithLegacyProps.smsReminderNumber,
       notes: reqBodyWithLegacyProps.notes,
       rescheduleReason: reqBodyWithLegacyProps.rescheduleReason,
@@ -58,6 +60,13 @@ const _getBookingData = async <T extends z.ZodType>({
     throw new Error("`responses` must not be nullish");
   }
   const responses = parsedBody.responses;
+  // Sanitized before anything reads it: the seat data, the webhook responses and the booking itself.
+  if (eventType.seatsPerTimeSlot) {
+    responses.location = {
+      value: seatLocationType(eventType.locations, responses.location?.value),
+      optionValue: "",
+    };
+  }
 
   const { userFieldsResponses: calEventUserFieldsResponses, responses: calEventResponses } =
     getCalEventResponses({

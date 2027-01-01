@@ -42,16 +42,16 @@ const handleSeats = async (
 
   const seatedBooking: SeatedBooking | null = await prisma.booking.findFirst({
     where: {
-      OR: [
-        {
-          uid: rescheduleUid || reqBookingUid,
-        },
-
-        {
-          eventTypeId: eventType.id,
-          startTime: new Date(evt.startTime),
-        },
-      ],
+      OR: newSeatedBookingObject.classMove
+        ? [{ id: newSeatedBookingObject.classMove.sourceId }]
+        : [
+            ...(rescheduleUid || reqBookingUid
+              ? [{ uid: rescheduleUid || reqBookingUid, ...(!rescheduleUid && {
+                  eventTypeId: eventType.id, startTime: new Date(evt.startTime),
+                }) }]
+              : []),
+            { eventTypeId: eventType.id, startTime: new Date(evt.startTime) },
+          ],
       status: BookingStatus.ACCEPTED,
     },
     select: {
@@ -88,14 +88,17 @@ const handleSeats = async (
   }
 
   // There are two paths here, reschedule a booking with seats and booking seats without reschedule
+  let webhookAttendees: typeof evt.attendees | undefined;
   if (rescheduleUid) {
-    resultBooking = await rescheduleSeatedBooking(
+    const rescheduled = await rescheduleSeatedBooking(
       // Assert that the rescheduleUid is defined
       { ...newSeatedBookingObject, rescheduleUid },
       seatedBooking,
       resultBooking,
       loggerWithEventDetails
     );
+    resultBooking = rescheduled.resultBooking;
+    webhookAttendees = rescheduled.webhookAttendees;
   } else {
     resultBooking = await createNewSeat(newSeatedBookingObject, seatedBooking, reqBodyMetadata);
   }
@@ -110,10 +113,14 @@ const handleSeats = async (
     const webhookData: EventPayloadType = {
       ...evt,
       ...eventTypeInfo,
+      attendees: webhookAttendees ?? evt.attendees,
       uid: resultBooking?.uid || uid,
       bookingId: seatedBooking?.id,
       attendeeSeatId: resultBooking?.seatReferenceUid,
       rescheduleUid,
+      ...(eventTrigger === "BOOKING_RESCHEDULED" && newSeatedBookingObject.bookingSeat
+        ? { rescheduleSeatUid: newSeatedBookingObject.bookingSeat.referenceUid }
+        : {}),
       rescheduleStartTime: originalRescheduledBooking?.startTime
         ? dayjs(originalRescheduledBooking?.startTime).utc().format()
         : undefined,

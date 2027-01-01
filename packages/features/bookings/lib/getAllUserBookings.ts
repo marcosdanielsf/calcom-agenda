@@ -1,9 +1,8 @@
-import type { Kysely } from "kysely";
-
 import type { TextFilterValue } from "@calcom/features/data-table/lib/types";
 import type { DB } from "@calcom/kysely";
 import type { PrismaClient } from "@calcom/prisma";
 import { getBookings } from "@calcom/trpc/server/routers/viewer/bookings/get.handler";
+import type { Kysely } from "kysely";
 
 type InputByStatus = "upcoming" | "recurring" | "past" | "cancelled" | "unconfirmed";
 export type SortOptions = {
@@ -28,8 +27,10 @@ type GetOptions = {
     teamIds?: number[] | undefined;
     userIds?: number[] | undefined;
     eventTypeIds?: number[] | undefined;
+    nexusResponsibleOnly?: boolean;
     attendeeEmail?: string | TextFilterValue;
     attendeeName?: string | TextFilterValue;
+    bookingSearch?: string;
     bookingUid?: string | undefined;
   };
   sort?: SortOptions;

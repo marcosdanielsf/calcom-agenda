@@ -11,7 +11,7 @@ import { plainToClass } from "class-transformer";
 import { DateTime } from "luxon";
 import { z } from "zod";
 
-import { bookingMetadataSchema } from "@calcom/platform-libraries";
+import { bookingMetadataSchema, seatVisibility, sharedSeatLocation, sharedSeatReason } from "@calcom/platform-libraries";
 import {
   GetRecurringSeatedBookingOutput_2024_08_13,
   RecurringBookingOutput_2024_08_13,
@@ -24,7 +24,7 @@ import type {
   CreateSeatedBookingOutput_2024_08_13,
   ReassignBookingOutput_2024_08_13,
 } from "@calcom/platform-types";
-import type { Booking, BookingSeat } from "@calcom/prisma/client";
+import type { Booking, BookingSeat, EventType } from "@calcom/prisma/client";
 
 export const bookingResponsesSchema = z
   .object({
@@ -70,6 +70,8 @@ type DatabaseBooking = Booking & {
   eventType: {
     id: number;
     slug: string;
+    title?: string;
+    locations?: unknown;
     seatsShowAttendees?: boolean | null;
   } | null;
   attendees: {
@@ -86,6 +88,34 @@ type DatabaseBooking = Booking & {
 };
 
 type BookingWithUser = Booking & { user: DatabaseUser | null };
+
+// A public roster is not permission to read a participant's answers or use their seat link.
+function visibleSeats(booking: DatabaseBooking, canManage: boolean, seatUid?: string, viewerEmail?: string): DatabaseBooking {
+  if (canManage) return booking;
+  const access = seatVisibility(null, { email: viewerEmail }, false, booking.eventType?.seatsShowAttendees, seatUid);
+  const own = booking.attendees.find((person) => access.owns(person.email, person.bookingSeat?.referenceUid));
+  const data = own ? own.bookingSeat?.data : null;
+  const answers = data && typeof data === "object" && "responses" in data && data.responses;
+  return {
+    ...booking,
+    title: booking.eventType?.title ?? "",
+    description: null,
+    cancellationReason: sharedSeatReason(booking) ?? (booking.status === "REJECTED" ? booking.rejectionReason : null),
+    rescheduledBy: null,
+    location: sharedSeatLocation(booking.location, booking.metadata, answers, {
+      responses: booking.responses,
+      eventType: booking.eventType,
+      seats: booking.attendees.map(({ bookingSeat }) => ({ data: bookingSeat?.data })),
+    }),
+    attendees: booking.attendees
+      .filter((person) => access.visible(person.email, person.bookingSeat?.referenceUid))
+      .map((person) =>
+        access.owns(person.email, person.bookingSeat?.referenceUid)
+          ? person
+          : { ...person, phoneNumber: null, bookingSeat: null }
+      ),
+  };
+}
 
 type DatabaseMetadata = z.infer<typeof bookingMetadataSchema>;
 
@@ -327,18 +357,30 @@ export class OutputBookingsService_2024_08_13 {
     userIsEventTypeAdminOrOwner: boolean
   ): Promise<CreateSeatedBookingOutput_2024_08_13> {
     const showAttendees = userIsEventTypeAdminOrOwner || !!databaseBooking.eventType?.seatsShowAttendees;
-    const getSeatedBookingOutput = await this.getOutputSeatedBooking(databaseBooking, showAttendees);
+    const getSeatedBookingOutput = await this.getOutputSeatedBooking(
+      databaseBooking,
+      showAttendees,
+      userIsEventTypeAdminOrOwner,
+      seatUid
+    );
     return { ...getSeatedBookingOutput, seatUid };
   }
 
-  async getOutputSeatedBooking(databaseBooking: DatabaseBooking, showAttendees: boolean) {
+  async getOutputSeatedBooking(
+    bookingData: DatabaseBooking,
+    showAttendees: boolean,
+    canManage = false,
+    seatUid?: string,
+    viewerEmail?: string
+  ) {
+    const databaseBooking = visibleSeats(bookingData, canManage, seatUid, viewerEmail);
     const dateStart = DateTime.fromISO(databaseBooking.startTime.toISOString());
     const dateEnd = DateTime.fromISO(databaseBooking.endTime.toISOString());
     const duration = dateEnd.diff(dateStart, "minutes").minutes;
     const metadata = safeParse(bookingMetadataSchema, databaseBooking.metadata, defaultBookingMetadata);
     const location = metadata?.videoCallUrl || databaseBooking.location;
     const rescheduledToUid = await this.getRescheduledToUid(databaseBooking);
-    const rescheduledByEmail = await this.getRescheduledByEmail(databaseBooking);
+    const rescheduledByEmail = canManage ? await this.getRescheduledByEmail(databaseBooking) : undefined;
 
     const booking = {
       id: databaseBooking.id,
@@ -371,7 +413,7 @@ export class OutputBookingsService_2024_08_13 {
     const parsed = plainToClass(GetSeatedBookingOutput_2024_08_13, booking, { strategy: "excludeAll" });
 
     // note(Lauris): I don't know why plainToClass erases booking.attendees[n].responses so attaching manually
-    parsed.attendees = showAttendees
+    parsed.attendees = showAttendees || seatUid || viewerEmail
       ? databaseBooking.attendees.map((attendee) => {
           const { responses } = safeParse(
             seatedBookingDataSchema,
@@ -387,10 +429,12 @@ export class OutputBookingsService_2024_08_13 {
             timeZone: attendee.timeZone,
             language: attendee.locale,
             absent: !!attendee.noShow,
+            phoneNumber: attendee.phoneNumber ?? undefined,
             seatUid: attendee.bookingSeat?.referenceUid,
             bookingFieldsResponses: {},
           };
           const attendeeParsed = plainToClass(SeatedAttendee, attendeeData, { strategy: "excludeAll" });
+          if (!attendee.bookingSeat) return attendeeParsed;
           attendeeParsed.bookingFieldsResponses = responses || {};
           attendeeParsed.metadata = safeParse(
             seatedBookingMetadataSchema,
@@ -408,19 +452,22 @@ export class OutputBookingsService_2024_08_13 {
     return parsed;
   }
 
-  async getOutputRecurringSeatedBookings(bookingsIds: number[], showAttendees: boolean) {
-    const databaseBookings = await this.bookingsRepository.getByIdsWithAttendeesWithBookingSeatAndUserAndEvent(bookingsIds);
-    
-    const bookingsMap = new Map(databaseBookings.map(booking => [booking.id, booking]));
-    
-    const transformed = bookingsIds.map(bookingId => {
-      const databaseBooking = bookingsMap.get(bookingId);
-      if (!databaseBooking) {
-        throw new Error(`Booking with id=${bookingId} was not found in the database`);
-      }
-      return this.getOutputRecurringSeatedBooking(databaseBooking, showAttendees);
-    });
-
+  async getOutputRecurringSeatedBookings(
+    bookingsIds: number[],
+    canManage: (booking: { userId: number | null; eventType: EventType | null }) => Promise<boolean>,
+    viewerEmail?: string
+  ) {
+    const bookings = await this.bookingsRepository.getByIdsWithAttendeesWithBookingSeatAndUserAndEvent(bookingsIds);
+    const rows = new Map(bookings.map((booking) => [booking.id, booking]));
+    const transformed = [];
+    for (const id of bookingsIds) {
+      const row = rows.get(id);
+      if (!row) throw new Error(`Booking with id=${id} was not found in the database`);
+      const manager = await canManage(row);
+      transformed.push(
+        this.getOutputRecurringSeatedBooking(row, manager || !!row.eventType?.seatsShowAttendees, manager, undefined, viewerEmail)
+      );
+    }
     return transformed.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
   }
 
@@ -456,12 +503,21 @@ export class OutputBookingsService_2024_08_13 {
     const showAttendees = userIsEventTypeAdminOrOwner || !!databaseBooking.eventType?.seatsShowAttendees;
     const getRecurringSeatedBookingOutput = this.getOutputRecurringSeatedBooking(
       databaseBooking,
-      showAttendees
+      showAttendees,
+      userIsEventTypeAdminOrOwner,
+      seatUid
     );
     return { ...getRecurringSeatedBookingOutput, seatUid };
   }
 
-  getOutputRecurringSeatedBooking(databaseBooking: DatabaseBooking, showAttendees: boolean) {
+  getOutputRecurringSeatedBooking(
+    bookingData: DatabaseBooking,
+    showAttendees: boolean,
+    canManage = false,
+    seatUid?: string,
+    viewerEmail?: string
+  ) {
+    const databaseBooking = visibleSeats(bookingData, canManage, seatUid, viewerEmail);
     const dateStart = DateTime.fromISO(databaseBooking.startTime.toISOString());
     const dateEnd = DateTime.fromISO(databaseBooking.endTime.toISOString());
     const duration = dateEnd.diff(dateStart, "minutes").minutes;
@@ -500,7 +556,7 @@ export class OutputBookingsService_2024_08_13 {
     });
 
     // note(Lauris): I don't know why plainToClass erases booking.attendees[n].responses so attaching manually
-    parsed.attendees = showAttendees
+    parsed.attendees = showAttendees || seatUid || viewerEmail
       ? databaseBooking.attendees.map((attendee) => {
           const { responses } = safeParse(
             seatedBookingDataSchema,
@@ -516,10 +572,12 @@ export class OutputBookingsService_2024_08_13 {
             timeZone: attendee.timeZone,
             language: attendee.locale,
             absent: !!attendee.noShow,
+            phoneNumber: attendee.phoneNumber ?? undefined,
             seatUid: attendee.bookingSeat?.referenceUid,
             bookingFieldsResponses: {},
           };
           const attendeeParsed = plainToClass(SeatedAttendee, attendeeData, { strategy: "excludeAll" });
+          if (!attendee.bookingSeat) return attendeeParsed;
           attendeeParsed.bookingFieldsResponses = responses || {};
           attendeeParsed.metadata = safeParse(
             seatedBookingMetadataSchema,

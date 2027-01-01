@@ -1,5 +1,5 @@
 import type { BookingForCalEventBuilder } from "@calcom/features/CalendarEventBuilder";
-import type { Booking } from "@calcom/prisma/client";
+import type { Booking, Prisma } from "@calcom/prisma/client";
 import type { BookingStatus } from "@calcom/prisma/enums";
 
 export interface BookingWhereInput {
@@ -20,6 +20,7 @@ export type BookingWhereUniqueInput =
     };
 
 export interface BookingUpdateData {
+  metadata?: Prisma.InputJsonObject;
   status?: BookingStatus;
   cancellationReason?: string | null;
   cancelledBy?: string | null;

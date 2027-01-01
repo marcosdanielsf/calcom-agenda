@@ -5,12 +5,14 @@ import { useCalendarStore } from "@calcom/features/calendars/weeklyview/state/st
 import type { CalendarAvailableTimeslots } from "@calcom/features/calendars/weeklyview/types/state";
 import type { GridCellToDateProps } from "@calcom/features/calendars/weeklyview/utils";
 import { gridCellToDateTime } from "@calcom/features/calendars/weeklyview/utils";
+import type { TimeFormat } from "@calcom/lib/timeFormat";
 import classNames from "@calcom/ui/classNames";
 import { OutOfOfficeInSlots } from "@calcom/web/modules/bookings/components/OutOfOfficeInSlots";
 import { useMemo } from "react";
 import { shallow } from "zustand/shallow";
 
 type EmptyCellProps = GridCellToDateProps & {
+  timeFormat?: TimeFormat;
   isDisabled?: boolean;
   topOffsetMinutes?: number;
   /** Coluna de hoje: fundo verde bem claro */
@@ -31,6 +33,7 @@ export function EmptyCell(props: EmptyCellProps) {
 
   return (
     <Cell
+      timeFormat={props.timeFormat}
       topOffsetMinutes={minutesFromStart}
       timeSlot={dayjs(cellToDate).tz(props.timezone)}
       highlighted={props.highlighted}
@@ -39,13 +42,20 @@ export function EmptyCell(props: EmptyCellProps) {
 }
 
 type AvailableCellProps = {
+  timeFormat?: TimeFormat;
   timezone: string;
   availableSlots: CalendarAvailableTimeslots;
   day: GridCellToDateProps["day"];
   startHour: GridCellToDateProps["startHour"];
 };
 
-export function AvailableCellsForDay({ timezone, availableSlots, day, startHour }: AvailableCellProps) {
+export function AvailableCellsForDay({
+  timezone,
+  timeFormat,
+  availableSlots,
+  day,
+  startHour,
+}: AvailableCellProps) {
   const date = dayjs(day);
   const dateFormatted = date.format("YYYY-MM-DD");
   const slotsForToday = availableSlots && availableSlots[dateFormatted];
@@ -128,6 +138,7 @@ export function AvailableCellsForDay({ timezone, availableSlots, day, startHour 
     <>
       {slots.slots.map((slot, index) => (
         <Cell
+          timeFormat={timeFormat}
           key={index}
           timeSlot={dayjs(slot.slot.start).tz(timezone)}
           topOffsetMinutes={slot.topOffsetMinutes}
@@ -138,6 +149,7 @@ export function AvailableCellsForDay({ timezone, availableSlots, day, startHour 
 }
 
 type CellProps = {
+  timeFormat?: TimeFormat;
   isDisabled?: boolean;
   topOffsetMinutes?: number;
   timeSlot: Dayjs;
@@ -146,8 +158,15 @@ type CellProps = {
 
 export const TODAY_TINT_CLASS = "bg-green-500/[0.07] dark:bg-green-400/[0.08]";
 
-function Cell({ isDisabled, topOffsetMinutes, timeSlot, highlighted }: CellProps) {
-  const { timeFormat } = useTimePreferences();
+function Cell({
+  isDisabled,
+  topOffsetMinutes,
+  timeSlot,
+  highlighted,
+  timeFormat: accountTimeFormat,
+}: CellProps) {
+  const { timeFormat: bookerTimeFormat } = useTimePreferences();
+  const timeFormat = accountTimeFormat ?? bookerTimeFormat;
 
   const { onEmptyCellClick, hoverEventDuration } = useCalendarStore(
     (state) => ({

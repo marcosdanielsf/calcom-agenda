@@ -9,6 +9,7 @@ import prisma from "@calcom/prisma";
 import { BookingStatus } from "@calcom/prisma/enums";
 
 import { CalendarEventBuilder } from "@calcom/features/CalendarEventBuilder";
+import { legacyLocationSeats, sharedSeatLocation } from "../../../get-booking";
 import { findBookingQuery } from "../../../handleNewBooking/findBookingQuery";
 import type { createLoggerWithEventDetails } from "../../../handleNewBooking/logger";
 import type { SeatedBooking, RescheduleSeatedBookingObject, NewTimeSlotBooking } from "../../types";
@@ -107,16 +108,12 @@ const combineTwoSeatedBookings = async (
     throw new HttpError({ statusCode: 404, message: "Updated booking not found" });
   }
 
-  // Update the evt object with the new attendees
-  const updatedBookingAttendees = updatedNewBooking.attendees.map((attendee) => {
-    const evtAttendee = {
-      ...attendee,
-      language: { translate: tAttendees, locale: attendeeLanguage ?? "en" },
-    };
-    return evtAttendee;
-  });
-
-  evt.attendees = updatedBookingAttendees;
+  const webhookAttendees = updatedNewBooking.attendees.map((attendee) => ({
+    ...attendee,
+    phoneNumber: attendee.phoneNumber ?? undefined,
+    language: { translate: tAttendees, locale: attendeeLanguage ?? "en" },
+  }));
+  evt.attendees = webhookAttendees.map(({ phoneNumber: _phone, ...person }) => person);
 
   evt = CalendarEventBuilder.fromEvent(evt)
     .withVideoCallDataFromReferences(updatedNewBooking.references)
@@ -140,6 +137,13 @@ const combineTwoSeatedBookings = async (
     await sendRescheduledEmailsAndSMS(
       {
         ...copyEvent,
+        uid: updatedNewBooking.uid,
+        location: sharedSeatLocation(updatedNewBooking.location, updatedNewBooking.metadata, undefined, {
+          responses: updatedNewBooking.responses,
+          eventType,
+          seats: await legacyLocationSeats(updatedNewBooking),
+        }),
+        isWholeBookingChange: true,
         additionalNotes, // Resets back to the additionalNote input and not the override value
         cancellationReason: `$RCH$${rescheduleReason ? rescheduleReason : ""}`, // Removable code prefix to differentiate cancellation from rescheduling for email
       },
@@ -159,7 +163,7 @@ const combineTwoSeatedBookings = async (
 
   const foundBooking = await findBookingQuery(newTimeSlotBooking.id);
 
-  return { ...foundBooking };
+  return { resultBooking: foundBooking, webhookAttendees };
 };
 
 export default combineTwoSeatedBookings;

@@ -238,13 +238,26 @@ const buildEventTypeMetaDataSchema = <T extends z.ZodTypeAny>(nexusAppearance: T
     nexusAppearance,
     // Gravado por apps/web/lib/nexus-sso/eventTypes.ts (z.string().uuid()); sem a chave aqui, salvar qualquer aba a apaga.
     nexusServiceId: z.string().uuid().optional(),
+    nexusCollectiveServiceId: z.string().uuid().optional(),
+    nexusCollectivePageId: z.string().uuid().optional(),
+    nexusBookingPaused: z.boolean().optional(),
+    nexusProcessing: z
+      .string()
+      .regex(/^[1-9]\d{0,3}:[1-9]\d{0,3}$/)
+      .nullable()
+      .optional(),
     // Autoridade server-side: o browser nunca decide se uma reserva exige pagamento.
     requiresBookingPayment: z.boolean().optional(),
   });
 
+// Read-only marker: the regular editor cannot turn the class transfer guard on or off.
 const _eventTypeMetaDataSchemaWithoutApps = buildEventTypeMetaDataSchema(
   nexusAppearanceReadSchema.optional().catch(undefined)
-);
+).extend({
+  nexusClass: z.boolean().optional(),
+  nexusHostless: z.boolean().optional(),
+  nexusServiceTipo: z.enum(["servico", "aluguel"]).optional(),
+});
 
 const appsShape = z.object({
   apps: z.record(z.string(), z.any()).optional(),
@@ -443,6 +456,7 @@ const schemaDefaultConferencingApp = z.object({
 
 export const userMetadata = z
   .object({
+    nexusPrivateCalendar: z.boolean().optional(),
     proPaidForByTeamId: z.number().optional(),
     stripeCustomerId: z.string().optional(),
     vitalSettings: vitalSettingsUpdateSchema.optional(),

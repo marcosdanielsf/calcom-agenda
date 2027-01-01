@@ -1,6 +1,3 @@
-import type { Calendar as OfficeCalendar } from "@microsoft/microsoft-graph-types-beta";
-import type { NextApiRequest, NextApiResponse } from "next";
-
 import { renewSelectedCalendarCredentialId } from "@calcom/lib/connectedCalendar";
 import { WEBAPP_URL, WEBAPP_URL_FOR_OAUTH } from "@calcom/lib/constants";
 import { handleErrorsJson } from "@calcom/lib/errors";
@@ -8,7 +5,8 @@ import { getSafeRedirectUrl } from "@calcom/lib/getSafeRedirectUrl";
 import logger from "@calcom/lib/logger";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
-
+import type { Calendar as OfficeCalendar } from "@microsoft/microsoft-graph-types-beta";
+import type { NextApiRequest, NextApiResponse } from "next";
 import getAppKeysFromSlug from "../../_utils/getAppKeysFromSlug";
 import getInstalledAppPath from "../../_utils/getInstalledAppPath";
 import { decodeOAuthState } from "../../_utils/oauth/decodeOAuthState";
@@ -18,6 +16,10 @@ const scopes = ["offline_access", "Calendars.Read", "Calendars.ReadWrite"];
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { code } = req.query;
   const state = decodeOAuthState(req);
+  // The session can change while consent is open in a separate tab.
+  if (!state) {
+    return res.status(403).json({ message: "Volte à Agenda e reinicie a conexão na conta correta." });
+  }
 
   if (typeof code !== "string") {
     if (state?.onErrorReturnTo || state?.returnTo) {
@@ -28,7 +30,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       );
       return;
     }
-    res.status(400).json({ message: "No code returned" });
+    res.status(400).json({ message: "Autorização cancelada. Volte à Agenda para tentar novamente." });
     return;
   }
 
@@ -37,8 +39,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const appKeys = await getAppKeysFromSlug("office365-calendar");
   if (typeof appKeys.client_id === "string") clientId = appKeys.client_id;
   if (typeof appKeys.client_secret === "string") clientSecret = appKeys.client_secret;
-  if (!clientId) return res.status(400).json({ message: "Office 365 client_id missing." });
-  if (!clientSecret) return res.status(400).json({ message: "Office 365 client_secret missing." });
+  if (!clientId || !clientSecret)
+    return res.status(400).json({ message: "Conexão indisponível. Consulte o administrador da conta." });
 
   const toUrlEncoded = (payload: Record<string, string>) =>
     Object.keys(payload)
@@ -62,25 +64,37 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     body,
   });
 
-  const responseBody = await response.json();
-
-  if (!response.ok) {
-    return res.redirect(`/apps/installed?error=${JSON.stringify(responseBody)}`);
+  const responseBody = await response.json().catch(() => null);
+  if (
+    !response.ok ||
+    !responseBody ||
+    typeof responseBody.access_token !== "string" ||
+    !responseBody.access_token.trim() ||
+    typeof responseBody.refresh_token !== "string" ||
+    !responseBody.refresh_token.trim() ||
+    !Number.isFinite(responseBody.expires_in) ||
+    responseBody.expires_in <= 0
+  ) {
+    return res
+      .status(400)
+      .json({ message: "Não foi possível autorizar a conexão. Volte à Agenda para tentar novamente." });
   }
 
-  const whoami = await fetch("https://graph.microsoft.com/v1.0/me", {
+  // The profile is optional when the grant only covers meetings.
+  const graphUser = await fetch("https://graph.microsoft.com/v1.0/me", {
     headers: { Authorization: `Bearer ${responseBody.access_token}` },
-  });
-  const graphUser = await whoami.json();
-
-  // In some cases, graphUser.mail is null. Then graphUser.userPrincipalName most likely contains the email address.
-  responseBody.email = graphUser.mail ?? graphUser.userPrincipalName;
+    signal: AbortSignal.timeout(5000),
+  })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
+  const email = graphUser?.mail ?? graphUser?.userPrincipalName;
+  if (typeof email === "string" && email.trim()) responseBody.email = email;
   responseBody.expiry_date = Math.round(+new Date() / 1000 + responseBody.expires_in); // set expiry date in seconds
   delete responseBody.expires_in;
 
   // Set the isDefaultCalendar as selectedCalendar
   // If a user has multiple calendars, keep on making calls until we find the default calendar
-  let defaultCalendar: OfficeCalendar | undefined = undefined;
+  let defaultCalendar: OfficeCalendar | undefined;
   let requestUrl = "https://graph.microsoft.com/v1.0/me/calendars?$select=id,isDefaultCalendar";
   let finishedParsingCalendars = false;
 

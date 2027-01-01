@@ -93,6 +93,26 @@ describe("remarcacao de reserva com horario personalizado", () => {
   setupAndTeardown();
 
   it(
+    "pedido interno nasce pendente e grava a marca do operador",
+    async () => {
+      const day = await customBookingScenario();
+      const created = await createAgendaIaDeps().createBooking({
+        ownerId: OWNER_ID,
+        eventTypeId: 1,
+        start: `${day}T06:00:00.000Z`,
+        timeZone: "America/Sao_Paulo",
+        name: "Booker",
+        email: "booker@example.com",
+        status: "unconfirmed",
+      });
+      const { booking, metadata } = await storedBooking(created.uid);
+      expect(booking.status).toBe(BookingStatus.PENDING);
+      expect(metadata.nexusRequestedByOperator).toBe("true");
+    },
+    TIMEOUT
+  );
+
+  it(
     "publica: nao herda nexusCustomEnd e preserva as demais chaves",
     async () => {
       const day = await customBookingScenario();

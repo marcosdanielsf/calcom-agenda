@@ -14,6 +14,7 @@ import { Form, Label, Select, SettingsToggle } from "@calcom/ui/components/form"
 import { Icon } from "@calcom/ui/components/icon";
 import { showToast } from "@calcom/ui/components/toast";
 import { revalidateTravelSchedules } from "@calcom/web/app/cache/travelSchedule";
+import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import { TimezoneSelect } from "@calcom/web/modules/timezone/components/TimezoneSelect";
 import TravelScheduleModal from "@components/settings/TravelScheduleModal";
 import { revalidateSettingsGeneral } from "app/(use-page-wrapper)/settings/(settings-layout)/my-account/general/actions";
@@ -49,6 +50,19 @@ interface GeneralViewProps {
 }
 
 const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
+  const nexus = useNexusShell();
+  const conference = trpc.viewer.apps.getUsersDefaultConferencingApp.useQuery(undefined, { enabled: nexus });
+  const meetings = trpc.viewer.apps.integrations.useQuery(
+    { appId: "google-meet", onlyInstalled: true, includeTeamInstalledApps: false },
+    { enabled: nexus }
+  );
+  const meetEnabled = !!meetings.data?.items.some(app =>
+    app.slug === "google-meet" && app.userCredentialIds.some(id => !app.invalidCredentialIds.includes(id))
+  );
+  const meetDefault = conference.data?.appSlug === "google-meet";
+  const [chooseMeet, setChooseMeet] = useState(false);
+  const setDefault = trpc.viewer.apps.updateUserDefaultConferencingApp.useMutation();
+  const changeConference = nexus && meetEnabled && chooseMeet && !meetDefault && conference.isSuccess;
   const localeProp = user.locale ?? "en";
   const utils = trpc.useContext();
   const {
@@ -60,11 +74,19 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
   const [isTZScheduleOpen, setIsTZScheduleOpen] = useState<boolean>(false);
 
   const mutation = trpc.viewer.me.updateProfile.useMutation({
-    onSuccess: async (res) => {
+    onSuccess: async (res, variables) => {
       await utils.viewer.me.invalidate();
       revalidateSettingsGeneral();
       revalidateTravelSchedules();
-      reset(getValues());
+      if (
+        "timeZone" in variables ||
+        "locale" in variables ||
+        "timeFormat" in variables ||
+        "weekStart" in variables ||
+        "travelSchedules" in variables
+      ) {
+        reset(getValues());
+      }
       showToast(t("settings_updated_successfully"), "success");
       await update(res);
 
@@ -73,7 +95,13 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
         document.cookie = `calNewLocale=${res.locale}; path=/`;
       }
     },
-    onError: () => {
+    onError: (_, variables) => {
+      if ("allowDynamicBooking" in variables) setIsAllowDynamicBookingChecked(!!user.allowDynamicBooking);
+      if ("allowSEOIndexing" in variables) setIsAllowSEOIndexingChecked(!!user.allowSEOIndexing);
+      if ("receiveMonthlyDigestEmail" in variables)
+        setIsReceiveMonthlyDigestEmailChecked(!!user.receiveMonthlyDigestEmail);
+      if ("requiresBookerEmailVerification" in variables)
+        setIsRequireBookerEmailVerificationChecked(!!user.requiresBookerEmailVerification);
       showToast(t("error_updating_settings"), "error");
     },
     onSettled: async () => {
@@ -133,7 +161,7 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
     reset,
     getValues,
   } = formMethods;
-  const isDisabled = isSubmitting || !isDirty;
+  const isDisabled = isSubmitting || isUpdateBtnLoading || (!isDirty && !changeConference);
 
   const [isAllowDynamicBookingChecked, setIsAllowDynamicBookingChecked] = useState(
     !!user.allowDynamicBooking
@@ -153,11 +181,29 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
   const watchedTzSchedules = formMethods.watch("travelSchedules");
 
   return (
-    <SettingsHeader title={t("general")} description={t("general_description")} borderInShellHeader={true}>
+    <SettingsHeader
+      title={t(nexus ? "agenda_user_prefs" : "general")}
+      description={t(nexus ? "agenda_user_prefs_hint" : "general_description")}
+      borderInShellHeader={true}>
       <div>
         <Form
           form={formMethods}
           handleSubmit={async (values) => {
+            if (isDisabled) return;
+            if (changeConference) {
+              try {
+                await setDefault.mutateAsync({ appSlug: "google-meet" });
+                await utils.viewer.apps.getUsersDefaultConferencingApp.invalidate();
+                setChooseMeet(false);
+                if (!isDirty) {
+                  showToast(t("settings_updated_successfully"), "success");
+                  return;
+                }
+              } catch {
+                showToast(t("error_updating_settings"), "error");
+                return;
+              }
+            }
             setIsUpdateBtnLoading(true);
             mutation.mutate({
               ...values,
@@ -167,6 +213,28 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
             });
           }}>
           <div className="border-subtle border-x border-y-0 px-4 py-8 sm:px-6">
+            {nexus && (
+              <div className="nexus-general-row">
+                <strong>{t("agenda_schedule_options")}</strong>
+                <div>
+                  <Label htmlFor="meeting-preference">{t("agenda_meeting_place")}</Label>
+                  {conference.isError || meetings.isError ? (
+                    <Button type="button" color="secondary" onClick={() => {
+                      void conference.refetch();
+                      void meetings.refetch();
+                    }}>{t("retry")}</Button>
+                  ) : conference.isPending || meetings.isPending ? (
+                    <div aria-busy="true" className="bg-muted h-9 animate-pulse rounded-md" />
+                  ) : meetEnabled ? (
+                    <select id="meeting-preference" value={meetDefault || chooseMeet ? "meet" : "current"}
+                      disabled={meetDefault || setDefault.isPending} onChange={e => setChooseMeet(e.target.value === "meet")}>
+                      {!meetDefault && <option value="current">{t("agenda_keep_location")}</option>}
+                      <option value="meet">Google Meet</option>
+                    </select>
+                  ) : <p className="text-subtle text-sm">{t("agenda_meet_connection")}</p>}
+                </div>
+              </div>
+            )}
             <Controller
               name="locale"
               render={({ field: { value, onChange } }) => (
@@ -281,7 +349,11 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
                     <>{t("time_format")}</>
                   </Label>
                   <Select
-                    value={timeFormatOptions.find((option) => option.value === (typeof value === "object" ? value?.value : value)) || value}
+                    value={
+                      timeFormatOptions.find(
+                        (option) => option.value === (typeof value === "object" ? value?.value : value)
+                      ) || value
+                    }
                     options={timeFormatOptions}
                     onChange={(event) => {
                       if (event) formMethods.setValue("timeFormat", { ...event }, { shouldDirty: true });
@@ -303,7 +375,11 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
                     <>{t("start_of_week")}</>
                   </Label>
                   <Select
-                    value={weekStartOptions.find((option) => option.value === (typeof value === "object" ? value?.value : value)) || value}
+                    value={
+                      weekStartOptions.find(
+                        (option) => option.value === (typeof value === "object" ? value?.value : value)
+                      ) || value
+                    }
                     options={weekStartOptions}
                     onChange={(event) => {
                       if (event) formMethods.setValue("weekStart", { ...event }, { shouldDirty: true });
@@ -321,7 +397,7 @@ const GeneralView = ({ user, travelSchedules }: GeneralViewProps) => {
               color="primary"
               type="submit"
               data-testid="general-submit-button">
-              <>{t("update")}</>
+              <>{t(nexus ? "agenda_save_prefs" : "update")}</>
             </Button>
           </SectionBottomActions>
         </Form>

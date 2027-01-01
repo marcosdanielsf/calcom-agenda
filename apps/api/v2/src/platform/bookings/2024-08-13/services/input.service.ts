@@ -650,7 +650,7 @@ export class InputBookingsService_2024_08_13 {
     }
     if (eventType.seatsPerTimeSlot && !isIndividualSeatReschedule) {
       throw new BadRequestException(
-        `Booking with uid=${bookingUid} is a seated booking which means you have to provide seatUid in the request body to specify which seat specifically you want to reschedule. First, fetch the booking using the GET /v2/bookings/{uid} endpoint and then within the attendees array you will find the seatUid of the booking you want to reschedule. Second, provide the seatUid in the request body to specify which seat specifically you want to reschedule using the POST /v2/bookings/{uid}/reschedule endpoint.`
+        `Booking with uid=${bookingUid} requires the seatUid returned when the seat was booked. Provide it in the reschedule request.`
       );
     }
 

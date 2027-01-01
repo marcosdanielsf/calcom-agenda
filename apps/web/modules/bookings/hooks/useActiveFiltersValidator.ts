@@ -1,6 +1,5 @@
 import type { ActiveFilter, ActiveFilters } from "@calcom/features/data-table";
 import { ColumnFilterType } from "@calcom/features/data-table";
-import { trpc } from "@calcom/trpc/react";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
 import { useCallback, useMemo } from "react";
 import type { ActiveFiltersValidator } from "~/data-table/DataTableProvider";
@@ -25,26 +24,17 @@ export function createActiveFiltersValidator(accessibleResources: AccessibleReso
       .map((filter): ActiveFilter | null => {
         if (filter.f === "userId" && filter.v && filter.v.type === ColumnFilterType.MULTI_SELECT) {
           const validIds = filter.v.data.filter((id) => userIds.includes(id as number));
-          if (validIds.length === 0) {
-            return null;
-          }
-          return { ...filter, v: { ...filter.v, data: validIds } };
+          return { ...filter, v: { ...filter.v, data: validIds.length ? validIds : filter.v.data } };
         }
 
         if (filter.f === "eventTypeId" && filter.v && filter.v.type === ColumnFilterType.MULTI_SELECT) {
           const validIds = filter.v.data.filter((id) => eventTypeIds.includes(id as number));
-          if (validIds.length === 0) {
-            return null;
-          }
-          return { ...filter, v: { ...filter.v, data: validIds } };
+          return { ...filter, v: { ...filter.v, data: validIds.length ? validIds : filter.v.data } };
         }
 
         if (filter.f === "teamId" && filter.v && filter.v.type === ColumnFilterType.MULTI_SELECT) {
           const validIds = filter.v.data.filter((id) => teamIds.includes(id as number));
-          if (validIds.length === 0) {
-            return null;
-          }
-          return { ...filter, v: { ...filter.v, data: validIds } };
+          return { ...filter, v: { ...filter.v, data: validIds.length ? validIds : filter.v.data } };
         }
 
         return filter;
@@ -66,7 +56,9 @@ export function useActiveFiltersValidator({
     if (!canReadOthersBookings) {
       return currentUser ? [currentUser.id] : [];
     }
-    return members?.map((m) => m.id) ?? [];
+    return Array.from(
+      new Set([...(members?.map((m) => m.id) ?? []), ...(currentUser ? [currentUser.id] : [])])
+    );
   }, [canReadOthersBookings, currentUser, members]);
 
   const accessibleEventTypeIds = useMemo(() => {
@@ -81,7 +73,9 @@ export function useActiveFiltersValidator({
     if (!canReadOthersBookings) {
       return currentUser !== undefined && eventTypes !== undefined && teams !== undefined;
     }
-    return members !== undefined && eventTypes !== undefined && teams !== undefined;
+    return (
+      currentUser !== undefined && members !== undefined && eventTypes !== undefined && teams !== undefined
+    );
   }, [canReadOthersBookings, currentUser, members, eventTypes, teams]);
 
   const validateActiveFilters = useCallback(

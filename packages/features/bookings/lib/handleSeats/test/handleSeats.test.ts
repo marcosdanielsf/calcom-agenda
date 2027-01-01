@@ -19,7 +19,7 @@ import { getMockRequestDataForBooking } from "@calcom/testing/lib/bookingScenari
 import { getMockRequestDataForCancelBooking } from "@calcom/testing/lib/bookingScenario/getMockRequestDataForCancelBooking";
 import { setupAndTeardown } from "@calcom/testing/lib/bookingScenario/setupAndTeardown";
 
-import { describe, test, vi, expect } from "vitest";
+import { describe, test, vi, expect, onTestFinished } from "vitest";
 
 import { appStoreMetadata } from "@calcom/app-store/apps.metadata.generated";
 import * as emailManager from "@calcom/emails/email-manager";
@@ -28,6 +28,7 @@ import { SchedulingType } from "@calcom/prisma/enums";
 import { BookingStatus } from "@calcom/prisma/enums";
 
 import { getNewBookingHandler } from "../../handleNewBooking/test/getNewBookingHandler";
+import * as webhookModule from "../../handleWebhookTrigger";
 import * as handleSeatsModule from "../handleSeats";
 
 describe("handleSeats", () => {
@@ -1049,8 +1050,240 @@ describe("handleSeats", () => {
     });
 
     describe("Rescheduling a booking", () => {
+      async function prepareClassMove(existing = false, sourceDays = 1) {
+        const attendee = getMockBookingAttendee({
+          id: 22,
+          name: "Student",
+          email: "student@example.com",
+          locale: "en",
+          timeZone: "UTC",
+          bookingSeat: { referenceUid: "student-seat", data: {} },
+        });
+        const slot = (dateIncrement: number) => {
+          const { dateString } = getDate({ dateIncrement });
+          return { startTime: `${dateString}T04:00:00Z`, endTime: `${dateString}T04:30:00Z` };
+        };
+        const target = slot(2);
+        await createBookingScenario(
+          getScenarioData({
+            organizer: getOrganizer({
+              id: 101,
+              name: "Organizer",
+              email: "organizer@example.com",
+              schedules: [TestData.schedules.IstWorkHours],
+            }),
+            eventTypes: [
+              {
+                id: 1,
+                slug: "class",
+                slotInterval: 30,
+                length: 30,
+                users: [{ id: 101 }],
+                userId: 101,
+                seatsPerTimeSlot: 3,
+                metadata: { nexusClass: true },
+              },
+            ],
+            bookings: [
+              {
+                id: 11,
+                uid: "source-class",
+                userId: 101,
+                eventTypeId: 1,
+                status: BookingStatus.ACCEPTED,
+                ...slot(sourceDays),
+                attendees: [attendee],
+              },
+            ],
+          })
+        );
+        if (existing) {
+          await prismaMock.booking.create({
+            data: {
+              id: 12,
+              uid: "target-class",
+              title: "Class",
+              userId: 101,
+              eventTypeId: 1,
+              status: BookingStatus.ACCEPTED,
+              startTime: new Date(target.startTime),
+              endTime: new Date(target.endTime),
+              attendees: { create: { name: "Other", email: "other@example.com", timeZone: "UTC" } },
+            },
+            select: { id: true },
+          });
+        }
+        // Prismock cannot execute the advisory lock or the SELECT FOR SHARE.
+        const raw = vi.spyOn(prismaMock, "$queryRaw").mockResolvedValue([{ owner: 101, capacity: 3 }]);
+        onTestFinished(() => raw.mockRestore());
+        const url = "https://video.example.com/new-class";
+        mockSuccessfulVideoMeetingCreation({
+          metadataLookupKey: "dailyvideo",
+          videoMeetingData: { id: "new-class", password: "mock", url },
+        });
+        const notices: { uid?: string | null; url?: string | null; seat?: string | null }[] = [];
+        // The manager mutates the same event later. Snapshot it at delivery time.
+        const send = vi
+          .spyOn(emailManager, "sendRescheduledSeatEmailAndSMS")
+          .mockImplementation(async (event) => {
+            notices.push({ uid: event.uid, url: event.videoCallData?.url, seat: event.attendeeSeatId });
+          });
+        onTestFinished(() => send.mockRestore());
+        const bookingData = getMockRequestDataForBooking({
+          data: {
+            eventTypeId: 1,
+            responses: {
+              email: attendee.email,
+              name: attendee.name,
+              location: { optionValue: "", value: BookingLocations.CalVideo },
+            },
+            rescheduleUid: "student-seat",
+            start: target.startTime,
+            end: target.endTime,
+            user: "seatedAttendee",
+          },
+        });
+        return { move: () => getNewBookingHandler()({ bookingData }), notices, url, send };
+      }
+
+      test("class move to a new slot sends the new room once", async () => {
+        const { move, notices, url } = await prepareClassMove();
+        const booking = await move();
+        expect(notices).toEqual([{ uid: booking.uid, url, seat: "student-seat" }]);
+      });
+
+      test("class move saves the room reference even if the notice fails", async () => {
+        const { move, send, url } = await prepareClassMove();
+        send.mockRejectedValueOnce(new Error("notification failed"));
+        const booking = await move();
+        expect(send).toHaveBeenCalledOnce();
+        const room = await prismaMock.bookingReference.findFirst({
+          where: { bookingId: booking.id, meetingUrl: url },
+          select: { uid: true },
+        });
+        expect(room?.uid).toBe("new-class");
+      });
+
+      test.each([
+        false,
+        true,
+      ])("class move survives failed source deletion (existing=%s)", async (existing) => {
+        const { move, notices, url } = await prepareClassMove(existing);
+        const credential = await prismaMock.credential.create({
+          data: { type: "mock_video", key: {} },
+          select: { id: true },
+        });
+        await prismaMock.bookingReference.create({
+          data: { bookingId: 11, type: "mock_video", uid: "old-room", credentialId: credential.id },
+          select: { id: true },
+        });
+        const video = await import("@calcom/features/conferencing/lib/videoClient");
+        const remove = vi.spyOn(video, "deleteMeeting").mockRejectedValueOnce(new Error("Video API 503"));
+        const { default: EventManager } = await import("../../EventManager");
+        const update = vi
+          .spyOn(EventManager.prototype, "updateCalendarAttendees")
+          .mockResolvedValue(undefined);
+        onTestFinished(() => {
+          remove.mockRestore();
+          update.mockRestore();
+        });
+        await move();
+        expect(remove).toHaveBeenCalledWith(expect.anything(), "old-room");
+        if (existing)
+          expect(update).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 12 }));
+        expect(notices).toHaveLength(1);
+        expect(notices[0].seat).toBe("student-seat");
+        if (!existing) expect(notices[0].url).toBe(url);
+      });
+
+      test("class move uses the destination UID and keeps the individual seat link", async () => {
+        const { move, notices } = await prepareClassMove(true);
+        await move();
+        expect(notices).toEqual([{ uid: "target-class", seat: "student-seat", url: undefined }]);
+      });
+
+      test("class move updates the source with only the remaining students", async () => {
+        const { move } = await prepareClassMove(true);
+        await prismaMock.attendee.update({
+          where: { id: 22 },
+          data: { email: "Student@example.com" },
+          select: { id: true },
+        });
+        await prismaMock.attendee.create({
+          data: { bookingId: 11, name: "Remaining", email: "remaining@example.com", timeZone: "UTC" },
+          select: { id: true },
+        });
+        await prismaMock.bookingReference.create({
+          data: { bookingId: 11, type: "mock_calendar", uid: "source-event" },
+          select: { id: true },
+        });
+        const { default: EventManager } = await import("../../EventManager");
+        const update = vi
+          .spyOn(EventManager.prototype, "updateCalendarAttendees")
+          .mockResolvedValue(undefined);
+        onTestFinished(() => update.mockRestore());
+        await move();
+        const source = update.mock.calls.find(([, booking]) => booking.id === 11);
+        expect(source?.[0].attendees.map(({ email }) => email)).toEqual(["remaining@example.com"]);
+      });
+
+      test.each([
+        true,
+        false,
+      ])("class move after start returns 403 and rolls back (existing=%s)", async (existing) => {
+        const { move, notices } = await prepareClassMove(existing, -1);
+        // Prismock runs the transaction callback without rollback. Track its uncommitted insert
+        // and restore only bookings on rejection, so changes to the seat or attendance stay visible.
+        const db = prismaMock as typeof prismaMock & { getData(): { booking: { id: number }[] } };
+        const transaction = db.$transaction.bind(db);
+        const rolledBack: number[] = [];
+        if (!existing) {
+          Object.defineProperty(db, "$transaction", {
+            configurable: true,
+            value: async (...args: Parameters<typeof transaction>) => {
+              const data = db.getData();
+              const snapshot = structuredClone(data.booking);
+              try {
+                return await transaction(...args);
+              } catch (error) {
+                for (const row of data.booking) {
+                  if (!snapshot.some(({ id }) => id === row.id)) rolledBack.push(row.id);
+                }
+                data.booking = snapshot;
+                throw error;
+              }
+            },
+          });
+          onTestFinished(() => {
+            Reflect.deleteProperty(db, "$transaction");
+          });
+        }
+        await prismaMock.attendee.update({ where: { id: 22 }, data: { noShow: true }, select: { id: true } });
+        await expect(move()).rejects.toMatchObject({ statusCode: 403 });
+        if (!existing) {
+          expect(rolledBack).toHaveLength(1);
+          expect(await prismaMock.booking.findMany({ select: { id: true, status: true } })).toEqual([
+            { id: 11, status: BookingStatus.ACCEPTED },
+          ]);
+        }
+        expect(
+          await prismaMock.bookingSeat.findUnique({
+            where: { referenceUid: "student-seat" },
+            select: { bookingId: true, attendeeId: true },
+          })
+        ).toEqual({ bookingId: 11, attendeeId: 22 });
+        const student = await prismaMock.attendee.findUnique({
+          where: { id: 22 },
+          select: { bookingId: true, noShow: true },
+        });
+        expect(student).toEqual({ bookingId: 11, noShow: true });
+        expect(notices).toEqual([]);
+      });
+
       test("When rescheduling to an existing booking, move attendee", async () => {
         const handleNewBooking = getNewBookingHandler();
+        const webhook = vi.spyOn(webhookModule, "handleWebhookTrigger").mockResolvedValue(undefined);
+        onTestFinished(() => webhook.mockRestore());
 
         const attendeeToReschedule = getMockBookingAttendee({
           id: 2,
@@ -1209,9 +1442,22 @@ describe("handleSeats", () => {
           },
         });
 
-        await handleNewBooking({
+        const moved = await handleNewBooking({
           bookingData: mockBookingData,
         });
+
+        expect(moved).not.toHaveProperty("rescheduleSeatUid");
+        expect(webhook).toHaveBeenCalledWith(
+          expect.objectContaining({
+            eventTrigger: "BOOKING_RESCHEDULED",
+            webhookData: expect.objectContaining({
+              uid: secondBookingUid,
+              rescheduleUid: firstBookingUid,
+              rescheduleSeatUid: "booking-seat-2",
+              attendeeSeatId: "booking-seat-2",
+            }),
+          })
+        );
 
         // Ensure that the attendee is no longer a part of the old booking
         const oldBookingAttendees = await prismaMock.attendee.findMany({
@@ -1565,11 +1811,14 @@ describe("handleSeats", () => {
 
       test("When rescheduling to an empty timeslot, create a new booking", async () => {
         const handleNewBooking = getNewBookingHandler();
+        const webhook = vi.spyOn(webhookModule, "handleWebhookTrigger").mockResolvedValue(undefined);
+        onTestFinished(() => webhook.mockRestore());
 
         const attendeeToReschedule = getMockBookingAttendee({
           id: 2,
           name: "Seat 2",
           email: "seat2@test.com",
+          phoneNumber: "+12025550101",
           locale: "en",
 
           timeZone: "America/Toronto",
@@ -1580,7 +1829,7 @@ describe("handleSeats", () => {
         });
 
         const booker = getBooker({
-          email: attendeeToReschedule.email,
+          email: "changed@example.test",
           name: attendeeToReschedule.name,
         });
 
@@ -1676,6 +1925,7 @@ describe("handleSeats", () => {
             eventTypeId: 1,
             responses: {
               email: booker.email,
+              attendeePhoneNumber: "+12025550102",
               name: booker.name,
               location: { optionValue: "", value: BookingLocations.CalVideo },
             },
@@ -1721,6 +1971,20 @@ describe("handleSeats", () => {
         });
 
         expect(attendee?.bookingSeat?.bookingId).toEqual(createdBooking.id);
+        expect(attendee?.bookingSeat?.referenceUid).not.toEqual("booking-seat-2");
+        expect(attendee?.email).toEqual(booker.email);
+        expect(createdBooking).not.toHaveProperty("rescheduleSeatUid");
+        expect(webhook).toHaveBeenCalledWith(
+          expect.objectContaining({
+            eventTrigger: "BOOKING_RESCHEDULED",
+            webhookData: expect.objectContaining({
+              uid: createdBooking.uid,
+              rescheduleUid: firstBookingUid,
+              rescheduleSeatUid: "booking-seat-2",
+              attendeeSeatId: attendee?.bookingSeat?.referenceUid,
+            }),
+          })
+        );
       });
 
       test("When last attendee is rescheduled, delete old booking", async () => {
@@ -2158,6 +2422,12 @@ describe("handleSeats", () => {
     describe("Rescheduling a booking", () => {
       test("When rescheduling to new timeslot, ensure all attendees are moved", async () => {
         const handleNewBooking = getNewBookingHandler();
+        const webhook = vi.spyOn(webhookModule, "handleWebhookTrigger").mockResolvedValue(undefined);
+        const emails = vi.spyOn(emailManager, "sendRescheduledEmailsAndSMS").mockResolvedValue(undefined);
+        onTestFinished(() => {
+          webhook.mockRestore();
+          emails.mockRestore();
+        });
 
         const booker = getBooker({
           email: "booker@example.com",
@@ -2225,6 +2495,7 @@ describe("handleSeats", () => {
                     id: 1,
                     name: "Seat 1",
                     email: "seat1@test.com",
+                    phoneNumber: "+12025550101",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2236,6 +2507,7 @@ describe("handleSeats", () => {
                     id: 2,
                     name: "Seat 2",
                     email: "seat2@test.com",
+                    phoneNumber: "+12025550102",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2247,6 +2519,7 @@ describe("handleSeats", () => {
                     id: 3,
                     name: "Seat 3",
                     email: "seat3@test.com",
+                    phoneNumber: "+12025550103",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2292,6 +2565,25 @@ describe("handleSeats", () => {
           userId: organizer.id,
         });
 
+        expect(webhook).toHaveBeenCalledWith(
+          expect.objectContaining({
+            webhookData: expect.objectContaining({
+              attendees: expect.arrayContaining(
+                Array.from({ length: 3 }, (_, i) =>
+                  expect.objectContaining({
+                    email: `seat${i + 1}@test.com`,
+                    phoneNumber: `+1202555010${i + 1}`,
+                  })
+                )
+              ),
+            }),
+          })
+        );
+        expect(JSON.stringify(rescheduledBooking)).not.toContain("+1202555010");
+        expect(JSON.stringify(webhook.mock.calls)).not.toContain("rescheduleSeatUid");
+        expect(emails).toHaveBeenCalled();
+        expect(JSON.stringify(emails.mock.calls)).not.toContain("+1202555010");
+
         // Ensure that the booking has been moved
         expect(rescheduledBooking?.startTime).toEqual(secondBookingStartTime);
         expect(rescheduledBooking?.endTime).toEqual(secondBookingEndTime);
@@ -2317,6 +2609,12 @@ describe("handleSeats", () => {
 
       test("When rescheduling to existing booking, merge attendees ", async () => {
         const handleNewBooking = getNewBookingHandler();
+        const webhook = vi.spyOn(webhookModule, "handleWebhookTrigger").mockResolvedValue(undefined);
+        const emails = vi.spyOn(emailManager, "sendRescheduledEmailsAndSMS").mockResolvedValue(undefined);
+        onTestFinished(() => {
+          webhook.mockRestore();
+          emails.mockRestore();
+        });
 
         const booker = getBooker({
           email: "booker@example.com",
@@ -2386,6 +2684,7 @@ describe("handleSeats", () => {
                     id: 1,
                     name: "Seat 1",
                     email: "seat1@test.com",
+                    phoneNumber: "+12025550101",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2397,6 +2696,7 @@ describe("handleSeats", () => {
                     id: 2,
                     name: "Seat 2",
                     email: "seat2@test.com",
+                    phoneNumber: "+12025550102",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2431,6 +2731,7 @@ describe("handleSeats", () => {
                     id: 3,
                     name: "Seat 3",
                     email: "seat3@test.com",
+                    phoneNumber: "+12025550103",
                     locale: "en",
 
                     timeZone: "America/Toronto",
@@ -2443,6 +2744,7 @@ describe("handleSeats", () => {
                     id: 4,
                     name: "Seat 4",
                     email: "seat4@test.com",
+                    phoneNumber: "+12025550104",
                     locale: "en",
                     timeZone: "America/Toronto",
                     bookingSeat: {
@@ -2487,6 +2789,24 @@ describe("handleSeats", () => {
           bookingData: mockBookingData,
           userId: organizer.id,
         });
+
+        expect(webhook).toHaveBeenCalledWith(
+          expect.objectContaining({
+            webhookData: expect.objectContaining({
+              attendees: expect.arrayContaining(
+                Array.from({ length: 4 }, (_, i) =>
+                  expect.objectContaining({
+                    email: `seat${i + 1}@test.com`,
+                    phoneNumber: `+1202555010${i + 1}`,
+                  })
+                )
+              ),
+            }),
+          })
+        );
+        expect(JSON.stringify(rescheduledBooking)).not.toContain("+1202555010");
+        expect(emails).toHaveBeenCalled();
+        expect(JSON.stringify(emails.mock.calls)).not.toContain("+1202555010");
 
         // Ensure that the booking has been moved
         expect(rescheduledBooking?.startTime).toEqual(new Date(secondBookingStartTime));

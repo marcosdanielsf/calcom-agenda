@@ -94,6 +94,10 @@ export const scheduleRouter = router({
       input,
     });
   }),
+  personalCalendars: authedProcedure.query(async ({ ctx }) => {
+    const { listPersonalCalendars } = await import("./bulkUpdateDefaultAvailability.handler");
+    return listPersonalCalendars(ctx.user.id);
+  }),
   bulkUpdateToDefaultAvailability: authedProcedure
     .input(ZBulkUpdateToDefaultAvailabilityInputSchema)
     .mutation(async ({ ctx, input }) => {

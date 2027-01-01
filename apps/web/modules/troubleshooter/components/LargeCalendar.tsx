@@ -1,7 +1,6 @@
 import dayjs from "@calcom/dayjs";
 import { useAvailableTimeSlots } from "@calcom/features/bookings/Booker/hooks/useAvailableTimeSlots";
 import { useTimePreferences } from "@calcom/features/bookings/lib/timePreferences";
-import { useSchedule } from "~/schedules/hooks/useSchedule";
 import { useTroubleshooterStore } from "@calcom/features/troubleshooter/store";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { BookingStatus } from "@calcom/prisma/enums";
@@ -9,12 +8,16 @@ import { trpc } from "@calcom/trpc/react";
 import { Calendar } from "@calcom/web/modules/calendars/weeklyview/components/Calendar";
 import { useSession } from "next-auth/react";
 import { useMemo } from "react";
+import { useSchedule } from "~/schedules/hooks/useSchedule";
 
 export const LargeCalendar = ({ extraDays }: { extraDays: number }) => {
   const { t } = useLocale();
   const { timezone } = useTimePreferences();
   const selectedDate = useTroubleshooterStore((state) => state.selectedDate);
-  const event = useTroubleshooterStore((state) => state.event);
+  const selected = useTroubleshooterStore((state) => state.event);
+  // The store can retain a selection across visits even after the calendar was paused.
+  const { data: eventTypes } = trpc.viewer.eventTypes.listWithTeam.useQuery();
+  const event = eventTypes?.some((item) => item.id === selected?.id && !item.bookingPaused) ? selected : null;
   const calendarToColorMap = useTroubleshooterStore((state) => state.calendarToColorMap);
   const { data: session } = useSession();
   const startDate = selectedDate ? dayjs(selectedDate) : dayjs();

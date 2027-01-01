@@ -28,6 +28,13 @@ export function getRangeWindow(
   return { start: grid[0][0].startOf("day"), end: grid[grid.length - 1][6].endOf("day") };
 }
 
+export function getZonedRangeWindow(window: { start: Dayjs; end: Dayjs }, timezone: string) {
+  return {
+    start: dayjs.tz(window.start.format("YYYY-MM-DD"), timezone).startOf("day"),
+    end: dayjs.tz(window.end.format("YYYY-MM-DD"), timezone).endOf("day"),
+  };
+}
+
 export function shiftAnchor(range: CalendarRange, anchor: Dayjs, direction: 1 | -1): Dayjs {
   const unit = range === "month" ? "month" : range === "week" ? "week" : "day";
   return anchor.add(direction, unit);

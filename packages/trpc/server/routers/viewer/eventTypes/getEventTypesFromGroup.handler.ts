@@ -4,10 +4,12 @@ import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowE
 import logger from "@calcom/lib/logger";
 import type { PrismaClient } from "@calcom/prisma";
 import { prisma } from "@calcom/prisma";
-import type { Prisma } from "@calcom/prisma/client";
+import { Prisma } from "@calcom/prisma/client";
 import type { TrpcSessionUser } from "../../../types";
 import type { TGetEventTypesFromGroupSchema } from "./getByViewer.schema";
 import { mapEventType } from "./util";
+import { personalCalendarGroupWhere } from "@calcom/features/eventtypes/lib/personalCalendarGroups";
+import { getPersonalCalendarGroups } from "./personalCalendarGroups.handler";
 
 const log = logger.getSubLogger({ prefix: ["getEventTypesFromGroup"] });
 
@@ -47,72 +49,69 @@ export const getEventTypesFromGroup = async ({
 
   const eventTypes: EventType[] = [];
   const eventTypeRepo = new EventTypeRepository(ctx.prisma);
+  const term = searchQuery?.trim();
+  const groupFilter = input.personalCalendarGroup;
+  const conditions: Prisma.EventTypeWhereInput[] = [];
+  const matchingIds: number[] = [];
+  if ((groupFilter && groupFilter !== "all") || (term && input.searchGroupNames)) {
+    const state = await getPersonalCalendarGroups(ctx, teamId ?? undefined);
+    conditions.push(personalCalendarGroupWhere(state, groupFilter));
+    if (term && input.searchGroupNames) {
+      const groups = new Set(state.groups
+        .filter(({ name }) => name.toLowerCase().includes(term.toLowerCase()))
+        .map(({ id }) => id));
+      for (const [id, groupId] of Object.entries(state.assignments)) {
+        if (groups.has(groupId)) matchingIds.push(Number(id));
+      }
+    }
+  }
+  // OR at the root would replace the profile ownership constraint in findAllByUpId.
+  if (term) conditions.push({
+    OR: [{ title: { contains: term, mode: "insensitive" } }, { id: { in: matchingIds } }],
+  });
+  const status = input.calendarStatus;
+  const path = ["nexusBookingPaused"];
+  if (status === "paused") conditions.push({ metadata: { path, equals: true } });
+  else if (status) conditions.push({
+    hidden: status === "hidden",
+    OR: [
+      { metadata: { equals: Prisma.AnyNull } },
+      { metadata: { path, equals: Prisma.AnyNull } },
+      { metadata: { path, equals: false } },
+    ],
+  });
+  const category = input.calendarCategory;
+  if (category === "personal") {
+    conditions.push({
+      OR: [
+        { metadata: { equals: Prisma.AnyNull } },
+        { metadata: { path: ["nexusHostless"], equals: Prisma.AnyNull } },
+        { metadata: { path: ["nexusHostless"], equals: false } },
+      ],
+    });
+  }
+  if (category === "hostless") conditions.push({ metadata: { path: ["nexusHostless"], equals: true } });
+  else if (category === "class") conditions.push({ seatsPerTimeSlot: { gt: 0 } });
+  else if (category) conditions.push({
+    seatsPerTimeSlot: null,
+    schedulingType: category === "personal" ? null : category === "ROUND_ROBIN" ? "ROUND_ROBIN" : category === "COLLECTIVE" ? "COLLECTIVE" : "MANAGED",
+  });
 
   if (shouldListUserEvents || !teamId) {
-    const baseQueryConditions = {
-      teamId: null,
-      schedulingType: null,
-      ...(searchQuery ? { title: { contains: searchQuery, mode: "insensitive" as Prisma.QueryMode } } : {}),
-    };
-
-    const [nonChildEventTypes, childEventTypes] = await Promise.all([
-      eventTypeRepo.findAllByUpId(
-        {
-          upId: userProfile.upId,
-          userId: ctx.user.id,
+    const personal = await eventTypeRepo.findAllByUpId(
+      { upId: userProfile.upId, userId: ctx.user.id },
+      {
+        where: {
+          teamId: null,
+          schedulingType: null,
+          AND: [...conditions, { OR: [{ parentId: null }, { userId: ctx.user.id }] }],
         },
-        {
-          where: {
-            ...baseQueryConditions,
-            parentId: null,
-          },
-          orderBy: [
-            {
-              position: "desc",
-            },
-            {
-              id: "desc",
-            },
-          ],
-          limit,
-          cursor,
-        }
-      ),
-      eventTypeRepo.findAllByUpId(
-        {
-          upId: userProfile.upId,
-          userId: ctx.user.id,
-        },
-        {
-          where: {
-            ...baseQueryConditions,
-            parentId: { not: null },
-            userId: ctx.user.id,
-          },
-          orderBy: [
-            {
-              position: "desc",
-            },
-            {
-              id: "desc",
-            },
-          ],
-          limit,
-          cursor,
-        }
-      ),
-    ]);
-
-    const userEventTypes = [...(nonChildEventTypes ?? []), ...(childEventTypes ?? [])].sort((a, b) => {
-      // First sort by position in descending order
-      if (a.position !== b.position) {
-        return b.position - a.position;
+        orderBy: [{ position: "desc" }, { id: "desc" }],
+        limit,
+        cursor,
       }
-      // Then by id in descending order
-      return b.id - a.id;
-    });
-
-    eventTypes.push(...userEventTypes);
+    );
+    eventTypes.push(...personal);
   }
 
   if (teamId) {
@@ -124,12 +123,12 @@ export const getEventTypesFromGroup = async ({
         limit,
         cursor,
         where: {
+          AND: conditions,
           ...(isFilterSet && !!filters?.schedulingTypes
             ? {
                 schedulingType: { in: filters.schedulingTypes },
               }
             : null),
-          ...(searchQuery ? { title: { contains: searchQuery, mode: "insensitive" } } : {}),
         },
         orderBy: [
           {
@@ -146,7 +145,7 @@ export const getEventTypesFromGroup = async ({
 
   let nextCursor: number | null | undefined;
   if (eventTypes.length > limit) {
-    const nextItem = eventTypes.pop();
+    const [nextItem] = eventTypes.splice(limit);
     nextCursor = nextItem?.id;
   }
 
@@ -176,7 +175,7 @@ export const getEventTypesFromGroup = async ({
       accepted: true,
       role: "MEMBER",
     },
-    include: {
+    select: {
       team: {
         select: {
           isPrivate: true,

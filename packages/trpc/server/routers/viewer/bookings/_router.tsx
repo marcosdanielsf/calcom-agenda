@@ -4,6 +4,7 @@ import { createTeamPbacProcedure } from "../../../procedures/pbacProcedures";
 import publicProcedure from "../../../procedures/publicProcedure";
 import { router } from "../../../trpc";
 import { ZAddGuestsInputSchema } from "./addGuests.schema";
+import { changeByOwnerInput } from "./changeByOwner.schema";
 import { ZConfirmInputSchema } from "./confirm.schema";
 import { ZCreateByOwnerInputSchema } from "./createByOwner.schema";
 import { ZEditLocationInputSchema } from "./editLocation.schema";
@@ -21,6 +22,11 @@ import { ZUpdateWrongAssignmentReportStatusInputSchema } from "./updateWrongAssi
 import { bookingsProcedure } from "./util";
 
 export const bookingsRouter = router({
+  changeByOwner: authedProcedure.input(changeByOwnerInput).mutation(async ({ input, ctx }) => {
+    const { changeByOwnerHandler } = await import("./changeByOwner.handler");
+    return changeByOwnerHandler(ctx.user, input);
+  }),
+
   get: authedProcedure.input(ZGetInputSchema).query(async ({ input, ctx }) => {
     const { getHandler } = await import("./get.handler");
 

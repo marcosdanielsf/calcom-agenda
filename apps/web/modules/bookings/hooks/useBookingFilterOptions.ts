@@ -45,5 +45,5 @@ export function useBookingFilterOptions({ canReadOthersBookings }: { canReadOthe
     [membersData, t]
   );
 
-  return { teams: nexus ? teams : undefined, members, membersTruncated: membersData?.truncated ?? false };
+  return { teams: nexus ? teams : [], members, membersTruncated: membersData?.truncated ?? false };
 }

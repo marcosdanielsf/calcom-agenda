@@ -26,7 +26,11 @@ function deps(over: Partial<AgendaIaDeps> = {}): AgendaIaDeps {
   return {
     eventTypeOwner: vi.fn(async (id: number) => (id === 11 ? OWNER : 99)),
     eventTypeDuration: vi.fn(async (id: number) => (id === 11 ? 30 : null)),
-    eventTypePolicy: vi.fn(async () => ({ disableGuests: false, ownerEmail: "dono@example.com", lockable: true })),
+    eventTypePolicy: vi.fn(async () => ({
+      disableGuests: false,
+      ownerEmail: "dono@example.com",
+      lockable: true,
+    })),
     droppedGuests: vi.fn(async () => []),
     ownerBusy: vi.fn(async () => "free" as const),
     withProfessionalLock: vi.fn(async (_ownerId, action) => action()),
@@ -36,8 +40,10 @@ function deps(over: Partial<AgendaIaDeps> = {}): AgendaIaDeps {
     })),
     createBooking: vi.fn(async () => ({ uid: "novo-uid-12345678" })),
     cancelBooking: vi.fn(async () => ({ success: true })),
+    decideBooking: vi.fn(async ({ uid }) => ({ uid, status: "accepted" as const })),
     updateBooking: vi.fn(async () => undefined),
     markAttendance: vi.fn(async ({ noShow }) => noShow),
+    bookingStates: vi.fn(async () => []),
     findBookings: vi.fn(async () => [atendido]),
     now: () => NOW,
     ...over,
@@ -45,7 +51,12 @@ function deps(over: Partial<AgendaIaDeps> = {}): AgendaIaDeps {
 }
 
 describe("agenda da IA", () => {
-  const comExtras: AgendaIaBooking = { ...atendido, title: "Reunião", notes: "Trazer contrato", guests: ["bia@example.com"] };
+  const comExtras: AgendaIaBooking = {
+    ...atendido,
+    title: "Reunião",
+    notes: "Trazer contrato",
+    guests: ["bia@example.com"],
+  };
   const run = (body: Record<string, unknown>, d: AgendaIaDeps) =>
     runNexusAgendaIaOp(OWNER, nexusAgendaIaInputSchema.parse({ uid: atendido.uid, ...body }), d);
 
@@ -61,10 +72,14 @@ describe("agenda da IA", () => {
     const d = deps();
     const end = "2026-11-04T15:00:00.000Z";
     await run({ op: "reschedule", start: FUTURE, end }, d);
-    expect(d.ownerBusy).toHaveBeenCalledWith(expect.objectContaining({ end: new Date(end), excludeUid: atendido.uid }));
+    expect(d.ownerBusy).toHaveBeenCalledWith(
+      expect.objectContaining({ end: new Date(end), excludeUid: atendido.uid })
+    );
     expect(d.createBooking).toHaveBeenCalledWith(expect.objectContaining({ end, relaxed: true }));
     const ocupado = deps({ ownerBusy: vi.fn(async () => "busy" as const) });
-    await expect(run({ op: "reschedule", start: FUTURE, end }, ocupado)).rejects.toMatchObject({ code: "slot_unavailable" });
+    await expect(run({ op: "reschedule", start: FUTURE, end }, ocupado)).rejects.toMatchObject({
+      code: "slot_unavailable",
+    });
     expect(ocupado.createBooking).not.toHaveBeenCalled();
   });
 
@@ -96,7 +111,10 @@ describe("agenda da IA", () => {
         throw Object.assign(new Error("limite"), { statusCode: 429 });
       }),
     });
-    await expect(run({ op: "update", title: "Outro" }, d)).rejects.toMatchObject({ code: "failed", status: 502 });
+    await expect(run({ op: "update", title: "Outro" }, d)).rejects.toMatchObject({
+      code: "failed",
+      status: 502,
+    });
   });
 
   it("editar recusa reserva de outro dono, cancelada, clinica, titulo com chaves e corpo vazio", async () => {
@@ -129,6 +147,118 @@ describe("agenda da IA", () => {
     await expect(
       runNexusAgendaIaOp(OWNER, { ...input, eventTypeId: 12 } as typeof input, d)
     ).rejects.toMatchObject({ code: "not_found", status: 404 });
+    const collective = deps({ eventTypeOwner: vi.fn(async () => null) });
+    await expect(runNexusAgendaIaOp(OWNER, input, collective)).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    expect(collective.slots).not.toHaveBeenCalled();
+  });
+
+  it("reserva: link pessoal aposentado recebe recusa definitiva", async () => {
+    const d = deps({
+      createBooking: vi.fn(async () => {
+        throw Object.assign(new Error("event_type_not_found"), { statusCode: 404 });
+      }),
+    });
+    await expect(
+      runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({
+          op: "book",
+          eventTypeId: 11,
+          start: FUTURE,
+          attendee: { name: "Ana", email: "ana@example.com" },
+        }),
+        d
+      )
+    ).rejects.toMatchObject({ status: 404, code: "not_found" });
+  });
+
+  it("vínculo ativo fecha o tipo pessoal para horários e novas reservas", async () => {
+    const d = deps({ personalBookingRetired: vi.fn(async () => true) });
+    await expect(
+      runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({
+          op: "slots",
+          eventTypeId: 11,
+          startTime: NOW.toISOString(),
+          endTime: FUTURE,
+        }),
+        d
+      )
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({
+          op: "book",
+          eventTypeId: 11,
+          start: FUTURE,
+          attendee: { name: "Ana", email: "ana@example.com" },
+        }),
+        d
+      )
+    ).rejects.toMatchObject({ status: 404 });
+    expect(d.slots).not.toHaveBeenCalled();
+    expect(d.createBooking).not.toHaveBeenCalled();
+    await expect(run({ op: "reschedule", start: FUTURE }, d)).resolves.toMatchObject({
+      uid: "novo-uid-12345678",
+    });
+  });
+
+  it("agenda coletiva só aceita identificadores de página e serviço no caminho autenticado", async () => {
+    const input = {
+      op: "collective_slots",
+      pageId: "6cd1c841-222e-4d5b-bbe1-5ea024509478",
+      serviceId: "39852909-17cc-4857-a48e-85cffe0fedba",
+      durationMinutes: 30,
+      startTime: NOW.toISOString(),
+      endTime: "2026-11-05T14:00:00.000Z",
+    };
+    expect(nexusAgendaIaInputSchema.safeParse({ ...input, eventTypeId: 11 }).success).toBe(false);
+    const parsed = nexusAgendaIaInputSchema.parse(input);
+    const collectiveSlots = vi.fn(async () => ({ day: [{ time: FUTURE }] }));
+    const d = deps({ collectiveSlots });
+    await expect(runNexusAgendaIaOp(OWNER, parsed, d)).resolves.toEqual({ slots: [FUTURE] });
+    expect(collectiveSlots).toHaveBeenCalledWith(OWNER, parsed);
+    expect(d.slots).not.toHaveBeenCalled();
+    await expect(runNexusAgendaIaOp(OWNER, parsed, deps())).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("coletivo usa a chave exata na confirmação e na releitura, sem entrar no fluxo pessoal", async () => {
+    const key = {
+      pageId: "6cd1c841-222e-4d5b-bbe1-5ea024509478",
+      serviceId: "39852909-17cc-4857-a48e-85cffe0fedba",
+      requestId: "44444444-4444-4444-8444-444444444444",
+    };
+    const booking = {
+      uid: "novo-uid-12345678",
+      organizerId: 55,
+      startTime: FUTURE,
+      endTime: "2026-11-04T14:30:00.000Z",
+      status: "accepted",
+    };
+    const d = deps({
+      collectiveBook: vi.fn(async () => ({ booking })),
+      collectiveRead: vi.fn(async () => ({ booking })),
+    });
+    const write = nexusAgendaIaInputSchema.parse({
+      ...key,
+      op: "collective_book",
+      durationMinutes: 30,
+      start: FUTURE,
+      attendee: { name: "Ana", phone: "+5511999990000" },
+    });
+    const read = nexusAgendaIaInputSchema.parse({ ...key, op: "collective_read" });
+    await expect(runNexusAgendaIaOp(OWNER, write, d)).resolves.toEqual({ booking });
+    await expect(runNexusAgendaIaOp(OWNER, read, d)).resolves.toEqual({ booking });
+    expect(d.collectiveBook).toHaveBeenCalledWith(OWNER, write);
+    expect(d.collectiveRead).toHaveBeenCalledWith(OWNER, read);
+    expect(d.findBookings).not.toHaveBeenCalled();
+    expect(d.createBooking).not.toHaveBeenCalled();
+    expect(nexusAgendaIaInputSchema.safeParse({ ...read, organizerId: 55 }).success).toBe(false);
   });
 
   it("reservar: nao grava em tipo alheio nem no passado, e horario ocupado vira 409", async () => {
@@ -142,6 +272,12 @@ describe("agenda da IA", () => {
     await expect(
       runNexusAgendaIaOp(OWNER, { ...input, eventTypeId: 12 } as typeof input, d)
     ).rejects.toMatchObject({ status: 404 });
+    const collective = deps({ eventTypeOwner: vi.fn(async () => null) });
+    await expect(runNexusAgendaIaOp(OWNER, input, collective)).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    expect(collective.createBooking).not.toHaveBeenCalled();
     await expect(
       runNexusAgendaIaOp(OWNER, { ...input, start: "2026-11-01T10:00:00Z" } as typeof input, d)
     ).rejects.toMatchObject({ code: "slot_unavailable" });
@@ -160,10 +296,25 @@ describe("agenda da IA", () => {
     });
   });
 
-  const BASE = { op: "book", eventTypeId: 11, start: FUTURE, attendee: { name: "Ana", email: "ana@example.com" } };
+  const BASE = {
+    op: "book",
+    eventTypeId: 11,
+    start: FUTURE,
+    attendee: { name: "Ana", email: "ana@example.com" },
+  };
   const call = (d: AgendaIaDeps, extra: Record<string, unknown> = {}) =>
     runNexusAgendaIaOp(OWNER, nexusAgendaIaInputSchema.parse({ ...BASE, ...extra }), d);
   const sentTo = (d: AgendaIaDeps) => (d.createBooking as ReturnType<typeof vi.fn>).mock.calls[0][0];
+
+  it("encaminha somente o status nao confirmado permitido", async () => {
+    const d = deps();
+    await call(d, { status: "unconfirmed" });
+    expect(sentTo(d).status).toBe("unconfirmed");
+    expect(nexusAgendaIaInputSchema.safeParse({ ...BASE, status: "confirmed" }).success).toBe(false);
+    expect(
+      nexusAgendaIaInputSchema.safeParse({ ...BASE, metadata: { nexusRequestedByOperator: "true" } }).success
+    ).toBe(false);
+  });
 
   it("reservar sem campos extras: chamada identica a de hoje e nenhuma conferencia nova", async () => {
     const d = deps();
@@ -219,7 +370,9 @@ describe("agenda da IA", () => {
   });
 
   it("relaxado so vale em tipo individual mapeado (o que tem o lock): outro tipo recusa", async () => {
-    const d = deps({ eventTypePolicy: vi.fn(async () => ({ disableGuests: false, ownerEmail: null, lockable: false })) });
+    const d = deps({
+      eventTypePolicy: vi.fn(async () => ({ disableGuests: false, ownerEmail: null, lockable: false })),
+    });
     await expect(call(d, { end: "2026-11-04T15:15:00.000Z" })).rejects.toMatchObject({
       code: "custom_time_unsupported",
     });
@@ -279,7 +432,11 @@ describe("agenda da IA", () => {
     for (const lockable of [true, false]) {
       const d = deps({
         findBookings: vi.fn(async () => [antiga]),
-        eventTypePolicy: vi.fn(async () => ({ disableGuests: false, ownerEmail: "dono@example.com", lockable })),
+        eventTypePolicy: vi.fn(async () => ({
+          disableGuests: false,
+          ownerEmail: "dono@example.com",
+          lockable,
+        })),
       });
       await runNexusAgendaIaOp(
         OWNER,
@@ -291,7 +448,9 @@ describe("agenda da IA", () => {
       expect(d.ownerBusy).not.toHaveBeenCalled();
     }
     // tipo com varias duracoes: o servico devolve a padrao e a reserva antiga de outra duracao tambem remarca como hoje
-    const multi = deps({ findBookings: vi.fn(async () => [{ ...atendido, endTime: "2026-11-05T14:45:00.000Z" }]) });
+    const multi = deps({
+      findBookings: vi.fn(async () => [{ ...atendido, endTime: "2026-11-05T14:45:00.000Z" }]),
+    });
     await runNexusAgendaIaOp(
       OWNER,
       nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atendido.uid, start: FUTURE }),
@@ -307,7 +466,11 @@ describe("agenda da IA", () => {
       eventTypePolicy: vi.fn(async () => ({ disableGuests: false, ownerEmail: null, lockable: false })),
     });
     await expect(
-      runNexusAgendaIaOp(OWNER, nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atendido.uid, start: FUTURE }), naoMapeado)
+      runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atendido.uid, start: FUTURE }),
+        naoMapeado
+      )
     ).rejects.toMatchObject({ code: "custom_time_unsupported", status: 409 });
     // 1a remarcacao: o servidor reenvia a marca (relaxed), que e o que grava o metadata da reserva nova
     let atual = marcada;
@@ -315,12 +478,22 @@ describe("agenda da IA", () => {
       findBookings: vi.fn(async () => [atual]),
       createBooking: vi.fn(async (i) => {
         const end = i.end ?? new Date(Date.parse(i.start) + 30 * 60_000).toISOString();
-        atual = { ...atendido, uid: "novo-uid-12345678", startTime: i.start, endTime: end, customLength: i.relaxed === true };
+        atual = {
+          ...atendido,
+          uid: "novo-uid-12345678",
+          startTime: i.start,
+          endTime: end,
+          customLength: i.relaxed === true,
+        };
         return { uid: atual.uid };
       }),
     });
     for (const start of [FUTURE, "2026-11-04T16:00:00.000Z"]) {
-      await runNexusAgendaIaOp(OWNER, nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atual.uid, start }), d);
+      await runNexusAgendaIaOp(
+        OWNER,
+        nexusAgendaIaInputSchema.parse({ op: "reschedule", uid: atual.uid, start }),
+        d
+      );
     }
     expect(Date.parse(atual.endTime) - Date.parse(atual.startTime)).toBe(60 * 60_000);
     expect(atual.customLength).toBe(true);
@@ -337,18 +510,27 @@ describe("agenda da IA", () => {
 
   it("titulo com separador de linha ou paragrafo (U+2028, U+2029, U+0085) recusa", async () => {
     for (const ch of ["\u2028", "\u2029", "\u0085"]) {
-      await expect(call(deps(), { title: `Reuniao${ch}x` })).rejects.toMatchObject({ code: "title_invalid", status: 400 });
+      await expect(call(deps(), { title: `Reuniao${ch}x` })).rejects.toMatchObject({
+        code: "title_invalid",
+        status: 400,
+      });
     }
   });
 
   it("convidados: tipo sem convidados, sem e-mail do participante, repetido (com +etiqueta), igual ao principal ou ao dono recusam", async () => {
-    const off = deps({ eventTypePolicy: vi.fn(async () => ({ disableGuests: true, ownerEmail: null, lockable: true })) });
+    const off = deps({
+      eventTypePolicy: vi.fn(async () => ({ disableGuests: true, ownerEmail: null, lockable: true })),
+    });
     await expect(call(off, { guests: ["b@example.com"] })).rejects.toMatchObject({ code: "guests_disabled" });
     const semEmail = deps();
     await expect(
       runNexusAgendaIaOp(
         OWNER,
-        nexusAgendaIaInputSchema.parse({ ...BASE, attendee: { name: "Ana", phone: "+5511999990000" }, guests: ["b@example.com"] }),
+        nexusAgendaIaInputSchema.parse({
+          ...BASE,
+          attendee: { name: "Ana", phone: "+5511999990000" },
+          guests: ["b@example.com"],
+        }),
         semEmail
       )
     ).rejects.toMatchObject({ code: "guests_need_attendee_email", status: 400 });
@@ -512,8 +694,16 @@ describe("agenda da IA", () => {
     const begun = { ...atendido, startTime: "2026-11-03T11:00:00.000Z" };
     const d = deps({ findBookings: vi.fn(async () => [begun]) });
     expect(await runNexusAgendaIaOp(OWNER, input, d)).toEqual({ uid: atendido.uid, noShow: true });
-    expect(d.markAttendance).toHaveBeenCalledWith({ ownerId: OWNER, uid: atendido.uid, email: "ana@example.com", noShow: true });
-    await expect(runNexusAgendaIaOp(OWNER, input, deps({ findBookings: vi.fn(async () => []) }))).rejects.toMatchObject({ status: 404 });
+    expect(d.markAttendance).toHaveBeenCalledWith({
+      ownerId: OWNER,
+      eventTypeId: atendido.eventTypeId,
+      uid: atendido.uid,
+      email: "ana@example.com",
+      noShow: true,
+    });
+    await expect(
+      runNexusAgendaIaOp(OWNER, input, deps({ findBookings: vi.fn(async () => []) }))
+    ).rejects.toMatchObject({ status: 404 });
     const future = deps();
     await expect(runNexusAgendaIaOp(OWNER, input, future)).rejects.toMatchObject({ status: 400 });
     expect(future.markAttendance).not.toHaveBeenCalled();

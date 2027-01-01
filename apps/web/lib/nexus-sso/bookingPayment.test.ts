@@ -9,9 +9,10 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
 }));
 
-vi.mock("@calcom/prisma", () => ({
-  default: { booking: mocks.booking, webhook: mocks.webhook, $transaction: mocks.transaction },
-}));
+vi.mock("@calcom/prisma", () => {
+  const prisma = { booking: mocks.booking, webhook: mocks.webhook, $transaction: mocks.transaction };
+  return { default: prisma, prisma };
+});
 
 import { getRequiresConfirmationFlags } from "@calcom/features/bookings/lib/handleNewBooking/getRequiresConfirmationFlags";
 import { BookingStatus } from "@calcom/prisma/enums";
@@ -172,5 +173,59 @@ describe("hold pago nativo", () => {
         }),
       }),
     });
+  });
+
+  it.each([
+    ["10:12", "10:17", "confirm"],
+    ["10:11", "10:17", "terminal"],
+    ["10:12", "10:18", "terminal"],
+    ["09:35", "09:52", "confirm"],
+    ["09:35", "09:53", "terminal"],
+    ["10:39", "10:50", "confirm"],
+    ["10:38", "10:50", "terminal"],
+  ])("valida de %s a %s contra as fases e os buffers dos dois compromissos", async (start, end, expected) => {
+    mocks.booking.findUnique.mockResolvedValue(
+      booking({
+        eventType: {
+          id: 9,
+          metadata: { nexusServiceId: SERVICE },
+          beforeEventBuffer: 5,
+          afterEventBuffer: 7,
+        },
+        metadata: {
+          requiresBookingPayment: true,
+          nexusPaymentCheckoutReferenceHash: hash(REFERENCE),
+          nexusPaymentExpiresAt: "2030-01-10T09:30:00.000Z",
+          nexusProcessing: "10:10",
+        },
+      })
+    );
+    mocks.booking.findMany.mockResolvedValue([
+      {
+        status: BookingStatus.ACCEPTED,
+        metadata: null,
+        eventType: { beforeEventBuffer: 2, afterEventBuffer: 3 },
+        startTime: new Date(`2030-01-10T${start}:00.000Z`),
+        endTime: new Date(`2030-01-10T${end}:00.000Z`),
+      },
+    ]);
+    await expect(
+      beginNexusPaymentConfirmation(
+        { tenantId: TENANT, workspaceKey: "loc_a" },
+        {
+          bookingUid: "booking_uid_1234567890",
+          checkoutReference: REFERENCE,
+          paidAt: "2030-01-10T09:20:00.000Z",
+        }
+      )
+    ).resolves.toMatchObject({ kind: expected });
+    expect(mocks.booking.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          startTime: { lt: new Date("2030-01-11T10:37:00.000Z") },
+          endTime: { gt: new Date("2030-01-09T09:55:00.000Z") },
+        }),
+      })
+    );
   });
 });

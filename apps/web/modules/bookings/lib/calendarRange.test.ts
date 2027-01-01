@@ -6,6 +6,7 @@ import {
   formatRangeLabel,
   getFetchEndDate,
   getRangeWindow,
+  getZonedRangeWindow,
   groupBookingsByDay,
   shiftAnchor,
 } from "./calendarRange";
@@ -45,6 +46,26 @@ describe("getRangeWindow", () => {
     const { start, end } = getRangeWindow("month", anchor, 1);
     expect(fmt(start)).toBe("2026-09-28");
     expect(fmt(end)).toBe("2026-11-01");
+  });
+});
+
+describe("getZonedRangeWindow", () => {
+  it("includes the booking at the start of the selected day and excludes the prior day", () => {
+    const window = getZonedRangeWindow(getRangeWindow("day", dayjs("2026-10-15"), 0), "America/Sao_Paulo");
+    expect(window.start.toISOString()).toBe("2026-10-15T03:00:00.000Z");
+    expect(window.end.toISOString()).toBe("2026-10-16T02:59:59.999Z");
+    expect(dayjs("2026-10-15T02:59:59.999Z").isBefore(window.start)).toBe(true);
+    expect(dayjs("2026-10-15T03:00:00.000Z").isBefore(window.start)).toBe(false);
+  });
+
+  it("uses the selected timezone instead of the machine timezone", () => {
+    const wallWindow = getRangeWindow("day", dayjs("2026-10-15"), 0);
+    expect(getZonedRangeWindow(wallWindow, "Pacific/Kiritimati").start.toISOString()).toBe(
+      "2026-10-14T10:00:00.000Z"
+    );
+    expect(getZonedRangeWindow(wallWindow, "America/Sao_Paulo").start.toISOString()).toBe(
+      "2026-10-15T03:00:00.000Z"
+    );
   });
 });
 

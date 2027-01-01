@@ -4,6 +4,7 @@ import { eventTypeMetaDataSchemaWithTypedApps } from "@calcom/app-store/zod-util
 import dayjs from "@calcom/dayjs";
 import { BookingEmailSmsHandler } from "@calcom/features/bookings/lib/BookingEmailSmsHandler";
 import EventManager from "@calcom/features/bookings/lib/EventManager";
+import { ownerDescription } from "@calcom/features/bookings/lib/ownerDescription";
 import { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import {
   type EventTypeBrandingData,
@@ -280,7 +281,7 @@ export async function buildCalendarEvent(
   const evt: CalendarEvent = {
     title: booking.title || "",
     type: (booking.eventType?.title as string) || booking?.title || "",
-    description: booking.description || "",
+    description: ownerDescription(booking.metadata) ?? booking.eventType?.description ?? "",
     startTime: booking.startTime ? dayjs(booking.startTime).format() : "",
     endTime: booking.endTime ? dayjs(booking.endTime).format() : "",
     organizer: {
@@ -330,7 +331,7 @@ export async function buildCalendarEvent(
   return evt;
 }
 
-export async function updateCalendarEvent(booking: Booking, evt: CalendarEvent): Promise<void> {
+export async function updateCalendarEvent(booking: Booking, evt: CalendarEvent, verifyUpdates = false): Promise<void> {
   if (!booking.user) {
     throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Booking user not found" });
   }
@@ -342,7 +343,7 @@ export async function updateCalendarEvent(booking: Booking, evt: CalendarEvent):
     credentials: [...credentials],
   });
 
-  await eventManager.updateCalendarAttendees(evt, booking);
+  await eventManager.updateCalendarAttendees(evt, booking, verifyUpdates);
 }
 
 async function sendGuestNotifications(

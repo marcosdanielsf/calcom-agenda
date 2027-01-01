@@ -126,12 +126,13 @@ export default function Success(props: PageProps) {
     cancel: isCancellationMode,
     formerTime,
     email,
-    seatReferenceUid,
+    seatReferenceUid: querySeatReferenceUid,
     noShow,
     rating,
     redirect_status,
   } = querySchema.parse(routerQuery);
 
+  const seatReferenceUid = props.ownSeatReferenceUid ?? querySeatReferenceUid;
   const attendeeTimeZone = bookingInfo?.attendees.find((attendee) => attendee.email === email)?.timeZone;
 
   const isFeedbackMode = !!(noShow || rating);

@@ -163,7 +163,7 @@ const buildWhereClauseForActiveBookings = ({
     : {}),
 });
 
-const selectStatementToGetBookingForCalEventBuilder = {
+export const selectStatementToGetBookingForCalEventBuilder = {
   id: true,
   uid: true,
   title: true,
@@ -916,13 +916,19 @@ export class BookingRepository implements IBookingRepository {
         uid: bookingUid,
       },
       select: {
-        ...bookingMinimalSelect,
         uid: true,
+        title: true,
+        startTime: true,
+        endTime: true,
         description: true,
-        isRecorded: true,
+        attendees: { select: { id: true, name: true, email: true } },
+        _count: { select: { seatsReferences: true } },
         eventType: {
           select: {
             id: true,
+            title: true,
+            seatsPerTimeSlot: true,
+            seatsShowAttendees: true,
             hideOrganizerEmail: true,
             hosts: {
               select: {
@@ -989,8 +995,11 @@ export class BookingRepository implements IBookingRepository {
         uid: bookingUid,
       },
       select: {
-        ...bookingMinimalSelect,
-        uid: true,
+        title: true,
+        startTime: true,
+        endTime: true,
+        eventType: { select: { title: true, seatsPerTimeSlot: true } },
+        _count: { select: { seatsReferences: true } },
       },
     });
   }
@@ -1223,6 +1232,8 @@ export class BookingRepository implements IBookingRepository {
             id: true,
             minimumRescheduleNotice: true,
             disableRescheduling: true,
+            seatsPerTimeSlot: true,
+            metadata: true,
             userId: true,
           },
         },
@@ -1663,6 +1674,7 @@ export class BookingRepository implements IBookingRepository {
             teamId: true,
             bookingFields: true,
             title: true,
+            description: true,
             hideOrganizerEmail: true,
             recurringEvent: true,
             seatsPerTimeSlot: true,
@@ -1839,6 +1851,8 @@ export class BookingRepository implements IBookingRepository {
             customReplyToEmail: true,
             bookingFields: true,
             metadata: true,
+            seatsPerTimeSlot: true,
+            locations: true,
             team: {
               select: {
                 id: true,
@@ -1849,6 +1863,7 @@ export class BookingRepository implements IBookingRepository {
           },
         },
         location: true,
+        metadata: true,
         attendees: true,
         references: true,
         customInputs: true,

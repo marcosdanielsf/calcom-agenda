@@ -1,6 +1,9 @@
 import { prisma } from "@calcom/prisma/__mocks__/prisma";
 import dayjs from "@calcom/dayjs";
+import { getBusyCalendarTimes } from "@calcom/features/calendars/lib/CalendarManager";
 import { getBusyTimesService } from "@calcom/features/di/containers/BusyTimes";
+import { bufferedBookingRange } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
+import type { CredentialForCalendarService } from "@calcom/types/Credential";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@calcom/prisma", () => ({
@@ -77,6 +80,124 @@ const mockBookings = ({
 ];
 
 describe("getBusyTimes", () => {
+  it("calendar preferences hide external details while retaining busy intervals", async () => {
+    const start = startOfTomorrow.set("hour", 8).toDate();
+    const end = startOfTomorrow.set("hour", 9).toDate();
+    const external = {
+      start,
+      end,
+      title: "Private event",
+      source: "private-calendar",
+      description: "secret",
+    };
+    vi.mocked(getBusyCalendarTimes).mockResolvedValueOnce({ success: true, data: [external] });
+    vi.mocked(prisma.user.findFirst).mockResolvedValueOnce({ id: 1 } as Awaited<
+      ReturnType<typeof prisma.user.findFirst>
+    >);
+    const busy = await getBusyTimesService().getBusyTimes({
+      userId: 1,
+      userEmail: "test@example.test",
+      username: "test",
+      currentBookings: [],
+      credentials: [{ id: 1 } as CredentialForCalendarService],
+      selectedCalendars: [],
+      bypassBusyCalendarTimes: false,
+      startTime: startOfTomorrow.toISOString(),
+      endTime: startOfTomorrow.add(1, "day").toISOString(),
+    });
+    expect(busy).toContainEqual({ start, end, source: "busy_time.calendar" });
+    expect(JSON.stringify(busy)).not.toMatch(/Private event|private-calendar|secret/);
+  });
+  it("libera apenas o processamento do profissional e aplica os buffers em ambos os encaixes", async () => {
+    const booking = {
+      ...mockBookings({ beforeEventBuffer: 7, afterEventBuffer: 8 })[0],
+      metadata: { nexusProcessing: "15:30" },
+    };
+    const params = {
+      credentials: [],
+      userEmail: "test@example.com",
+      username: "test",
+      bypassBusyCalendarTimes: false,
+      selectedCalendars: [],
+      startTime: startOfTomorrow.toISOString(),
+      endTime: startOfTomorrow.add(1, "day").toISOString(),
+      currentBookings: [booking],
+      beforeEventBuffer: 5,
+      afterEventBuffer: 10,
+    };
+    const service = getBusyTimesService();
+    const ranges = await service.getBusyTimes({ ...params, userId: 1 });
+    expect(
+      ranges.map(({ start, end }) => [dayjs(start).format("HH:mm"), dayjs(end).format("HH:mm")])
+    ).toEqual([
+      ["09:43", "10:20"],
+      ["10:35", "11:13"],
+    ]);
+    const attendeeRanges = await service.getBusyTimes({ ...params, userId: 2 });
+    expect(attendeeRanges).toHaveLength(1);
+    expect(attendeeRanges[0]).toMatchObject({ start: ranges[0].start, end: ranges[1].end });
+
+    vi.mocked(getBusyCalendarTimes).mockResolvedValueOnce({
+      success: true,
+      data: [{ start: booking.startTime, end: booking.endTime }],
+    });
+    const withExternalBusy = await service.getBusyTimes({
+      ...params,
+      userId: 1,
+      credentials: [{ id: 1 } as CredentialForCalendarService],
+    });
+    expect(withExternalBusy).toContainEqual(
+      expect.objectContaining({
+        source: "busy_time.calendar",
+        start: dayjs(booking.startTime).subtract(10, "minute").toDate(),
+        end: dayjs(booking.endTime).add(5, "minute").toDate(),
+      })
+    );
+  });
+  it("includes adjacent days for cumulative service buffers", () => {
+    const start = new Date("2027-01-02T00:00:00Z");
+    const end = new Date("2027-01-03T00:00:00Z");
+    expect(bufferedBookingRange(start, end, 240, 1440)).toEqual({
+      startDate: new Date("2026-12-31T20:00:00Z"),
+      endDate: new Date("2027-01-05T00:00:00Z"),
+    });
+  });
+
+  it("keeps personal blocks with both buffers and no private title", async () => {
+    vi.stubEnv("NEXUS_TIME_BLOCKS_ENABLED", "1");
+    try {
+      vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([
+        {
+          start: new Date("2027-01-02T10:00:00Z"),
+          end: new Date("2027-01-02T11:00:00Z"),
+          title: "private",
+        },
+      ]);
+      const events = await getBusyTimesService().getBusyTimes({
+        credentials: [],
+        userId: 1,
+        userEmail: "test@example.com",
+        username: "test",
+        bypassBusyCalendarTimes: false,
+        selectedCalendars: [],
+        startTime: "2027-01-02T00:00:00Z",
+        endTime: "2027-01-03T00:00:00Z",
+        currentBookings: [],
+        beforeEventBuffer: 20,
+        afterEventBuffer: 10,
+      });
+      expect(events).toEqual([
+        {
+          start: new Date("2027-01-02T09:50:00Z"),
+          end: new Date("2027-01-02T11:20:00Z"),
+          title: "busy_time",
+          source: "time-block",
+        },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("blocks a regular time slot", async () => {
     const busyTimesService = getBusyTimesService();
     const busyTimes = await busyTimesService.getBusyTimes({
@@ -151,6 +272,12 @@ describe("getBusyTimes", () => {
 });
 
 describe("getBusyTimesForLimitChecks", () => {
+  // Match the six-column projection in getBusyTimesForLimitChecks, not the full Booking row.
+  const findLimitBookings = vi.mocked(
+    prisma.booking.findMany<{
+      select: { id: true; startTime: true; endTime: true; eventTypeId: true; title: true; userId: true };
+    }>
+  );
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -204,7 +331,7 @@ describe("getBusyTimesForLimitChecks", () => {
 
   it("should fetch bookings for a single user with booking limits", async () => {
     const mockBooking = createMockBookingResult();
-    vi.mocked(prisma.booking.findMany).mockResolvedValue([mockBooking]);
+    findLimitBookings.mockResolvedValue([mockBooking]);
 
     const busyTimesService = getBusyTimesService();
     const busyTimes = await busyTimesService.getBusyTimesForLimitChecks({
@@ -238,7 +365,7 @@ describe("getBusyTimesForLimitChecks", () => {
         endTime: startOfTomorrow.set("hour", 15).toDate(),
       }),
     ];
-    vi.mocked(prisma.booking.findMany).mockResolvedValue(mockBookings);
+    findLimitBookings.mockResolvedValue(mockBookings);
 
     const busyTimesService = getBusyTimesService();
     const busyTimes = await busyTimesService.getBusyTimesForLimitChecks({
@@ -257,7 +384,7 @@ describe("getBusyTimesForLimitChecks", () => {
   it("should batch queries when userIds exceeds batch size (50)", async () => {
     const userIds = Array.from({ length: 75 }, (_, i) => i + 1);
     const mockBookings = [createMockBookingResult()];
-    vi.mocked(prisma.booking.findMany).mockResolvedValue(mockBookings);
+    findLimitBookings.mockResolvedValue(mockBookings);
 
     const busyTimesService = getBusyTimesService();
     await busyTimesService.getBusyTimesForLimitChecks({
@@ -274,7 +401,7 @@ describe("getBusyTimesForLimitChecks", () => {
 
   it("should batch queries correctly for exactly 100 users (2 full batches)", async () => {
     const userIds = Array.from({ length: 100 }, (_, i) => i + 1);
-    vi.mocked(prisma.booking.findMany).mockResolvedValue([]);
+    findLimitBookings.mockResolvedValue([]);
 
     const busyTimesService = getBusyTimesService();
     await busyTimesService.getBusyTimesForLimitChecks({
@@ -290,7 +417,7 @@ describe("getBusyTimesForLimitChecks", () => {
 
   it("should batch queries correctly for 150 users (3 batches)", async () => {
     const userIds = Array.from({ length: 150 }, (_, i) => i + 1);
-    vi.mocked(prisma.booking.findMany).mockResolvedValue([]);
+    findLimitBookings.mockResolvedValue([]);
 
     const busyTimesService = getBusyTimesService();
     await busyTimesService.getBusyTimesForLimitChecks({
@@ -308,7 +435,7 @@ describe("getBusyTimesForLimitChecks", () => {
     const userIds = Array.from({ length: 75 }, (_, i) => i + 1);
 
     // First batch returns 2 bookings, second batch returns 1 booking
-    vi.mocked(prisma.booking.findMany)
+    findLimitBookings
       .mockResolvedValueOnce([
         createMockBookingResult({ id: 1, userId: 1 }),
         createMockBookingResult({ id: 2, userId: 25 }),
@@ -330,7 +457,7 @@ describe("getBusyTimesForLimitChecks", () => {
 
   it("should exclude rescheduleUid from results", async () => {
     const mockBooking = createMockBookingResult();
-    vi.mocked(prisma.booking.findMany).mockResolvedValue([mockBooking]);
+    findLimitBookings.mockResolvedValue([mockBooking]);
 
     const busyTimesService = getBusyTimesService();
     await busyTimesService.getBusyTimesForLimitChecks({
@@ -348,7 +475,7 @@ describe("getBusyTimesForLimitChecks", () => {
 
   it("should handle both booking and duration limits together", async () => {
     const mockBooking = createMockBookingResult();
-    vi.mocked(prisma.booking.findMany).mockResolvedValue([mockBooking]);
+    findLimitBookings.mockResolvedValue([mockBooking]);
 
     const busyTimesService = getBusyTimesService();
     const busyTimes = await busyTimesService.getBusyTimesForLimitChecks({
@@ -366,7 +493,7 @@ describe("getBusyTimesForLimitChecks", () => {
 
   it("should handle null eventTypeId in booking results", async () => {
     const mockBooking = createMockBookingResult({ eventTypeId: null });
-    vi.mocked(prisma.booking.findMany).mockResolvedValue([mockBooking]);
+    findLimitBookings.mockResolvedValue([mockBooking]);
 
     const busyTimesService = getBusyTimesService();
     const busyTimes = await busyTimesService.getBusyTimesForLimitChecks({
@@ -383,7 +510,7 @@ describe("getBusyTimesForLimitChecks", () => {
 
   it("should handle null userId in booking results", async () => {
     const mockBooking = createMockBookingResult({ userId: null });
-    vi.mocked(prisma.booking.findMany).mockResolvedValue([mockBooking]);
+    findLimitBookings.mockResolvedValue([mockBooking]);
 
     const busyTimesService = getBusyTimesService();
     const busyTimes = await busyTimesService.getBusyTimesForLimitChecks({

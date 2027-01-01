@@ -20,7 +20,10 @@ vi.mock("@calcom/prisma", async () => {
   return createPrismaMock();
 });
 vi.mock("@calcom/lib/logger", () => ({ default: { getSubLogger: () => logSpies, ...logSpies } }));
-vi.mock("@calcom/lib/constants", () => ({ WEBAPP_URL: "https://agenda.socialfy.me" }));
+vi.mock("@calcom/lib/constants", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@calcom/lib/constants")>()),
+  WEBAPP_URL: "https://agenda.socialfy.me",
+}));
 vi.mock("@calcom/lib/server/username", () => ({
   isUsernameReservedDueToMigration: vi.fn().mockResolvedValue(false),
 }));
@@ -226,6 +229,43 @@ describe("POST /api/nexus/event-types, gravacao", () => {
     const busca = prismaMock.eventType.findFirst.mock.calls[0][0] as { where: Record<string, unknown> };
     expect(busca.where).toEqual({ userId: 42, metadata: { path: ["nexusServiceId"], equals: SERVICO } });
     expect(prismaMock.eventType.create).not.toHaveBeenCalled();
+  });
+
+  it("grava os dois intervalos na criação e permite zerar um sem alterar o outro", async () => {
+    const created = await okCall({ beforeEventBuffer: 10, afterEventBuffer: 15 });
+    expect(created.status).toBe(200);
+    expect(prismaMock.eventType.create.mock.calls[0][0].data).toMatchObject({
+      beforeEventBuffer: 10,
+      afterEventBuffer: 15,
+    });
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({ id: 7, slug: "dermaplaning" } as never);
+    const updated = await okCall({ eventTypeId: 7, beforeEventBuffer: 0 });
+    expect(updated.status).toBe(200);
+    const update = prismaMock.eventType.update.mock.calls[0][0].data;
+    expect(update).toHaveProperty("beforeEventBuffer", 0);
+    expect(update).not.toHaveProperty("afterEventBuffer");
+  });
+
+  it("sincroniza a pausa, permite removê-la e exige tempo para finalizar o serviço", async () => {
+    const created = await okCall({ lengthMinutes: 60, nexusProcessing: { inicioMin: 10, duracaoMin: 30 } });
+    expect(created.status).toBe(200);
+    expect(prismaMock.eventType.create.mock.calls[0][0].data.metadata).toMatchObject({
+      nexusProcessing: "10:30",
+    });
+
+    prismaMock.eventType.findFirst.mockResolvedValueOnce({
+      id: 7,
+      slug: "dermaplaning",
+      metadata: { nexusServiceId: SERVICO, nexusProcessing: "10:30" },
+    } as never);
+    expect((await okCall({ eventTypeId: 7, nexusProcessing: null })).status).toBe(200);
+    expect(prismaMock.eventType.update.mock.calls[0][0].data.metadata).toMatchObject({
+      nexusProcessing: null,
+    });
+
+    expect(
+      (await okCall({ lengthMinutes: 40, nexusProcessing: { inicioMin: 10, duracaoMin: 30 } })).status
+    ).toBe(400);
   });
 
   it("slug ocupado tenta outro", async () => {

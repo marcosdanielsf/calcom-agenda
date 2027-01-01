@@ -1,5 +1,3 @@
-import { checkAdminOrOwner } from "@calcom/features/auth/lib/checkAdminOrOwner";
-import { useDataTable } from "~/data-table/hooks";
 import type {
   CombinedFilterSegment,
   FilterSegmentOutput,
@@ -18,8 +16,9 @@ import {
   DropdownMenuTrigger,
 } from "@calcom/ui/components/dropdown";
 import { Icon, type IconName } from "@calcom/ui/components/icon";
-import { useSession } from "next-auth/react";
 import { useMemo, useState } from "react";
+import { useDataTable } from "~/data-table/hooks";
+import { segmentTableIdentifier } from "../../hooks/useSegments";
 import { DeleteSegmentDialog } from "./DeleteSegmentDialog";
 import { DuplicateSegmentDialog } from "./DuplicateSegmentDialog";
 import { RenameSegmentDialog } from "./RenameSegmentDialog";
@@ -29,19 +28,19 @@ type SubmenuItem = {
   labelKey: string;
   onClick: (segment: CombinedFilterSegment) => void;
   isDestructive?: boolean;
-  adminOnly: boolean;
   enabledForSystemSegment?: boolean;
 };
 
 interface Props {
   shortLabel?: boolean;
+  placeholder?: string;
 }
 
-export function FilterSegmentSelect({ shortLabel }: Props = {}) {
+export function FilterSegmentSelect({ shortLabel, placeholder }: Props = {}) {
   const { t } = useLocale();
-  const session = useSession();
-  const isAdminOrOwner = checkAdminOrOwner(session.data?.user?.org?.role);
-  const { segments, selectedSegment, segmentId, setSegmentId, isSegmentEnabled, clearAll } = useDataTable();
+  const { segments, selectedSegment, setSegmentId, isSegmentEnabled, clearAll, tableIdentifier } =
+    useDataTable();
+  const isBookings = segmentTableIdentifier(tableIdentifier) === "bookings";
   const [segmentToRename, setSegmentToRename] = useState<FilterSegmentOutput | undefined>();
   const [segmentToDuplicate, setSegmentToDuplicate] = useState<CombinedFilterSegment | undefined>();
   const [segmentToDelete, setSegmentToDelete] = useState<FilterSegmentOutput | undefined>();
@@ -60,13 +59,11 @@ export function FilterSegmentSelect({ shortLabel }: Props = {}) {
           setSegmentToRename(rest);
         }
       },
-      adminOnly: true,
     },
     {
       iconName: "copy",
       labelKey: "duplicate",
       onClick: (segment) => setSegmentToDuplicate(segment),
-      adminOnly: false,
       enabledForSystemSegment: true,
     },
     {
@@ -81,7 +78,6 @@ export function FilterSegmentSelect({ shortLabel }: Props = {}) {
         }
       },
       isDestructive: true,
-      adminOnly: true,
     },
   ];
 
@@ -91,14 +87,9 @@ export function FilterSegmentSelect({ shortLabel }: Props = {}) {
     const systemSegments =
       segments?.filter((s): s is SystemFilterSegmentInternal => s.type === "system") || [];
     const personalSegments =
-      segments?.filter((s): s is UserFilterSegment => s.type === "user" && !s.team) || [];
-    const teamSegments =
-      segments?.filter(
-        (s): s is UserFilterSegment & { team: NonNullable<FilterSegmentOutput["team"]> } =>
-          s.type === "user" && s.team !== null
-      ) || [];
+      segments?.filter((s): s is UserFilterSegment => s.type === "user" && s.scope === "USER") || [];
 
-    const groups = [];
+    const groups: { label: string; segments: CombinedFilterSegment[]; isSystem: boolean }[] = [];
 
     if (systemSegments.length > 0) {
       groups.push({
@@ -117,30 +108,19 @@ export function FilterSegmentSelect({ shortLabel }: Props = {}) {
       });
     }
 
-    // Team segments (existing grouping logic)
-    const teamSegmentsByTeam = teamSegments.reduce<{
-      [teamName: string]: UserFilterSegment[];
-    }>((acc, segment) => {
-      const teamName = segment.team!.name;
-      if (!acc[teamName]) {
-        acc[teamName] = [];
+    if (!isBookings) {
+      const teams = new Map<string, UserFilterSegment[]>();
+      for (const segment of segments) {
+        if (segment.type !== "user" || !segment.team) continue;
+        const label = segment.team.name;
+        teams.set(label, [...(teams.get(label) || []), segment]);
       }
-      acc[teamName].push(segment);
-      return acc;
-    }, {});
-
-    groups.push(
-      ...Object.entries(teamSegmentsByTeam)
-        .map(([teamName, segments]) => ({
-          label: teamName,
-          segments: segments.sort(sortFn),
-          isSystem: false,
-        }))
-        .sort((a, b) => a.label.localeCompare(b.label))
-    );
-
+      for (const [label, members] of Array.from(teams.entries()).sort(([a], [b]) => a.localeCompare(b))) {
+        groups.push({ label, segments: members.sort(sortFn), isSystem: false });
+      }
+    }
     return groups;
-  }, [segments, t]);
+  }, [segments, t, isBookings]);
 
   if (!isSegmentEnabled) {
     return (
@@ -159,7 +139,7 @@ export function FilterSegmentSelect({ shortLabel }: Props = {}) {
             StartIcon="list-filter"
             EndIcon={open ? "chevron-up" : "chevron-down"}
             data-testid="filter-segment-select">
-            {selectedSegment?.name || (shortLabel ? t("saved") : t("saved_filters"))}
+            {selectedSegment?.name || placeholder || (shortLabel ? t("saved") : t("saved_filters"))}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuPortal>
@@ -177,18 +157,12 @@ export function FilterSegmentSelect({ shortLabel }: Props = {}) {
                     items = submenuItems.filter((item) => item.enabledForSystemSegment);
                   } else if (segment.type === "user" && segment.scope === "USER") {
                     items = submenuItems;
-                  } else if (segment.type === "user" && segment.scope === "TEAM") {
-                    items = submenuItems.filter(
-                      (item) =>
-                        // Team segments: show if not admin-only or if user is admin/owner
-                        isAdminOrOwner || !item.adminOnly
-                    );
                   }
 
                   return (
                     <DropdownItemWithSubmenu
                       key={segment.id}
-                      submenuItems={items}
+                      submenuItems={isBookings ? items : []}
                       segment={segment}
                       onSelect={() => {
                         if (
@@ -255,43 +229,45 @@ function DropdownItemWithSubmenu({
       <div className="flex items-center">
         {children}
         <div className="grow" />
-        <Dropdown open={isOpen} onOpenChange={setIsOpen}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              StartIcon="ellipsis"
-              variant="icon"
-              color="minimal"
-              className="rounded-full"
-              data-testid="filter-segment-select-submenu-button"
-              onClick={(event) => {
-                event.preventDefault();
-                setIsOpen((prev) => !prev);
-              }}
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuPortal>
-            <DropdownMenuContent
-              align="start"
-              side="right"
-              sideOffset={8}
-              data-testid="filter-segment-select-submenu-content">
-              {submenuItems.map((item, index) => (
-                <DropdownMenuItem key={index}>
-                  <DropdownItem
-                    color={item.isDestructive ? "destructive" : undefined}
-                    StartIcon={item.iconName}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      item.onClick(segment);
-                      setIsOpen(false);
-                    }}>
-                    {t(item.labelKey)}
-                  </DropdownItem>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenuPortal>
-        </Dropdown>
+        {submenuItems.length > 0 && (
+          <Dropdown open={isOpen} onOpenChange={setIsOpen}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                StartIcon="ellipsis"
+                variant="icon"
+                color="minimal"
+                className="rounded-full"
+                data-testid="filter-segment-select-submenu-button"
+                onClick={(event) => {
+                  event.preventDefault();
+                  setIsOpen((prev) => !prev);
+                }}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuContent
+                align="start"
+                side="right"
+                sideOffset={8}
+                data-testid="filter-segment-select-submenu-content">
+                {submenuItems.map((item, index) => (
+                  <DropdownMenuItem key={index}>
+                    <DropdownItem
+                      color={item.isDestructive ? "destructive" : undefined}
+                      StartIcon={item.iconName}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        item.onClick(segment);
+                        setIsOpen(false);
+                      }}>
+                      {t(item.labelKey)}
+                    </DropdownItem>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenuPortal>
+          </Dropdown>
+        )}
       </div>
     </DropdownMenuItem>
   );

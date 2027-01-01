@@ -1,5 +1,6 @@
 import dayjs from "@calcom/dayjs";
 import type { CalendarEvent } from "@calcom/features/calendars/weeklyview/types/events";
+import { TimeFormat } from "@calcom/lib/timeFormat";
 import type { BookingStatus } from "@calcom/prisma/enums";
 import classNames from "@calcom/ui/classNames";
 import { Tooltip } from "@calcom/ui/components/tooltip";
@@ -7,6 +8,8 @@ import { cva } from "class-variance-authority";
 
 type EventProps = {
   event: CalendarEvent;
+  timezone?: string;
+  timeFormat?: TimeFormat;
   currentlySelectedEventId?: number;
   eventDuration: number;
   onEventClick?: (event: CalendarEvent) => void;
@@ -59,6 +62,8 @@ const getStatusColorClass = (status?: BookingStatus): string | undefined => {
 
 export function Event({
   event,
+  timezone,
+  timeFormat = TimeFormat.TWENTY_FOUR_HOUR,
   currentlySelectedEventId,
   eventDuration,
   disabled,
@@ -73,8 +78,10 @@ export function Event({
 
   const Component = onEventClick ? "button" : "div";
 
-  const dayOfWeek = dayjs(event.start).day();
+  const dayOfWeek = (timezone ? dayjs(event.start).tz(timezone) : dayjs(event.start)).day();
   const tooltipSide = dayOfWeek >= 1 && dayOfWeek <= 4 ? "right" : "left";
+  const eventStart = (timezone ? dayjs(event.start).tz(timezone) : dayjs(event.start)).format(timeFormat);
+  const eventEnd = (timezone ? dayjs(event.end).tz(timezone) : dayjs(event.end)).format(timeFormat);
 
   const tooltipContent = (
     <div className="flex min-w-[200px] max-w-[300px] flex-col gap-1 py-1">
@@ -88,7 +95,7 @@ export function Event({
           <div className="font-semibold leading-tight">{event.title}</div>
           {!event.options?.hideTime && (
             <div className="text-inverted-muted mt-1 text-xs">
-              {dayjs(event.start).format("HH:mm")} - {dayjs(event.end).format("HH:mm")}
+              {eventStart} - {eventEnd}
             </div>
           )}
           {event.description && (
@@ -140,7 +147,7 @@ export function Event({
               <span>{event.title}</span>
               {!event.options?.hideTime && (
                 <p className="text-subtle mt-1 w-full whitespace-nowrap text-left text-[10px] leading-none">
-                  {dayjs(event.start).format("HH:mm")} - {dayjs(event.end).format("HH:mm")}
+                  {eventStart} - {eventEnd}
                 </p>
               )}
             </div>
@@ -150,7 +157,7 @@ export function Event({
           )}
           {displayType !== "single-line" && !event.options?.hideTime && (
             <p className="text-subtle mt-1 whitespace-nowrap text-left text-[10px] leading-none">
-              {dayjs(event.start).format("HH:mm")} - {dayjs(event.end).format("HH:mm")}
+              {eventStart} - {eventEnd}
             </p>
           )}
           {displayType === "full" && event.description && (

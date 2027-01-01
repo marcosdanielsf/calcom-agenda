@@ -1,5 +1,5 @@
 import { cloneDeep, merge } from "lodash";
-import { v5 as uuidv5 } from "uuid";
+import { v4 as uuidv4, v5 as uuidv5 } from "uuid";
 import type { z } from "zod";
 
 import { getCalendar } from "@calcom/app-store/_utils/getCalendar";
@@ -60,10 +60,16 @@ const delegatedCredentialLast = <T extends { delegatedToId?: string | null }>(a:
   return (a.delegatedToId ? 1 : 0) - (b.delegatedToId ? 1 : 0);
 };
 
-export const getLocationRequestFromIntegration = (location: string) => {
+export const getLocationRequestFromIntegration = (location: string, bookingUid?: string | null) => {
   const eventLocationType = getLocationFromApp(location);
   if (eventLocationType) {
-    const requestId = uuidv5(location, uuidv5.URL);
+    // Meet deduplicates conference requests. Keep retries stable only within the same booking.
+    const requestId =
+      location === MeetLocationType
+        ? bookingUid
+          ? uuidv5(`${location}:${bookingUid}`, uuidv5.URL)
+          : uuidv4()
+        : uuidv5(location, uuidv5.URL);
 
     return {
       conferenceData: {
@@ -100,7 +106,7 @@ export const processLocation = (event: CalendarEvent): CalendarEvent => {
 
   // TODO: Rely on linkType:"dynamic" here. static links don't send their type. They send their URL directly.
   if (event.location?.includes("integration")) {
-    const maybeLocationRequestObject = getLocationRequestFromIntegration(event.location);
+    const maybeLocationRequestObject = getLocationRequestFromIntegration(event.location, event.uid);
 
     event = merge(event, maybeLocationRequestObject);
   }
@@ -129,6 +135,15 @@ export type EventManagerInitParams = {
   user: EventManagerUser;
   eventTypeAppMetadata?: Record<string, any>;
 };
+
+// Calendar and conference adapters commonly resolve void on a successful DELETE.
+// The dispatchers return an empty object when an adapter is missing.
+function deletionAcknowledged(outcome: unknown) {
+  if (outcome === undefined || outcome === "" || outcome === true) return true;
+  if (!outcome || typeof outcome !== "object") return false;
+  return ("success" in outcome && outcome.success === true) ||
+    ("status" in outcome && typeof outcome.status === "number" && outcome.status >= 200 && outcome.status < 300);
+}
 
 export default class EventManager {
   calendarCredentials: CredentialForCalendarService[];
@@ -525,13 +540,15 @@ export default class EventManager {
     );
 
     if (calendarCredential) {
-      await deleteEvent({
+      const outcome = await deleteEvent({
         credential: calendarCredential,
         bookingRefUid,
         event,
         externalCalendarId: bookingExternalCalendarId,
       });
+      return deletionAcknowledged(outcome);
     }
+    return false;
   }
 
   private async deleteVideoEventForBookingReference({ reference }: { reference: PartialReference }) {
@@ -541,8 +558,9 @@ export default class EventManager {
     const videoCredential = await this.getVideoCredential(credentialId, reference.type);
 
     if (videoCredential) {
-      await deleteMeeting(videoCredential, bookingRefUid);
+      return deletionAcknowledged(await deleteMeeting(videoCredential, bookingRefUid));
     }
+    return false;
   }
 
   private async getVideoCredential(
@@ -780,12 +798,14 @@ export default class EventManager {
       BookingReference,
       "uid" | "type" | "externalCalendarId" | "credentialId" | "thirdPartyRecurringEventId"
     >[],
-    isBookingInRecurringSeries?: boolean
+    isBookingInRecurringSeries?: boolean,
+    verifyDeletion = false
   ) {
     await this.deleteEventsAndMeetings({
       event,
       bookingReferences,
       isBookingInRecurringSeries,
+      verifyDeletion,
     });
   }
 
@@ -793,9 +813,11 @@ export default class EventManager {
     event,
     bookingReferences,
     isBookingInRecurringSeries,
+    verifyDeletion = false,
   }: {
     event: CalendarEvent;
     bookingReferences: PartialReference[];
+    verifyDeletion?: boolean;
     isBookingInRecurringSeries?: boolean;
   }) {
     const log = logger.getSubLogger({ prefix: [`[deleteEventsAndMeetings]: ${event?.uid}`] });
@@ -827,7 +849,7 @@ export default class EventManager {
 
       if (reference.type.includes("_crm") || reference.type.includes("other_calendar")) {
         crmReferences.push(reference);
-        allPromises.push(this.deleteCRMEvent({ reference, event }));
+        allPromises.push(this.deleteCRMEvent({ reference, event }, verifyDeletion));
       }
     }
 
@@ -835,7 +857,8 @@ export default class EventManager {
 
     // Using allSettled to ensure that if one of the promises rejects, the others will still be executed.
     // Because we are just cleaning up the events and meetings, we don't want to throw an error if one of them fails.
-    (await Promise.allSettled(allPromises)).some((result) => {
+    const outcomes = await Promise.allSettled(allPromises);
+    outcomes.forEach((result) => {
       if (result.status === "rejected") {
         // Make it a soft error because in case a PENDING booking is rescheduled there would be no calendar events or video meetings.
         log.warn(
@@ -845,17 +868,36 @@ export default class EventManager {
       }
     });
 
+    if (verifyDeletion && (outcomes.length !== bookingReferences.length ||
+      bookingReferences.some((ref) => !ref.uid) ||
+      outcomes.some((result) => result.status === "rejected" || result.value !== true))) {
+      throw new Error("External cancellation not confirmed");
+    }
     if (!allPromises.length) {
       log.warn("No calendar or video references found for booking - Couldn't delete events or meetings");
     }
   }
 
-  public async updateCalendarAttendees(event: CalendarEvent, booking: PartialBooking) {
+  public async updateCalendarAttendees(event: CalendarEvent, booking: PartialBooking, verifyUpdates = false) {
     if (booking.references.length === 0) {
       console.error("Tried to update references but there wasn't any.");
       return;
     }
-    await this.updateAllCalendarEvents(event, booking);
+    const results = await this.updateAllCalendarEvents(event, booking);
+    if (verifyUpdates) {
+      const references = booking.references.filter(({ type }) => type.includes("_calendar"));
+      const unconfirmed = results.some(({ success, updatedEvent, type }) => {
+        if (!success || !updatedEvent) return true;
+        const events = Array.isArray(updatedEvent) ? updatedEvent : [updatedEvent];
+        if (!events.length) return true;
+        // A failed calendar write can resolve with a fallback event instead of rejecting.
+        return (type === "apple_calendar" || type === "caldav_calendar") &&
+          events.some((updated) => updated.type !== type || updated.id === "-1");
+      });
+      if (results.length < references.length || unconfirmed) {
+        throw new Error("Calendar update not confirmed");
+      }
+    }
   }
 
   /**
@@ -1331,13 +1373,14 @@ export default class EventManager {
     return updatedEvents;
   }
 
-  private async deleteCRMEvent({ reference, event }: { reference: PartialReference; event: CalendarEvent }) {
+  private async deleteCRMEvent({ reference, event }: { reference: PartialReference; event: CalendarEvent }, verifyDeletion = false) {
     const credential = this.crmCredentials.find((cred) => cred.id === reference.credentialId);
     if (credential) {
       const currentAppOption = this.getAppOptionsFromEventMetadata(credential);
       const crm = new CrmManager(credential, currentAppOption);
-      await crm.deleteEvent(reference.uid, event);
+      return deletionAcknowledged(await crm.deleteEvent(reference.uid, event, verifyDeletion));
     }
+    return false;
   }
 
   private getAppOptionsFromEventMetadata(credential: CredentialForCalendarService) {

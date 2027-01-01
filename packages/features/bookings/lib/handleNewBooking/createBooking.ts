@@ -1,15 +1,19 @@
 import dayjs from "@calcom/dayjs";
 import { ErrorCode } from "@calcom/lib/errorCodes";
 import { ErrorWithCode } from "@calcom/lib/errors";
+import { HttpError } from "@calcom/lib/http-error";
 import { isPrismaObjOrUndefined } from "@calcom/lib/isPrismaObj";
 import { withReporting } from "@calcom/lib/sentryWrapper";
 import prisma from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
 import type { CreationSource } from "@calcom/prisma/enums";
 import { BookingStatus } from "@calcom/prisma/enums";
+import { userMetadata } from "@calcom/prisma/zod-utils";
 import type { CalendarEvent } from "@calcom/types/Calendar";
 import type short from "short-uuid";
+import { sharedSeatLocation } from "../get-booking";
 import type { TgetBookingDataSchema } from "../getBookingDataSchema";
+import type { PublicCollectiveBookingLink } from "../nexusServiceCollective";
 import type { AwaitedBookingData, EventTypeId } from "./getBookingData";
 import type { NewBookingEventType } from "./getEventTypesFromDB";
 import type { LoadedUsers } from "./loadUsers";
@@ -18,7 +22,90 @@ import type { PaymentAppData, Tracking } from "./types";
 
 type ReqBodyWithEnd = TgetBookingDataSchema & { end: string };
 
+// Another request created the first seat while this request was checking availability.
+export class SeatGroupAlreadyCreated extends Error {}
+
+type ClassMove = {
+  referenceUid: string;
+  sourceId: number;
+  attendeeId: number;
+  eventTypeId: number;
+  email: string;
+  startTime: Date;
+  endTime: Date;
+};
+
+export async function moveClassSeat(tx: Prisma.TransactionClient, move: ClassMove, targetId: number) {
+  const conflict = () => new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
+  if (move.sourceId === targetId) throw conflict();
+
+  // All transfers lock the two groups in the same order, including opposite transfers.
+  const [calendar] = await tx.$queryRaw<{ capacity: number; owner: number }[]>`
+    SELECT "seatsPerTimeSlot" AS capacity, "userId" AS owner FROM "EventType"
+    WHERE id = ${move.eventTypeId} AND "teamId" IS NULL AND "seatsPerTimeSlot" >= 2
+      AND "disableRescheduling" = false AND metadata->>'nexusClass' = 'true'
+      AND metadata->>'nexusBookingPaused' IS DISTINCT FROM 'true'
+    FOR SHARE`;
+  if (!calendar) throw conflict();
+  await tx.$queryRaw`SELECT id FROM "Booking"
+    WHERE id IN (${move.sourceId}, ${targetId}) ORDER BY id FOR UPDATE`;
+  const groups = await tx.booking.findMany({
+    where: {
+      id: { in: [move.sourceId, targetId] },
+      userId: calendar.owner,
+      eventTypeId: move.eventTypeId,
+      status: BookingStatus.ACCEPTED,
+      paid: false,
+      recurringEventId: null,
+    },
+    select: { id: true, startTime: true, endTime: true, attendees: {
+      select: { id: true, email: true, bookingSeat: { select: { bookingId: true, referenceUid: true } } },
+    } },
+  });
+  const source = groups.find(({ id }) => id === move.sourceId);
+  const target = groups.find(({ id }) => id === targetId);
+  const person = source?.attendees.find(({ id }) => id === move.attendeeId);
+  if (!source || !target || !person || person.bookingSeat?.referenceUid !== move.referenceUid ||
+      person.bookingSeat.bookingId !== source.id || person.email.toLowerCase() !== move.email.toLowerCase() ||
+      +target.startTime !== +move.startTime || +target.endTime !== +move.endTime ||
+      target.attendees.some(({ email }) => email.toLowerCase() === person.email.toLowerCase())) throw conflict();
+  // Recheck under both locks: a transfer waiting for capacity can cross the start of class.
+  if (source.startTime.getTime() <= Date.now()) {
+    throw new HttpError({ statusCode: 403, message: "rescheduling_is_disabled" });
+  }
+  if (target.attendees.length >= calendar.capacity) {
+    throw new HttpError({ statusCode: 409, message: ErrorCode.BookingSeatsFull });
+  }
+  const moved = await tx.bookingSeat.updateMany({
+    where: { referenceUid: move.referenceUid, attendeeId: person.id, bookingId: source.id },
+    data: { bookingId: target.id },
+  });
+  if (moved.count !== 1) throw conflict();
+  await tx.attendee.update({
+    where: { id: person.id, bookingId: source.id },
+    data: { bookingId: target.id, noShow: false },
+    select: { id: true },
+  });
+  if (source.attendees.length === 1) {
+    await tx.booking.update({
+      where: { id: source.id },
+      data: { status: BookingStatus.CANCELLED },
+      select: { id: true },
+    });
+  }
+}
+
+type FirstSeat = {
+  move?: ClassMove;
+  referenceUid: string;
+  email: string;
+  phoneNumber?: string | null;
+  data: Prisma.InputJsonObject;
+  metadata: Prisma.InputJsonObject;
+};
+
 type CreateBookingParams = {
+  firstSeat?: FirstSeat;
   uid: short.SUUID;
   persistedMetadata?: Prisma.InputJsonObject;
   rescheduledBy: string | undefined;
@@ -48,6 +135,7 @@ type CreateBookingParams = {
   originalRescheduledBooking: OriginalRescheduledBooking;
   creationSource?: CreationSource;
   tracking?: Tracking;
+  publicCollectiveBookingLink?: PublicCollectiveBookingLink;
 };
 
 function updateEventDetails(
@@ -62,6 +150,7 @@ function updateEventDetails(
 
 // Define the function with underscore prefix
 const _createBooking = async ({
+  firstSeat,
   uid,
   persistedMetadata,
   reqBody,
@@ -72,6 +161,7 @@ const _createBooking = async ({
   rescheduledBy,
   creationSource,
   tracking,
+  publicCollectiveBookingLink,
 }: CreateBookingParams & { rescheduledBy: string | undefined }) => {
   updateEventDetails(evt, originalRescheduledBooking);
 
@@ -92,7 +182,10 @@ const _createBooking = async ({
     bookingAndAssociatedData,
     originalRescheduledBooking,
     eventType.paymentAppData,
-    eventType.organizerUser
+    eventType.organizerUser,
+    publicCollectiveBookingLink,
+    eventType.id,
+    firstSeat
   );
 };
 
@@ -102,7 +195,10 @@ async function saveBooking(
   bookingAndAssociatedData: ReturnType<typeof buildNewBookingData>,
   originalRescheduledBooking: OriginalRescheduledBooking,
   paymentAppData: PaymentAppData,
-  organizerUser: CreateBookingParams["eventType"]["organizerUser"]
+  organizerUser: CreateBookingParams["eventType"]["organizerUser"],
+  publicLink?: PublicCollectiveBookingLink,
+  collectiveEventTypeId?: EventTypeId,
+  firstSeat?: FirstSeat
 ) {
   const { newBookingData, originalBookingUpdateDataForCancellation } = bookingAndAssociatedData;
   const createBookingObj = {
@@ -143,11 +239,80 @@ async function saveBooking(
 
   try {
     return await prisma.$transaction(async (tx) => {
+      if (publicLink) {
+        const [binding] = await tx.$queryRaw<{ personalEventTypeId: number }[]>`
+          SELECT link."personalEventTypeId" FROM "NexusPublicCollectiveBinding" link
+          JOIN "EventType" personal ON personal.id = link."personalEventTypeId"
+          JOIN "EventType" collective ON collective.id = link."collectiveEventTypeId"
+          JOIN "Membership" member ON member."teamId" = collective."teamId" AND member."userId" = ${publicLink.actorId}
+          JOIN "Account" actor ON actor."userId" = member."userId" AND actor.provider = 'nexus'
+            AND actor."providerAccountId" = link."authorizedBy"::TEXT || ':' || link."workspaceKey"
+          WHERE link."tenantId" = ${publicLink.tenantId}::uuid AND link."workspaceKey" = ${publicLink.workspaceKey}
+            AND link."pageId" = ${publicLink.pageId}::uuid AND link."serviceId" = ${publicLink.serviceId}::uuid
+            AND link."collectiveEventTypeId" = ${collectiveEventTypeId ?? null}
+            AND personal."userId" = ${publicLink.publicOwnerId} AND personal."teamId" IS NULL
+            AND member.accepted AND member.role IN ('OWNER', 'ADMIN')
+            AND collective.hidden AND collective."schedulingType" = 'collective'
+            AND collective.length = ${publicLink.durationMinutes}
+            AND collective.metadata->>'nexusCollectivePageId' = link."pageId"::TEXT
+            AND collective.metadata->>'nexusCollectiveServiceId' = link."serviceId"::TEXT
+            AND collective.metadata->>'nexusBookingPaused' IS DISTINCT FROM 'true'
+          FOR SHARE OF link, personal, collective, member, actor
+        `;
+        if (!binding || originalRescheduledBooking) {
+          throw new HttpError({ statusCode: 404, message: "event_type_not_found" });
+        }
+        createBookingObj.data.metadata = {
+          ...(createBookingObj.data.metadata as Prisma.InputJsonObject),
+          nexusPublicCollectiveRequest: publicLink.requestId,
+          nexusPublicCollectivePage: publicLink.pageId,
+          nexusPublicCollectiveService: publicLink.serviceId,
+          nexusPublicCollectiveOwner: String(publicLink.publicOwnerId),
+          nexusPublicCollectiveScope: JSON.stringify([publicLink.tenantId, publicLink.workspaceKey]),
+        };
+      }
       if (originalBookingUpdateDataForCancellation) {
         await tx.booking.update(originalBookingUpdateDataForCancellation);
       }
 
+      // Before the first reservation there is no Booking row to lock. Serialize only this slot.
+      if (firstSeat && collectiveEventTypeId && newBookingData.status === BookingStatus.ACCEPTED) {
+        const startTime = new Date(newBookingData.startTime);
+        const key = `agenda:seats:${collectiveEventTypeId}:${startTime.toISOString()}`;
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
+        const group = await tx.booking.findFirst({
+          where: { eventTypeId: collectiveEventTypeId, startTime, status: BookingStatus.ACCEPTED },
+          select: { id: true },
+        });
+        if (group) throw new SeatGroupAlreadyCreated();
+      }
+
+      if (firstSeat?.move) {
+        const booking = await tx.booking.create({
+          ...createBookingObj,
+          data: { ...newBookingData, attendees: undefined },
+        });
+        await moveClassSeat(tx, firstSeat.move, booking.id);
+        booking.attendees = await tx.attendee.findMany({ where: { bookingId: booking.id } });
+        return { ...booking, userUuid: booking.user?.uuid ?? null };
+      }
       const booking = await tx.booking.create(createBookingObj);
+      if (firstSeat) {
+        const attendee = booking.attendees.find((person) =>
+          person.email === firstSeat.email ||
+          (firstSeat.phoneNumber && person.phoneNumber === firstSeat.phoneNumber)
+        );
+        if (!attendee) throw new HttpError({ statusCode: 409, message: ErrorCode.BookingConflict });
+        await tx.bookingSeat.create({
+          data: {
+            referenceUid: firstSeat.referenceUid,
+            data: firstSeat.data,
+            metadata: firstSeat.metadata,
+            booking: { connect: { id: booking.id } },
+            attendee: { connect: { id: attendee.id } },
+          },
+        });
+      }
 
       return { ...booking, userUuid: booking.user?.uuid ?? null };
     });
@@ -163,6 +328,9 @@ async function saveBooking(
         : "";
     if (details.includes("NEXUS_RESOURCE_CAPACITY_EXCEEDED")) {
       throw new ErrorWithCode(ErrorCode.BookingConflict, ErrorCode.BookingConflict);
+    }
+    if (details.includes("nexus_retired_personal_booking")) {
+      throw new HttpError({ statusCode: 404, message: "event_type_not_found" });
     }
     throw error;
   }
@@ -248,8 +416,12 @@ function buildNewBookingData(params: CreateBookingParams) {
   let originalBookingUpdateDataForCancellation: Prisma.BookingUpdateArgs | undefined;
 
   if (originalRescheduledBooking) {
-    // A marca de horario personalizado do Nexus nao se herda: so vale se esta remarcacao a trouxer (ja filtrada no servico).
-    const { nexusCustomEnd: _customEnd, ...inheritedMetadata } = (
+    // Horário personalizado e processamento são definidos para a nova reserva.
+    const {
+      nexusCustomEnd: _customEnd,
+      nexusProcessing: _processing,
+      ...inheritedMetadata
+    } = (
       originalRescheduledBooking.metadata && typeof originalRescheduledBooking.metadata === "object"
         ? originalRescheduledBooking.metadata
         : {}
@@ -260,7 +432,7 @@ function buildNewBookingData(params: CreateBookingParams) {
     };
     newBookingData.paid = originalRescheduledBooking.paid;
     newBookingData.fromReschedule = originalRescheduledBooking.uid;
-    if (originalRescheduledBooking.uid) {
+    if (originalRescheduledBooking.uid && !evt.seatsPerTimeSlot && !eventType.eventTypeData.seatsPerTimeSlot) {
       newBookingData.cancellationReason = input.rescheduleReason;
     }
     // Reschedule logic with booking with seats
@@ -290,6 +462,24 @@ function buildNewBookingData(params: CreateBookingParams) {
         },
       };
     }
+  }
+
+  if (evt.seatsPerTimeSlot) {
+    // Record provenance before seats move or the host changes the available options.
+    const metadata = newBookingData.metadata;
+    // Only a value proven to come from the event type or the default video counts as collective.
+    const fromHost =
+      !!evt.location &&
+      (evt.location === userMetadata.safeParse(eventType.organizerUser.metadata).data?.defaultConferencingApp
+        ?.appLink ||
+        sharedSeatLocation(evt.location, null, undefined, {
+          eventType: { locations: eventType.eventTypeData.locations },
+          seats: [],
+        }) === evt.location);
+    newBookingData.metadata = {
+      ...(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {}),
+      nexusSeatLocationSource: fromHost ? "booking" : "seat",
+    };
   }
 
   return {

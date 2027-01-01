@@ -33,7 +33,7 @@ export async function consumeJti(jti: string, expSeconds: number): Promise<void>
   }
 }
 
-const findLinkedUser = async (sub: string): Promise<NexusSsoUser | null> => {
+export const findLinkedUser = async (sub: string): Promise<NexusSsoUser | null> => {
   const link = await prisma.account.findUnique({
     where: {
       provider_providerAccountId: { provider: NEXUS_SSO_PROVIDER, providerAccountId: sub },

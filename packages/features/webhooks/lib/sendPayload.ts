@@ -88,6 +88,7 @@ export type EventPayloadType = Omit<CalendarEvent, "assignmentReason"> &
     smsReminderNumber?: string;
     rescheduleId?: number;
     rescheduleUid?: string;
+    rescheduleSeatUid?: string;
     rescheduleStartTime?: string;
     rescheduleEndTime?: string;
     downloadLink?: string;

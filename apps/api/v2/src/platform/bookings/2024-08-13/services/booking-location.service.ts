@@ -1,3 +1,4 @@
+import { editedSeatLocationMetadata } from "@calcom/platform-libraries";
 import type {
   UpdateBookingInputLocation_2024_08_13,
   UpdateBookingLocationInput_2024_08_13,
@@ -133,7 +134,10 @@ export class BookingLocationService_2024_08_13 {
     const updatedBooking = await this.bookingsRepository.updateBooking(bookingUid, {
       location: bookingLocation,
       responses: updatedBookingResponses,
-      metadata: metadataWithoutVideoUrl as Prisma.InputJsonValue,
+      metadata: {
+        ...metadataWithoutVideoUrl,
+        ...editedSeatLocationMetadata(existingBooking.eventType?.seatsPerTimeSlot),
+      } as Prisma.InputJsonValue,
     });
 
     if (bookingLocation) {

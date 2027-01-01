@@ -62,8 +62,9 @@ export default class CrmManager {
     return await crmService?.updateEvent(uid, event);
   }
 
-  public async deleteEvent(uid: string, event: CalendarEvent) {
+  public async deleteEvent(uid: string, event: CalendarEvent, requireAdapter = false) {
     const crmService = await this.getCrmService(this.credential);
+    if (requireAdapter && !crmService) throw new Error("Missing CRM adapter");
     return await crmService?.deleteEvent(uid, event);
   }
 

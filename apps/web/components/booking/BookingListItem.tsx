@@ -1,11 +1,13 @@
-import Link from "next/link";
-import { useState, useEffect, useRef } from "react";
-import { Controller, useFieldArray, useForm } from "react-hook-form";
-
 import { getPaymentAppData } from "@calcom/app-store/_utils/payments/getPaymentAppData";
 import type { getEventLocationValue } from "@calcom/app-store/locations";
 import { getSuccessPageLocationMessage, guessEventLocationType } from "@calcom/app-store/locations";
 import dayjs from "@calcom/dayjs";
+import { getUserAvatarUrl } from "@calcom/lib/getAvatarUrl";
+import { Avatar } from "@calcom/ui/components/avatar";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { Controller, useFieldArray, useForm } from "react-hook-form";
+import { useNexusShell } from "~/shell/NexusShell";
 // TODO: Use browser locale, implement Intl in Dayjs maybe?
 import "@calcom/dayjs/locales";
 import { formatTime } from "@calcom/lib/dayjs";
@@ -29,36 +31,35 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuPortal,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  DropdownMenuPortal,
 } from "@calcom/ui/components/dropdown";
 import { Icon } from "@calcom/ui/components/icon";
 import { MeetingTimeInTimezones } from "@calcom/ui/components/popover";
 import { showToast } from "@calcom/ui/components/toast";
 import { Tooltip } from "@calcom/ui/components/tooltip";
-
 import assignmentReasonBadgeTitleMap from "@lib/booking/assignmentReasonBadgeTitleMap";
-
-import { WrongAssignmentDialog } from "../dialog/WrongAssignmentDialog";
 import { buildBookingLink } from "../../modules/bookings/lib/buildBookingLink";
+import { nexusBookingStatusKey } from "../../modules/bookings/lib/validStatuses";
 import { useBookingDetailsSheetStore } from "../../modules/bookings/store/bookingDetailsSheetStore";
 import type { BookingAttendee } from "../../modules/bookings/types";
+import { WrongAssignmentDialog } from "../dialog/WrongAssignmentDialog";
 import { AcceptBookingButton } from "./AcceptBookingButton";
-import { RejectBookingButton } from "./RejectBookingButton";
 import { BookingActionsDropdown } from "./actions/BookingActionsDropdown";
 import {
-  useBookingActionsStoreContext,
   BookingActionsStoreProvider,
+  useBookingActionsStoreContext,
 } from "./actions/BookingActionsStoreProvider";
 import {
-  shouldShowPendingActions,
-  shouldShowRecurringCancelAction,
-  shouldShowIndividualReportButton,
   type BookingActionContext,
   getReportAction,
   isActionDisabled,
+  shouldShowIndividualReportButton,
+  shouldShowPendingActions,
+  shouldShowRecurringCancelAction,
 } from "./actions/bookingActions";
+import { RejectBookingButton } from "./RejectBookingButton";
 import type { BookingItemProps } from "./types";
 
 type ParsedBooking = ReturnType<typeof buildParsedBooking>;
@@ -127,7 +128,9 @@ const ConditionalLink = ({
   );
 };
 
-function BookingListItem(booking: BookingItemProps) {
+function BookingListItem(booking: BookingItemProps & { nexusColumns?: Record<string, boolean>; nexusRowNumber?: number; nexusGridTemplate?: string }) {
+  const fields = booking.nexusColumns;
+  const nexusStatus = fields && nexusBookingStatusKey(booking);
   const parsedBooking = buildParsedBooking(booking);
   const itemRef = useRef<HTMLDivElement>(null);
 
@@ -288,14 +291,24 @@ function BookingListItem(booking: BookingItemProps) {
         isSelected &&
           "bg-cal-muted before:bg-brand-default rounded-r-md before:absolute before:left-0 before:top-0 before:h-full before:w-1"
       )}>
-      <div className="flex flex-col sm:flex-row">
-        <div className="sm:min-w-48 hidden align-top ltr:pl-3 rtl:pr-6 sm:table-cell">
+      <div className={classNames("flex flex-col sm:flex-row", fields && "nexus-booking-list-row")} style={fields ? { gridTemplateColumns: booking.nexusGridTemplate } : undefined}>
+        {fields && <div className="nexus-booking-list-cells">
+          <span data-testid="booking-row-number">{booking.nexusRowNumber}</span>
+          <div><ConditionalLink onClick={onClick} bookingLink={bookingLink} className="font-medium"><span className={isCancelled ? 'line-through' : ''}>{title}</span></ConditionalLink>{booking.description && <p className="truncate text-subtle" title={booking.description}>{booking.description}</p>}</div>
+          {fields.attendees !== false && <div><DisplayAttendees attendees={attendeeList} user={null} currentEmail={userEmail} bookingUid={booking.uid} isBookingInPast={isConfirmed && isBookingInPast} hideOrganizerEmail={booking.eventType?.hideOrganizerEmail} organizerEmail={booking.user?.email} eventTypeHosts={booking.eventType?.hosts} /></div>}
+          {fields.status !== false && <span data-nexus-column="status">{t(nexusStatus ?? (isConfirmed ? 'booking_confirmed' : 'awaiting_host'))}</span>}
+          {fields.calendar !== false && <span data-nexus-column="calendar">{booking.eventType?.title || '—'}</span>}
+          {fields.organizer !== false && <span data-nexus-column="organizer">{booking.user ? <FirstAttendee user={booking.user} currentEmail={userEmail} hideOrganizerEmail /> : '—'}</span>}
+        </div>}
+        <div data-nexus-time-cell={fields ? String(fields.time !== false) : undefined} style={fields ? { gridColumn: 3 + (fields.attendees !== false ? 1 : 0) + (fields.status !== false ? 1 : 0), gridRow: 1 } : undefined} className="sm:min-w-48 hidden align-top ltr:pl-3 rtl:pr-6 sm:table-cell">
           <div className="flex h-full items-center">
             {eventTypeColor && <div className="h-[70%] w-0.5" style={{ backgroundColor: eventTypeColor }} />}
             <ConditionalLink onClick={onClick} bookingLink={bookingLink} className="ml-3">
               <div className="cursor-pointer py-4">
-                <div className="text-emphasis text-sm leading-6">{startTime}</div>
-                <div className="text-subtle text-sm">
+                <div hidden={fields?.time === false} className="text-emphasis text-sm leading-6">
+                  {startTime}
+                </div>
+                <div hidden={fields?.time === false} className="text-subtle text-sm">
                   {formatTime(booking.startTime, userTimeFormat, userTimeZone)} -{" "}
                   {formatTime(booking.endTime, userTimeFormat, userTimeZone)}
                   <MeetingTimeInTimezones
@@ -347,7 +360,10 @@ function BookingListItem(booking: BookingItemProps) {
           <ConditionalLink onClick={onClick} bookingLink={bookingLink} className="flex h-full flex-col">
             {/* Time and Badges for mobile */}
             <div className="w-full pb-2 pt-4 sm:hidden">
-              <div className="flex w-full items-center justify-between sm:hidden">
+              <div
+                className={
+                  fields?.time === false ? "hidden" : "flex w-full items-center justify-between sm:hidden"
+                }>
                 <div className="text-emphasis text-sm leading-6">{startTime}</div>
                 <div className="text-subtle pr-2 text-sm">
                   {formatTime(booking.startTime, userTimeFormat, userTimeZone)} -{" "}
@@ -362,7 +378,7 @@ function BookingListItem(booking: BookingItemProps) {
                 </div>
               </div>
 
-              {isPending && (
+              {isPending && !fields && (
                 <Badge className="ltr:mr-2 rtl:ml-2 sm:hidden" variant="orange">
                   {t("unconfirmed")}
                 </Badge>
@@ -412,6 +428,26 @@ function BookingListItem(booking: BookingItemProps) {
                   </Badge>
                 )}
               </div>
+              {fields && (
+                <div className="text-subtle flex flex-wrap gap-x-3 text-sm">
+                  {fields.status !== false && (
+                    <span data-testid="booking-row-status">
+                      {t(nexusStatus ?? (isConfirmed ? "booking_confirmed" : "awaiting_host"))}
+                    </span>
+                  )}
+                  {fields.calendar !== false && booking.eventType?.title && (
+                    <span data-testid="booking-row-calendar" className="break-words">
+                      {booking.eventType.title}
+                    </span>
+                  )}
+                  {fields.organizer !== false && booking.user && (
+                    <span data-testid="booking-row-organizer">
+                      {t("organizer")} ·{" "}
+                      <FirstAttendee user={booking.user} currentEmail={userEmail} hideOrganizerEmail />
+                    </span>
+                  )}
+                </div>
+              )}
               {booking.description && (
                 <div
                   className="max-w-10/12 text-default sm:max-w-32 md:max-w-52 xl:max-w-80 truncate text-sm"
@@ -419,13 +455,13 @@ function BookingListItem(booking: BookingItemProps) {
                   &quot;{booking.description}&quot;
                 </div>
               )}
-              {booking.attendees.length !== 0 && (
+              {fields?.attendees !== false && booking.attendees.length !== 0 && (
                 <DisplayAttendees
                   attendees={attendeeList}
-                  user={booking.user}
+                  user={fields ? null : booking.user}
                   currentEmail={userEmail}
                   bookingUid={booking.uid}
-                  isBookingInPast={isBookingInPast}
+                  isBookingInPast={isConfirmed && isBookingInPast}
                   hideOrganizerEmail={booking.eventType?.hideOrganizerEmail}
                   organizerEmail={booking.user?.email}
                   eventTypeHosts={booking.eventType?.hosts}
@@ -590,7 +626,9 @@ const BookingItemBadges = ({
       )}
       {booking?.assignmentReasonSortedByCreatedAt.length > 0 && (
         <AssignmentReasonTooltip
-          assignmentReason={booking.assignmentReasonSortedByCreatedAt[booking.assignmentReasonSortedByCreatedAt.length - 1]}
+          assignmentReason={
+            booking.assignmentReasonSortedByCreatedAt[booking.assignmentReasonSortedByCreatedAt.length - 1]
+          }
           onClick={onAssignmentReasonClick}
         />
       )}
@@ -786,6 +824,7 @@ const Attendee = (
   });
 
   const displayName = user?.name || name || user?.email || email;
+  const nexus = useNexusShell();
 
   const isTeamMemberOrHost =
     email === organizerEmail || eventTypeHosts?.some((host) => host.user?.email === email);
@@ -797,7 +836,21 @@ const Attendee = (
         <button
           data-testid="guest"
           onClick={(e) => e.stopPropagation()}
-          className="radix-state-open:text-blue-500 transition hover:text-blue-500">
+          className={classNames(
+            "radix-state-open:text-blue-500 transition hover:text-blue-500",
+            nexus && "inline-flex items-center gap-1.5 align-middle"
+          )}>
+          {nexus &&
+            !shouldHideEmail &&
+            (user?.avatarUrl ? (
+              <Avatar size="xs" alt="" imageSrc={getUserAvatarUrl(user)} />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-medium text-blue-800">
+                {(displayName || "?").trim().slice(0, 1).toUpperCase()}
+              </span>
+            ))}
           {noShow ? (
             <>
               {displayName} <Icon name="eye-off" className="inline h-4" />
@@ -880,10 +933,16 @@ const GroupedAttendees = (groupedAttendeeProps: GroupedAttendeeProps) => {
     attendees: Array<{ id: number; email: string; noShow: boolean }>;
   };
 
-  const { control, handleSubmit } = useForm<FormValues>({
-    defaultValues: {
-      attendees: attendees.map((a) => ({ id: a.id, email: a.email, noShow: a.noShow || false })),
-    },
+  const currentValues = () => ({
+    attendees: attendees.map((a) => ({ id: a.id, email: a.email, noShow: Boolean(a.noShow) })),
+  });
+  const {
+    control,
+    handleSubmit,
+    reset,
+    formState: { dirtyFields },
+  } = useForm<FormValues>({
+    defaultValues: currentValues(),
     mode: "onBlur",
   });
 
@@ -893,18 +952,33 @@ const GroupedAttendees = (groupedAttendeeProps: GroupedAttendeeProps) => {
   });
 
   const onSubmit = (data: FormValues) => {
-    const filteredData = data.attendees.slice(1).map((attendee) => ({
-      email: attendee.email,
-      noShow: attendee.noShow,
-    }));
-    noShowMutation.mutate({ bookingUid, attendees: filteredData });
+    const filteredData = data.attendees
+      .slice(1)
+      .filter((entry, i) => {
+        const current = attendees[i + 1];
+        return (
+          dirtyFields.attendees?.[i + 1]?.noShow &&
+          current?.id === entry.id &&
+          current.email === entry.email &&
+          Boolean(current.noShow) !== entry.noShow
+        );
+      })
+      .map(({ email, noShow }) => ({ email, noShow }));
+    if (filteredData.length && !noShowMutation.isPending) {
+      noShowMutation.mutate({ bookingUid, attendees: filteredData });
+    }
     setOpenDropdown(false);
   };
 
   const [openDropdown, setOpenDropdown] = useState(false);
 
   return (
-    <Dropdown open={openDropdown} onOpenChange={setOpenDropdown}>
+    <Dropdown
+      open={openDropdown}
+      onOpenChange={(open) => {
+        if (open) reset(currentValues());
+        setOpenDropdown(open);
+      }}>
       <DropdownMenuTrigger asChild>
         <button
           data-testid="more-guests"
@@ -1076,7 +1150,7 @@ const DisplayAttendees = ({
       {user && (
         <FirstAttendee user={user} currentEmail={currentEmail} hideOrganizerEmail={hideOrganizerEmail} />
       )}
-      {attendees.length > 1 ? <span>,&nbsp;</span> : <span>&nbsp;{t("and")}&nbsp;</span>}
+      {user && (attendees.length > 1 ? <span>,&nbsp;</span> : <span>&nbsp;{t("and")}&nbsp;</span>)}
       <Attendee
         {...attendees[0]}
         bookingUid={bookingUid}
@@ -1103,7 +1177,11 @@ const DisplayAttendees = ({
                 </p>
               ))}>
               {isBookingInPast ? (
-                <GroupedAttendees attendees={attendees} bookingUid={bookingUid} />
+                <GroupedAttendees
+                  key={attendees.map((a) => a.id).join("-")}
+                  attendees={attendees}
+                  bookingUid={bookingUid}
+                />
               ) : (
                 <GroupedGuests guests={attendees} />
               )}
@@ -1146,7 +1224,7 @@ const AssignmentReasonTooltip = ({
 };
 
 // Wrap BookingListItem with BookingActionsStoreProvider to provide isolated store for each booking
-const BookingListItemWithProvider = (props: BookingItemProps) => {
+const BookingListItemWithProvider = (props: Parameters<typeof BookingListItem>[0]) => {
   return (
     <BookingActionsStoreProvider>
       <BookingListItem {...props} />

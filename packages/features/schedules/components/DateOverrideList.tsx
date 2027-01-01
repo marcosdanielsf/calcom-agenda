@@ -1,6 +1,3 @@
-import { noop } from "@tanstack/react-table";
-import { formatInTimeZone } from "date-fns-tz";
-
 import { useIsPlatform } from "@calcom/atoms/hooks/useIsPlatform";
 import dayjs from "@calcom/dayjs";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
@@ -8,7 +5,8 @@ import type { TimeRange, WorkingHours } from "@calcom/types/schedule";
 import { Button } from "@calcom/ui/components/button";
 import { DialogTrigger } from "@calcom/ui/components/dialog";
 import { Tooltip } from "@calcom/ui/components/tooltip";
-
+import { noop } from "@tanstack/react-table";
+import { formatInTimeZone } from "date-fns-tz";
 import DateOverrideInputDialog from "./DateOverrideInputDialog";
 
 const sortByDate = (a: { ranges: TimeRange[]; id: string }, b: { ranges: TimeRange[]; id: string }) => {
@@ -73,7 +71,7 @@ const DateOverrideList = ({
 
   return (
     <ul className="border-subtle rounded border" data-testid="date-overrides-list">
-      {fields.sort(sortByDate).map((item) => (
+      {[...fields].sort(sortByDate).map((item) => (
         <li key={item.id} className="border-subtle flex justify-between border-b px-5 py-4 last:border-b-0">
           <div>
             <h3 className="text-emphasis text-sm">
@@ -154,8 +152,8 @@ const DateOverrideList = ({
                 variant="icon"
                 StartIcon="trash-2"
                 onClick={() => {
-                  replace([...fields.filter((currentItem) => currentItem.id !== item.id)]);
                   if (!isDryRun) {
+                    replace([...fields.filter((currentItem) => currentItem.id !== item.id)]);
                     handleAvailabilityUpdate();
                   }
                 }}

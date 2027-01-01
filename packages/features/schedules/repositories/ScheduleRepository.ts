@@ -6,6 +6,7 @@ import {
 } from "@calcom/lib/schedules/transformers";
 import type { PrismaClient } from "@calcom/prisma";
 import type { User } from "@calcom/prisma/client";
+import { scheduleVersion } from "../services/scheduleVersion";
 
 export type FindDetailedScheduleByIdReturnType = Awaited<
   ReturnType<ScheduleRepository["findDetailedScheduleById"]>
@@ -130,6 +131,7 @@ export class ScheduleRepository {
     // disabling utc casting while fetching WorkingHours
     return {
       id: schedule.id,
+      version: scheduleVersion(schedule),
       name: schedule.name,
       isManaged: schedule.userId !== userId,
       workingHours: transformWorkingHoursForAtom(schedule),

@@ -1,4 +1,9 @@
-import { vi, describe, it, expect, afterEach } from "vitest";
+import { EventTypeRepository } from "@calcom/features/eventtypes/repositories/eventTypeRepository";
+import type { PrismaClient } from "@calcom/prisma";
+import type { NextApiRequest, NextApiResponse } from "next";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isAvailableHandler } from "./isAvailable.handler";
+import { AvailableSlotsService, type IAvailableSlotsService } from "./util";
 
 // We want to test that the UID cookie set by reserveSlotHandler is configured with the correct
 // SameSite and Secure attributes depending on the environment (http vs https).
@@ -33,7 +38,7 @@ const buildContext = () => {
     selectedSlots: {
       upsert: vi.fn().mockResolvedValue(null),
     },
-  } as unknown as any;
+  } as unknown as PrismaClient;
 
   // Capture header values to assert on.
   let cookieHeaderValue: string | null = null;
@@ -47,24 +52,66 @@ const buildContext = () => {
     cookies: {},
   };
 
-  return { prismaStub, resStub, reqStub, getCookieHeader: () => cookieHeaderValue };
+  return {
+    prismaStub,
+    resStub: resStub as unknown as NextApiResponse,
+    reqStub: reqStub as NextApiRequest,
+    getCookieHeader: () => cookieHeaderValue,
+  };
 };
 
 describe("reserveSlotHandler cookie settings", () => {
-  const originalWebappUrl = process.env.NEXT_PUBLIC_WEBAPP_URL;
+  it.each([
+    { nexusCollectiveServiceId: "b89a4267-044c-4cc1-99da-6f73d336ffc8" },
+    { nexusHostless: true, nexusBookingPaused: true },
+    { nexusBookingPaused: true },
+  ])("keeps %j out of public schedule, availability and holds", async (metadata) => {
+    const { reserveSlotHandler } = await dynamicImportHandler();
+    const upsert = vi.fn();
+    const record = {
+      id: 1,
+      hosts: [],
+      users: [],
+      rrSegmentQueryValue: null,
+      metadata,
+    };
+    const prisma = {
+      eventType: { findUnique: vi.fn().mockResolvedValue(record) },
+      selectedSlots: { upsert },
+    } as unknown as PrismaClient;
+    const start = "2030-01-07T16:00:00.000Z";
+    const end = "2030-01-07T16:30:00.000Z";
+    const slots = new AvailableSlotsService({
+      eventTypeRepo: new EventTypeRepository(prisma),
+    } as IAvailableSlotsService);
+    await expect(
+      slots._getAvailableSlots({
+        input: { eventTypeId: 1, startTime: start, endTime: end, isTeamEvent: true },
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      isAvailableHandler({
+        ctx: { prisma },
+        input: { eventTypeId: 1, slots: [{ utcStartIso: start, utcEndIso: end }] },
+      })
+    ).rejects.toMatchObject({ statusCode: 404 });
+    await expect(
+      reserveSlotHandler({
+        ctx: { prisma },
+        input: { eventTypeId: 1, slotUtcStartDate: start, slotUtcEndDate: end },
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(upsert).not.toHaveBeenCalled();
+  });
 
   afterEach(() => {
     // Reset the module registry and restore the WEBAPP_URL between tests.
     vi.resetModules();
-    if (originalWebappUrl === undefined) {
-      delete process.env.NEXT_PUBLIC_WEBAPP_URL;
-    } else {
-      process.env.NEXT_PUBLIC_WEBAPP_URL = originalWebappUrl;
-    }
+    vi.unstubAllEnvs();
   });
 
   it("sets SameSite=None and Secure when WEBAPP_URL is https", async () => {
-    process.env.NEXT_PUBLIC_WEBAPP_URL = "https://example.com";
+    vi.stubEnv("NEXT_PUBLIC_WEBAPP_URL", "https://example.com");
     vi.resetModules();
     const { reserveSlotHandler } = await dynamicImportHandler();
     const { prismaStub, reqStub, resStub, getCookieHeader } = buildContext();
@@ -74,7 +121,6 @@ describe("reserveSlotHandler cookie settings", () => {
         slotUtcStartDate: new Date().toISOString(),
         slotUtcEndDate: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
         eventTypeId: 1,
-        bookingUid: undefined,
         _isDryRun: false,
       },
     });
@@ -84,7 +130,7 @@ describe("reserveSlotHandler cookie settings", () => {
   });
 
   it("falls back to SameSite=Lax and no Secure for http WEBAPP_URL", async () => {
-    process.env.NEXT_PUBLIC_WEBAPP_URL = "http://localhost:3000";
+    vi.stubEnv("NEXT_PUBLIC_WEBAPP_URL", "http://localhost:3000");
     vi.resetModules();
     const { reserveSlotHandler } = await dynamicImportHandler();
     const { prismaStub, reqStub, resStub, getCookieHeader } = buildContext();
@@ -94,7 +140,6 @@ describe("reserveSlotHandler cookie settings", () => {
         slotUtcStartDate: new Date().toISOString(),
         slotUtcEndDate: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
         eventTypeId: 1,
-        bookingUid: undefined,
         _isDryRun: false,
       },
     });

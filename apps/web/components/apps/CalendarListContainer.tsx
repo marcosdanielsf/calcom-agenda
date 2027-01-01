@@ -1,6 +1,8 @@
 "use client";
 
+import useAddAppMutation from "@calcom/app-store/_utils/useAddAppMutation";
 import { InstallAppButton } from "@calcom/app-store/InstallAppButton";
+import DisconnectIntegrationModal from "@calcom/features/apps/components/DisconnectIntegrationModal";
 import SettingsHeader from "@calcom/features/settings/appDir/SettingsHeader";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import type { RouterOutputs } from "@calcom/trpc/react";
@@ -13,12 +15,12 @@ import { showToast } from "@calcom/ui/components/toast";
 import { revalidateSettingsCalendars } from "@calcom/web/app/cache/path/settings/my-account";
 import AppListCardWebWrapper from "@calcom/web/modules/apps/components/AppListCardWebWrapper";
 import { SkeletonLoader } from "@calcom/web/modules/apps/components/SkeletonLoader";
-import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import { SelectedCalendarsSettingsWebWrapper } from "@calcom/web/modules/calendars/components/SelectedCalendarsSettingsWebWrapper";
+import { useNexusShell } from "@calcom/web/modules/shell/NexusShell";
 import SubHeadingTitleWithConnections from "@components/integrations/SubHeadingTitleWithConnections";
 import useRouterQuery from "@lib/hooks/useRouterQuery";
 import { QueryCell } from "@lib/QueryCell";
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { DestinationCalendarSettingsWebWrapper } from "./DestinationCalendarSettingsWebWrapper";
 
 type CalendarListContainerProps = {
@@ -68,6 +70,104 @@ function CalendarList(props: Props): JSX.Element {
         </List>
       )}
     />
+  );
+}
+
+function NexusConnections() {
+  const { t } = useLocale();
+  const utils = trpc.useUtils();
+  const [removeId, setRemoveId] = useState<number | null>(null);
+  const query = trpc.viewer.apps.integrations.useQuery(
+    { onlyInstalled: false, includeTeamInstalledApps: false },
+    { refetchOnWindowFocus: "always" }
+  );
+  const refresh = () => {
+    void utils.viewer.apps.integrations.invalidate();
+    void utils.viewer.calendars.connectedCalendars.invalidate();
+    void revalidateSettingsCalendars();
+  };
+  const remove = trpc.viewer.credentials.delete.useMutation({
+    onSuccess: refresh,
+    onError: () => showToast(t("error_removing_app"), "error"),
+    onSettled: () => setRemoveId(null),
+  });
+  const install = useAddAppMutation(null, {
+    onError: () => showToast(t("agenda_connect_retry"), "error"),
+  });
+  if (query.isError) {
+    return (
+      <Button color="secondary" onClick={() => query.refetch()}>
+        {t("retry")}
+      </Button>
+    );
+  }
+  if (!query.data) return <SkeletonLoader />;
+  const providers = [
+    { slug: "office365-calendar", name: "Outlook" },
+    { slug: "zoom", name: "Zoom" },
+    { slug: "msteams", name: "Microsoft Teams" },
+  ];
+  return (
+    <section className="border-subtle mb-5 divide-y rounded-lg border" aria-label={t("agenda_connections")}>
+      {providers.map(({ slug, name }) => {
+        const app = query.data.items.find((item) => item.slug === slug);
+        const ids = app?.userCredentialIds ?? [];
+        const connected = ids.some((id) => !app?.invalidCredentialIds.includes(id));
+        const isVideo = slug !== "office365-calendar";
+        return (
+          <div key={slug} className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div>
+              <h3 className="text-emphasis text-sm font-medium">{name}</h3>
+              <p className="text-subtle text-sm">
+                {!app
+                  ? t("agenda_connection_unavailable")
+                  : connected
+                    ? t("connected")
+                    : ids.length
+                      ? t("agenda_authorize_again")
+                      : slug === "msteams"
+                        ? t("agenda_teams_account")
+                        : t(isVideo ? "conferencing" : "calendar")}
+              </p>
+            </div>
+            {app && (!connected || !isVideo) && (
+              <Button
+                color="secondary"
+                disabled={install.isPending || remove.isPending}
+                onClick={() =>
+                  install.mutate({
+                    type: app.type,
+                    returnTo: window.location.origin + "/settings/my-account/calendars",
+                  })
+                }>
+                {connected ? t("add_calendar") : t("connect")}
+              </Button>
+            )}
+            {isVideo &&
+              ids.map((id, index) => (
+                <Button
+                  key={id}
+                  color="secondary"
+                  disabled={remove.isPending}
+                  onClick={() => setRemoveId(id)}>
+                  {ids.length === 1 ? t("disconnect") : t("agenda_disconnect_account", { number: index + 1 })}
+                  {ids.length > 1 &&
+                    app?.invalidCredentialIds.includes(id) &&
+                    " · " + t("agenda_expired_account")}
+                </Button>
+              ))}
+          </div>
+        );
+      })}
+      <DisconnectIntegrationModal
+        credentialId={removeId}
+        isOpen={removeId !== null}
+        handleModelClose={() => setRemoveId(null)}
+        handleRemoveApp={({ credentialId }) => {
+          if (!remove.isPending && credentialId === removeId) remove.mutate({ id: credentialId });
+        }}
+      />
+    </section>
   );
 }
 
@@ -190,7 +290,8 @@ export function CalendarListContainer({
     <SettingsHeader
       title={t("calendars")}
       description={t("calendars_description")}
-      CTA={<AddCalendarButton />}>
+      CTA={isNexusShell ? undefined : <AddCalendarButton />}>
+      {isNexusShell && !fromOnboarding && <NexusConnections />}
       {content}
     </SettingsHeader>
   );
