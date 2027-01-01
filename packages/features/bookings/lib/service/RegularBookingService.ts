@@ -786,6 +786,11 @@ async function handler(
   if (forceUnconfirmed) requestMetadata.nexusRequestedByOperator = "true";
   // Marca de horario personalizado: so vale quando vem do servidor do Nexus, nunca do corpo de uma reserva publica.
   if (!allowCustomLength) delete requestMetadata.nexusCustomEnd;
+  // Marcas da série da grade: só o caminho do servidor grava, nunca o corpo de uma reserva pública.
+  if (!isInternalSeries) {
+    delete requestMetadata.nexusSeries;
+    if (!isOwnerBooking && requestMetadata.nexusOrigin === "agenda_grid") delete requestMetadata.nexusOrigin;
+  }
   reqBody.metadata = requestMetadata;
   const persistedBookingMetadata: Prisma.InputJsonObject = {
     ...requestMetadata,
