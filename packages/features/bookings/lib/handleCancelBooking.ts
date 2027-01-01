@@ -375,8 +375,14 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
 
   // by cancelling first, and blocking whilst doing so; we can ensure a cancel
   // action always succeeds even if subsequent integrations fail cancellation.
+  // Série criada pela grade com frequência própria: o tipo pode não ter recorrência configurada.
+  const isGridSeries =
+    !!bookingMetadata &&
+    typeof bookingMetadata === "object" &&
+    !Array.isArray(bookingMetadata) &&
+    bookingMetadata.nexusOrigin === "agenda_grid";
   if (
-    bookingToDelete.eventType?.recurringEvent &&
+    (bookingToDelete.eventType?.recurringEvent || isGridSeries) &&
     bookingToDelete.recurringEventId &&
     (allRemainingBookings || cancelSubsequentBookings)
   ) {
