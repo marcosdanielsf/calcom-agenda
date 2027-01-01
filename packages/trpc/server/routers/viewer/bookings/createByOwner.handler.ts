@@ -34,6 +34,8 @@ type CreateByOwnerOptions = {
     req?: { headers?: { host?: string } };
   };
   input: TCreateByOwnerInputSchema;
+  /** Título escolhido pelo chamador do servidor; vale só para a série. Não vem da tela (tRPC). */
+  customTitle?: string;
 };
 
 export const NEXUS_OWNER_BOOKING_ORIGIN = "agenda_grid";
@@ -53,6 +55,7 @@ type OwnerBookingResult = {
 export async function createByOwnerHandler({
   ctx,
   input,
+  customTitle,
 }: CreateByOwnerOptions): Promise<OwnerBookingResult> {
   // Com o motor em modo Nexus a reserva pública vai para o Nexus; esta rota só sabe gravar no motor nativo.
   if (usesNexusBooking()) {
@@ -208,6 +211,7 @@ export async function createByOwnerHandler({
             noEmail: true,
             ...(frequency ? { seriesRecurrence: recurrence } : {}),
             ...(notify ? { seriesNotify: true } : {}),
+            ...(customTitle ? { customTitle } : {}),
           },
           creationSource: CreationSource.WEBAPP,
         });

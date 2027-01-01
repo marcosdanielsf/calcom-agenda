@@ -145,7 +145,7 @@ async function handler(req: NextRequest) {
     return reply(result as Record<string, unknown>, 200);
   } catch (e) {
     if (e instanceof NexusSsoEmailConflictError) return reply({ error: "agenda_email_conflict" }, 409);
-    if (e instanceof NexusAgendaIaError) return reply({ error: e.code }, e.status);
+    if (e instanceof NexusAgendaIaError) return reply({ error: e.code, ...e.details }, e.status);
     if (e instanceof ClinicalReturnError) return reply({ error: e.code }, e.status);
     if (e instanceof CommonAppointmentError) return reply({ error: e.code }, e.status);
     if (
