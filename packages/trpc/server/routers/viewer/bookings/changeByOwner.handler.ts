@@ -97,6 +97,15 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
       )
         refuse();
       if (input.action === "remove" && row.eventType.disableCancelling) refuse();
+      // A Nexus Pix charge has no Payment row: cancelling here would leave it open.
+      if (
+        input.action === "remove" &&
+        row.metadata &&
+        typeof row.metadata === "object" &&
+        !Array.isArray(row.metadata) &&
+        row.metadata.requiresBookingPayment === true
+      )
+        refuse();
       if (
         input.action === "edit" &&
         input.description !== undefined &&

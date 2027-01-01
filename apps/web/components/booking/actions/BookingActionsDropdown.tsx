@@ -236,11 +236,21 @@ export function BookingActionsDropdown({
   const hasStarted = new Date() >= new Date(booking.startTime);
   // Same rule as the server: an upcoming active appointment is cancelled before leaving the list.
   const cancelBeforeRemove = (isConfirmed || isPending) && !hasStarted;
+  // A Nexus Pix charge shows up only in the metadata, not in booking.payment.
+  const awaitsNexusPayment =
+    !!booking.metadata &&
+    typeof booking.metadata === "object" &&
+    "requiresBookingPayment" in booking.metadata &&
+    booking.metadata.requiresBookingPayment === true;
   const canRemove =
     isHost &&
     !booking.rescheduled &&
     (!cancelBeforeRemove ||
-      (!isDisabledCancelling && !booking.paid && !hasPayment && !booking.eventType.seatsPerTimeSlot));
+      (!isDisabledCancelling &&
+        !booking.paid &&
+        !hasPayment &&
+        !awaitsNexusPayment &&
+        !booking.eventType.seatsPerTimeSlot));
   // "Showed" refers to the booker, the first attendee.
   const bookerAttendee = [...attendeeList].sort((a, b) => a.id - b.id)[0];
   const canMarkAttended =

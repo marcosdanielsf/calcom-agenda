@@ -204,8 +204,15 @@ const handleMarkNoShow = async (
         ? [await saveBooker(booker.id)]
         : await updateAttendees({ attendees, emailToAttendeeMap });
       // The saveBooker path writes the marker inside its own transaction.
+      // A marker failure must not swallow the webhook: the attendee is already saved at this point.
+      let markerFailed = false;
       if (!saveBooker) {
-        await saveAttendedMarker({ bookingUid, updatedAttendees, emailToAttendeeMap, attended });
+        try {
+          await saveAttendedMarker({ booking, updatedAttendees, emailToAttendeeMap, attended });
+        } catch (error) {
+          markerFailed = true;
+          logger.error("Failed to save attendance marker", error instanceof Error ? error.message : error);
+        }
       }
       const payload = buildResultPayload({ updatedAttendees, t });
       const { webhooks, bookingId } = await getWebhooksService({
@@ -225,6 +232,8 @@ const handleMarkNoShow = async (
       responsePayload.setMessage(payload.message);
 
       await handleSendingAttendeeNoShowDataToApps(bookingUid, attendees);
+      // "Showed" lives only in the marker, so reporting success without it would be false.
+      if (markerFailed && attended) throw new Error("Attendance marker not saved");
     }
 
     if (noShowHost !== undefined) {
@@ -244,27 +253,24 @@ const handleMarkNoShow = async (
 };
 
 // Any new decision about the booker replaces "showed", otherwise undoing a no-show would bring it back.
+// Uses the booking already loaded: nothing is read, and nothing is written unless the marker changes.
 const saveAttendedMarker = async ({
-  bookingUid,
+  booking,
   updatedAttendees,
   emailToAttendeeMap,
   attended,
 }: {
-  bookingUid: string;
+  booking: { id: number; metadata: unknown; attendees: { id: number }[] };
   updatedAttendees: NoShowAttendees;
   emailToAttendeeMap: EmailToAttendeeMap;
   attended?: boolean;
 }) => {
-  const booking = await prisma.booking.findUnique({
-    where: { uid: bookingUid },
-    select: { id: true, metadata: true, attendees: { select: { id: true }, orderBy: { id: "asc" }, take: 1 } },
-  });
-  const bookerId = booking?.attendees[0]?.id;
-  if (!booking || !updatedAttendees.some((a) => emailToAttendeeMap[a.email]?.id === bookerId)) return;
   const { metadata } = booking;
   if (metadata !== null && (typeof metadata !== "object" || Array.isArray(metadata))) return;
   const marked = !!metadata && "nexusAttendedBookerId" in metadata && metadata.nexusAttendedBookerId !== null;
   if (!attended && !marked) return;
+  const bookerId = Math.min(...booking.attendees.map((a) => a.id));
+  if (!updatedAttendees.some((a) => emailToAttendeeMap[a.email]?.id === bookerId)) return;
   await prisma.booking.update({
     where: { id: booking.id },
     data: { metadata: { ...metadata, nexusAttendedBookerId: attended ? bookerId : null } },
