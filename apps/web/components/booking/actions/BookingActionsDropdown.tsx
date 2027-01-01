@@ -18,6 +18,8 @@ import {
 import type { ActionType } from "@calcom/ui/components/table";
 import { showToast } from "@calcom/ui/components/toast";
 import { Tooltip } from "@calcom/ui/components/tooltip";
+import { useNexusShell } from "~/shell/NexusShell";
+import { nexusBookingStatusKey } from "../../../modules/bookings/lib/validStatuses";
 import { AddGuestsDialog } from "@components/dialog/AddGuestsDialog";
 import { CancelBookingDialog } from "@components/dialog/CancelBookingDialog";
 import { ChargeCardDialog } from "@components/dialog/ChargeCardDialog";
@@ -72,6 +74,7 @@ export function BookingActionsDropdown({
 }: BookingActionsDropdownProps) {
   const { t } = useLocale();
   const utils = trpc.useUtils();
+  const nexus = useNexusShell();
 
   const isRecurring = booking.recurringEventId !== null;
   const isTabRecurring = booking.listingStatus === "recurring";
@@ -139,8 +142,8 @@ export function BookingActionsDropdown({
   });
 
   const noShowMutation = trpc.viewer.loggedInViewerRouter.markNoShow.useMutation({
-    onSuccess: async (data) => {
-      showToast(data.message, "success");
+    onSuccess: async (data, variables) => {
+      showToast(variables.attended ? t("agenda_booking_attended") : data.message, "success");
       await utils.viewer.bookings.invalidate();
     },
     onError: (err) => {
@@ -230,7 +233,24 @@ export function BookingActionsDropdown({
     !hasPayment &&
     !booking.eventType.seatsPerTimeSlot &&
     !booking.rescheduled;
-  const canRemove = (isHost && isCancelled && !booking.rescheduled) || (canRename && !isDisabledCancelling);
+  const hasStarted = new Date() >= new Date(booking.startTime);
+  // Same rule as the server: an upcoming active appointment is cancelled before leaving the list.
+  const cancelBeforeRemove = (isConfirmed || isPending) && !hasStarted;
+  const canRemove =
+    isHost &&
+    !booking.rescheduled &&
+    (!cancelBeforeRemove ||
+      (!isDisabledCancelling && !booking.paid && !hasPayment && !booking.eventType.seatsPerTimeSlot));
+  // "Showed" refers to the booker, the first attendee.
+  const bookerAttendee = [...attendeeList].sort((a, b) => a.id - b.id)[0];
+  const canMarkAttended =
+    !!nexus &&
+    !!bookerAttendee &&
+    isConfirmed &&
+    hasStarted &&
+    !booking.rescheduled &&
+    !booking.eventType.seatsPerTimeSlot;
+  const isAttended = nexusBookingStatusKey(booking) === "agenda_booking_attended";
   const [operation, setOperation] = useState<"edit" | "remove" | null>(null);
   const [scope, setScope] = useState<"one" | "following" | "all">("one");
   const [title, setTitle] = useState("");
@@ -478,13 +498,13 @@ export function BookingActionsDropdown({
                     : {
                         ...selection,
                         action: "remove",
-                        cancel: !isCancelled,
+                        cancel: cancelBeforeRemove,
                         reason: reason.trim() || undefined,
                       }
                 );
               }}>
               <p className="break-words font-medium">{booking.title}</p>
-              {isRecurring && (
+              {isRecurring && !(operation === "remove" && hasStarted && (isConfirmed || isPending)) && (
                 <fieldset className="space-y-2" disabled={change.isPending}>
                   <legend>{t("agenda_apply_to")}</legend>
                   {(["one", "following", "all"] as const).map((value) => (
@@ -501,7 +521,7 @@ export function BookingActionsDropdown({
                           ? "agenda_one"
                           : value === "following"
                             ? "agenda_following"
-                            : isCancelled
+                            : isCancelled || isRejected
                               ? "agenda_all_cancelled"
                               : "agenda_all_upcoming"
                       )}
@@ -551,8 +571,8 @@ export function BookingActionsDropdown({
                 </>
               ) : (
                 <>
-                  <p>{t(isCancelled ? "agenda_archive_info" : "agenda_cancel_remove_info")}</p>
-                  {!isCancelled && (
+                  <p>{t(cancelBeforeRemove ? "agenda_cancel_remove_info" : "agenda_archive_info")}</p>
+                  {cancelBeforeRemove && (
                     <label className="block">
                       {t("cancellation_reason")}
                       <input
@@ -582,7 +602,13 @@ export function BookingActionsDropdown({
                     operation === "edit" &&
                     (!title.trim() || (title === booking.title && description === originalDescription))
                   }>
-                  {t(operation === "edit" ? "save" : isCancelled ? "agenda_remove" : "agenda_cancel_remove")}
+                  {t(
+                    operation === "edit"
+                      ? "save"
+                      : cancelBeforeRemove
+                        ? "agenda_cancel_remove"
+                        : "agenda_remove"
+                  )}
                 </Button>
               </DialogFooter>
             </form>
@@ -789,6 +815,25 @@ export function BookingActionsDropdown({
             ))}
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="px-2 pb-1 pt-1.5">{t("after_event")}</DropdownMenuLabel>
+            {canMarkAttended && (
+              <DropdownMenuItem className="rounded-lg" disabled={noShowMutation.isPending}>
+                <DropdownItem
+                  type="button"
+                  StartIcon="check"
+                  disabled={noShowMutation.isPending}
+                  data-testid="attended"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    noShowMutation.mutate({
+                      bookingUid: booking.uid,
+                      attendees: [{ email: bookerAttendee.email, noShow: false }],
+                      attended: !isAttended,
+                    });
+                  }}>
+                  {t(isAttended ? "agenda_unmark_attended" : "agenda_mark_attended")}
+                </DropdownItem>
+              </DropdownMenuItem>
+            )}
             {afterEventActions.map((action) => (
               <DropdownMenuItem className="rounded-lg" key={action.id} disabled={action.disabled}>
                 <DropdownItem
