@@ -4676,6 +4676,8 @@
   "agenda_services": "Serviços",
   "agenda_appointments": "Agendamentos",
   "agenda_blocks": "Intervalos bloqueados",
+  "agenda_others_column": "Outros",
+  "agenda_block_hidden": "Tempo bloqueado salvo. O filtro atual esconde o bloqueio.",
   "agenda_block_title": "Tempo bloqueado",
   "agenda_block_scope": "Bloquear na minha agenda",
   "agenda_block_dates": "Confira as datas e escolha um intervalo de até 45 dias.",

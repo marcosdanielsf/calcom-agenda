@@ -9,6 +9,7 @@ import { Alert } from "@calcom/ui/components/alert";
 import { Button } from "@calcom/ui/components/button";
 import { ButtonGroup } from "@calcom/ui/components/buttonGroup";
 import { ToggleGroup } from "@calcom/ui/components/form";
+import { showToast } from "@calcom/ui/components/toast";
 import { ChevronLeftIcon, ChevronRightIcon } from "@coss/ui/icons";
 import { getCoreRowModel, getSortedRowModel, useReactTable } from "@tanstack/react-table";
 import React, { useEffect, useMemo, useState } from "react";
@@ -170,8 +171,9 @@ function BookingCalendarInner({
     const names = new Map<number, string | null>((members ?? []).map((member) => [member.id, member.name]));
     names.set(user.id, user.name);
     const ids = new Set<number>(userIds ?? []);
-    // Filtro por calendário ou grupo: as pessoas são os anfitriões dos compromissos do dia.
-    if (!ids.size && (eventTypeIds?.length || teamIds?.length)) {
+    // Várias pessoas, ou filtro por calendário ou grupo: quem é responsável por algo no dia também
+    // ganha coluna (no coletivo, a pessoa filtrada pode ser só participante).
+    if (ids.size > 1 || (!ids.size && (eventTypeIds?.length || teamIds?.length))) {
       for (const booking of bookings) {
         if (!dayjs(booking.startTime).tz(timezone).isSame(visibleWindow.start, "day")) continue;
         if (booking.user) {
@@ -370,6 +372,9 @@ function BookingCalendarInner({
           initial={editing.value}
           timezone={timezone}
           close={() => setEditing(null)}
+          onSaved={() => {
+            if (!personal || kind === "appointments") showToast(t("agenda_block_hidden"), "warning");
+          }}
         />
       )}
 

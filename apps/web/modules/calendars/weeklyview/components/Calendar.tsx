@@ -30,7 +30,7 @@ type CalendarProps = CalendarComponentProps & {
   mobileSupported?: boolean;
   timeFormat?: TimeFormat;
   /** Colunas de um mesmo dia (startDate), uma por pessoa */
-  resources?: { id: number; name: string }[];
+  resources?: { id: number; name: string; readOnly?: boolean }[];
 };
 
 function CalendarInner(props: CalendarProps) {
@@ -194,7 +194,7 @@ function CalendarInner(props: CalendarProps) {
                   <>
                     {[...Array(days.length)].map((_, i) => (
                       <li
-                        className="relative"
+                        className={classNames("relative", resources?.[i].readOnly && "pointer-events-none")}
                         key={i}
                         style={{
                           gridColumnStart: i + 1,

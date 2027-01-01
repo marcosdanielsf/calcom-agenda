@@ -4844,6 +4844,8 @@
   "agenda_services": "Services",
   "agenda_appointments": "Appointments",
   "agenda_blocks": "Blocked times",
+  "agenda_others_column": "Others",
+  "agenda_block_hidden": "Blocked time saved. The current filter hides it.",
   "agenda_block_title": "Block time",
   "agenda_block_scope": "Block on my calendar",
   "agenda_block_dates": "Check the dates and select up to 45 days.",
