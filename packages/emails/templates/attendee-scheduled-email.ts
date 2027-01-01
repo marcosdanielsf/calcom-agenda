@@ -23,7 +23,7 @@ export default class AttendeeScheduledEmail extends BaseEmail {
   showAttendees: boolean | undefined;
   t: TFunction;
 
-  private readonly seatFields?: CalendarEvent["userFieldsResponses"];
+  private seatFields?: CalendarEvent["userFieldsResponses"];
 
   constructor(calEvent: CalendarEvent, attendee: Person, showAttendees?: boolean | undefined) {
     super();
