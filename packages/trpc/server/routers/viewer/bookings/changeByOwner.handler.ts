@@ -38,10 +38,18 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
   const series = anchor.recurringEventId;
   const cancelled = anchor.status === "CANCELLED";
   if (input.scope !== "one" && !series) refuse();
-  if (input.action === "remove" && input.cancel !== !cancelled) refuse();
+  const active = anchor.status === "ACCEPTED" || anchor.status === "PENDING";
+  const inactive = cancelled || anchor.status === "REJECTED";
+  // Deleting frees the slot only while the appointment has not started. Afterwards it is just hidden.
+  const cancelFirst = input.action === "remove" && active && anchor.startTime > new Date();
+  const hideOnly = input.action === "remove" && !cancelFirst;
+  if (input.action === "remove" && input.cancel !== cancelFirst) refuse();
+  // A past occurrence is removed one by one: the rest of its series may still need cancelling.
+  if (hideOnly && !inactive && input.scope !== "one") refuse();
   if (input.action === "edit" && cancelled) refuse();
   if (input.action === "edit" && input.title === undefined && input.description === undefined) refuse();
-  if (!cancelled && anchor.status !== "ACCEPTED") refuse();
+  if (input.action === "edit" && anchor.status !== "ACCEPTED") refuse();
+  if (!active && !inactive) refuse();
   if (input.action === "remove") {
     // Do not cancel a live booking if this server has not yet installed the archive column.
     const [available] = await prisma.$queryRaw<{ ready: boolean }[]>`
@@ -62,7 +70,7 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
         ...(input.scope === "one" ? { uid: anchor.uid } : {}),
         ...(input.scope === "following"
           ? { startTime: { gte: anchor.startTime } }
-          : !cancelled
+          : !inactive && !hideOnly
             ? { startTime: { gt: now } }
             : {}),
       },
@@ -79,7 +87,7 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
       refuse();
     for (const row of targets) {
       if (row.rescheduled || row.userId !== owner.id || row.status !== anchor.status) refuse();
-      if (cancelled) continue;
+      if (inactive || hideOnly) continue;
       if (
         !row.eventType ||
         row.eventType.seatsPerTimeSlot ||
@@ -110,7 +118,7 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
     for (const row of targets) {
       try {
         if (input.action === "remove") {
-          if (input.cancel) {
+          if (cancelFirst) {
             const { default: cancel } = await import("@calcom/features/bookings/lib/handleCancelBooking");
             const result = await cancel({
               userId: owner.id,
@@ -118,16 +126,18 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
                 updatedAt: row.updatedAt,
                 eventTypeId: row.eventTypeId,
                 recurringEventId: series,
+                status: row.status,
               },
               bookingData: { uid: row.uid, cancelledBy: owner.email, cancellationReason: input.reason },
             });
             if (!result.success) refuse();
           }
           // Restrict the marker to the organizer's view. Other viewers keep the original cancellation.
+          const storedStatus = cancelFirst ? "cancelled" : row.status.toLowerCase();
           const affected = await prisma.$executeRaw`
             UPDATE "Booking"
             SET "nexusArchivedBy" = ${owner.id}
-            WHERE id = ${row.id} AND "userId" = ${owner.id} AND status = 'cancelled'
+            WHERE id = ${row.id} AND "userId" = ${owner.id} AND status::text = ${storedStatus}
               AND "rescheduled" IS NOT TRUE AND "recurringEventId" IS NOT DISTINCT FROM ${series}`;
           if (affected !== 1) refuse();
         } else {

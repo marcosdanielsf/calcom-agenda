@@ -407,7 +407,7 @@ export async function getBookings({
   const queriesWithFilters = bookingQueries.map(({ query, tables }) => {
     // 1. Apply mandatory status filter
     let fullQuery = addStatusesQueryFilters(query, bookingListingByStatus).where(
-      sql<boolean>`CASE WHEN "Booking".status = 'cancelled' AND "Booking"."userId" = ${user.id}
+      sql<boolean>`CASE WHEN "Booking"."userId" = ${user.id}
         THEN to_jsonb("Booking")->>'nexusArchivedBy' IS DISTINCT FROM ${String(user.id)} ELSE TRUE END`
     );
 
