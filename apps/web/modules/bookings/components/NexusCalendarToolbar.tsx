@@ -171,7 +171,8 @@ export function NexusCalendarToolbar({
       ? [{ label: t("agenda_block_title"), run: createBlock, id: "booking-create-block" }]
       : []),
   ];
-  const showNewMenu = range !== "month" && shortcuts.length > 0;
+  // Como no GHL, o Novo oferece compromisso e tempo bloqueado em qualquer visão.
+  const showNewMenu = shortcuts.length > 0 && (range !== "month" || !!createBlock);
   const newButton = (
     <button
       type="button"
@@ -252,7 +253,7 @@ export function NexusCalendarToolbar({
               icon: <MenuIcon className="size-4" />,
               id: "booking-view-list",
             },
-            ...(range === "month" ? shortcuts : []),
+            ...(showNewMenu ? [] : shortcuts),
           ]}
         />
         {showNewMenu ? (

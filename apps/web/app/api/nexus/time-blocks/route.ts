@@ -23,7 +23,8 @@ const reply = (body: object, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
 export async function POST(request: Request) {
-  const canCreate = process.env.NEXUS_TIME_BLOCKS_ENABLED === "1";
+  // Ligado por padrão: sem a tabela a rota já responde 404; "0" pausa só a criação.
+  const canCreate = process.env.NEXUS_TIME_BLOCKS_ENABLED !== "0";
   if (
     request.headers.get("origin") !== new URL(WEBAPP_URL).origin ||
     request.headers.get("content-type") !== "application/json"
