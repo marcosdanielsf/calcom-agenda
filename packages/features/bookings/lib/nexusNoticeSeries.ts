@@ -1,6 +1,8 @@
 // Série da grade com frequência própria: só o convite da 1ª data vai ao contato, e o link dele vale para a série toda.
 import prisma from "@calcom/prisma";
 import { BookingStatus } from "@calcom/prisma/enums";
+import short from "short-uuid";
+import { v5 as uuidv5 } from "uuid";
 
 export const NOTICE_SERIES_MARK = "frequency";
 
@@ -25,10 +27,12 @@ export function findNextSeriesOccurrence(recurringEventId: string) {
   });
 }
 
-export function findFirstSeriesOccurrence(recurringEventId: string) {
-  return prisma.booking.findFirst({
-    where: { recurringEventId },
-    orderBy: { startTime: "asc" },
-    select: { iCalUID: true },
-  });
+export async function findFirstSeriesOccurrence(recurringEventId: string) {
+  const select = { iCalUID: true, startTime: true, endTime: true } as const;
+  // Mesmo uid do convite (createByOwner): a ordem por data muda se uma ocorrência for remarcada.
+  const uid = short().fromUUID(uuidv5(`agenda-grid:${recurringEventId}:0`, uuidv5.URL));
+  const first = await prisma.booking.findFirst({ where: { uid, recurringEventId }, select });
+  return (
+    first ?? prisma.booking.findFirst({ where: { recurringEventId }, orderBy: { startTime: "asc" }, select })
+  );
 }

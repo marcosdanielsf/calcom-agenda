@@ -350,10 +350,16 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
       isPlatformManagedUserBooking: bookingToDelete.user.isPlatformManaged,
     } satisfies HandleCancelBookingResponse;
 
-  // O cancelamento leva o UID do único convite que o contato recebeu (o da 1ª data).
+  // O contato só recebeu o convite da 1ª data: o ICS do cancelamento leva o UID e o horário dela.
+  // Se ela já começou (ou não foi achada), o e-mail vai sem ICS para não apagar reunião realizada.
+  let seriesIcs: CalendarEvent["nexusSeriesIcs"];
   if (allRemainingBookings && isNoticeSeries(bookingToDelete)) {
     const first = await findFirstSeriesOccurrence(bookingToDelete.recurringEventId as string);
-    if (first?.iCalUID) evt.iCalUID = first.iCalUID;
+    seriesIcs = null;
+    if (first?.iCalUID && first.startTime > new Date()) {
+      evt.iCalUID = first.iCalUID;
+      seriesIcs = { startTime: first.startTime.toISOString(), endTime: first.endTime.toISOString() };
+    }
   }
 
   let unconfirmed = false;
@@ -578,7 +584,11 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
     // TODO: if emails fail try to requeue them
     if (!platformClientId || (platformClientId && arePlatformEmailsEnabled))
       await sendCancelledEmailsAndSMS(
-        seated ? { ...evt, isWholeBookingChange: !seatReferenceUid } : evt,
+        seated
+          ? { ...evt, isWholeBookingChange: !seatReferenceUid }
+          : seriesIcs !== undefined
+            ? { ...evt, nexusSeriesIcs: seriesIcs }
+            : evt,
         { eventName: bookingToDelete?.eventType?.eventName },
         bookingToDelete?.eventType?.metadata as EventTypeMetadata
       );
