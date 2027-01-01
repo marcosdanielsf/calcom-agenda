@@ -20,7 +20,10 @@ vi.mock("@calcom/prisma", async () => {
   return createPrismaMock();
 });
 vi.mock("@calcom/lib/logger", () => ({ default: { getSubLogger: () => logSpies, ...logSpies } }));
-vi.mock("@calcom/lib/constants", () => ({ WEBAPP_URL: "https://agenda.socialfy.me" }));
+vi.mock("@calcom/lib/constants", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@calcom/lib/constants")>()),
+  WEBAPP_URL: "https://agenda.socialfy.me",
+}));
 vi.mock("@calcom/lib/server/username", () => ({
   isUsernameReservedDueToMigration: vi.fn().mockResolvedValue(false),
 }));
