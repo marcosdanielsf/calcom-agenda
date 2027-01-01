@@ -132,6 +132,47 @@ export const sendScheduledEmailsAndSMS = withReporting(
   "sendScheduledEmailsAndSMS"
 );
 
+/**
+ * Confirmação de uma série interna da agenda. Devolve verdadeiro só quando o servidor de e-mail aceitou o aviso
+ * de todos os participantes; o aviso ao responsável e o SMS não mudam o resultado.
+ */
+export const sendSeriesConfirmation = async (
+  calEvent: CalendarEvent,
+  eventNameObject?: EventNameObjectType,
+  eventTypeMetadata?: EventTypeMetadata
+) => {
+  const formattedCalEvent = formatCalEvent(calEvent);
+  if (!eventTypeDisableHostEmail(eventTypeMetadata) && !eventTypeMetadata?.disableStandardEmails?.confirmation?.host) {
+    await sendEmail(() => new OrganizerScheduledEmail({ calEvent: formattedCalEvent })).catch(() => undefined);
+    for (const teamMember of formattedCalEvent.team?.members ?? []) {
+      await sendEmail(
+        () => new OrganizerScheduledEmail({ calEvent: formattedCalEvent, teamMember })
+      ).catch(() => undefined);
+    }
+  }
+  if (
+    eventTypeMetadata?.disableStandardEmails?.confirmation?.attendee ||
+    shouldSkipAttendeeEmailWithSettings(eventTypeMetadata, null, EmailType.CONFIRMATION)
+  ) {
+    return false;
+  }
+  const emails = formattedCalEvent.attendees.map(
+    (attendee) =>
+      new AttendeeScheduledEmail(
+        {
+          ...formattedCalEvent,
+          ...(eventNameObject && {
+            title: getEventName({ ...eventNameObject, t: attendee.language.translate }),
+          }),
+        },
+        attendee
+      )
+  );
+  await Promise.all(emails.map((email) => sendEmail(() => email).catch(() => undefined)));
+  await new EventSuccessfullyScheduledSMS(calEvent).sendSMSToAttendees().catch(() => undefined);
+  return emails.length > 0 && emails.every((email) => email.delivered);
+};
+
 // for rescheduled round robin booking that assigned new members
 // or for reassignment of a managed event
 export const sendReassignedScheduledEmailsAndSMS = async ({

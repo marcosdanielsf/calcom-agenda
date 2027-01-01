@@ -158,15 +158,25 @@ export async function createByOwnerHandler({
       if (!acquired) {
         throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_recurrence_unverified" });
       }
+      // Releitura não prova que o aviso saiu: quando ele era devido, a resposta diz que não.
+      const unconfirmedNotice = input.notifyAttendee !== false ? { notified: false } : {};
       const existing = await readSeries();
-      if (existing.count || reconcileOnly) return existing;
+      if (existing.count) return { ...existing, ...unconfirmedNotice };
+      if (reconcileOnly) return existing;
       const typeRecurrence = parseRecurringEvent(eventType.recurringEvent);
       const seriesTimeZone = host?.timeZone ?? eventType.owner?.timeZone;
       const maxCount = typeRecurrence?.count ?? (frequency ? 30 : 0);
-      const recurrence =
+      let recurrence =
         frequency && seriesTimeZone
           ? gridSeriesRule(frequency, input.start, seriesTimeZone, count)
           : typeRecurrence;
+      // Tipo com intervalo próprio (quinzenal) não pode virar semanal: só aceita a mesma frequência, no mesmo passo.
+      if (frequency && recurrence && typeRecurrence && typeRecurrence.interval > 1) {
+        recurrence =
+          frequency !== "weekdays" && recurrence.freq === typeRecurrence.freq
+            ? { ...recurrence, interval: typeRecurrence.interval }
+            : null;
+      }
       if (
         (!expectedOrganizer && eventType.schedulingType) ||
         clinicalOwnerId ||
@@ -219,7 +229,7 @@ export async function createByOwnerHandler({
         notified = !!last && "seriesNotified" in last && last.seriesNotified === true;
       } catch (cause) {
         const recovered = await readSeries();
-        if (recovered.count) return recovered;
+        if (recovered.count) return { ...recovered, ...unconfirmedNotice };
         if (cause instanceof HttpError) {
           const conflicts = cause.data?.conflicts;
           if (Array.isArray(conflicts)) {

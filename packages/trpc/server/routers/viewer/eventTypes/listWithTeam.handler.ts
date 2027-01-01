@@ -48,17 +48,35 @@ export async function gridRoundRobinsFor(userId: number, eventTypeId?: number) {
   }));
 }
 
+function allowsGridSeries(row: { metadata: Prisma.JsonValue; price: number; seatsPerTimeSlot: number | null }) {
+  const metadata = (row.metadata ?? {}) as {
+    nexusServiceId?: unknown;
+    requiresBookingPayment?: unknown;
+    apps?: Record<string, { enabled?: boolean; price?: number } | null>;
+  };
+  const paidApp = Object.values(metadata.apps ?? {}).some((app) => !!app?.enabled && Number(app.price) > 0);
+  return (
+    !row.seatsPerTimeSlot &&
+    !(row.price > 0) &&
+    !paidApp &&
+    !metadata.nexusServiceId &&
+    !metadata.requiresBookingPayment
+  );
+}
+
 export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
   const userId = ctx.user.id;
   const query = Prisma.sql`SELECT "public"."EventType"."id", "public"."EventType"."teamId", "public"."EventType"."title", "public"."EventType"."slug", "public"."EventType"."length", "public"."EventType"."recurringEvent", "j1"."name" as "teamName", "u"."username" as "username",
-      COALESCE("public"."EventType"."metadata"->>'nexusBookingPaused' = 'true', false) AS "bookingPaused"
+      COALESCE("public"."EventType"."metadata"->>'nexusBookingPaused' = 'true', false) AS "bookingPaused",
+      "public"."EventType"."metadata", "public"."EventType"."price", "public"."EventType"."seatsPerTimeSlot", "public"."EventType"."locations"->0->>'type' AS "firstLocation"
     FROM "public"."EventType"
     LEFT JOIN "public"."Team" AS "j1" ON ("j1"."id") = ("public"."EventType"."teamId")
     LEFT JOIN "public"."users" AS "u" ON ("u"."id") = ("public"."EventType"."userId")
     WHERE "public"."EventType"."userId" = ${userId}
     UNION
     SELECT "public"."EventType"."id", "public"."EventType"."teamId", "public"."EventType"."title", "public"."EventType"."slug", "public"."EventType"."length", "public"."EventType"."recurringEvent", "j1"."name" as "teamName", "u"."username" as "username",
-      COALESCE("public"."EventType"."metadata"->>'nexusBookingPaused' = 'true', false) AS "bookingPaused"
+      COALESCE("public"."EventType"."metadata"->>'nexusBookingPaused' = 'true', false) AS "bookingPaused",
+      "public"."EventType"."metadata", "public"."EventType"."price", "public"."EventType"."seatsPerTimeSlot", "public"."EventType"."locations"->0->>'type' AS "firstLocation"
     FROM "public"."EventType"
     INNER JOIN "public"."Team" AS "j1" ON ("j1"."id") = ("public"."EventType"."teamId")
     INNER JOIN "public"."Membership" AS "t2" ON "t2"."teamId" = "j1"."id"
@@ -75,6 +93,10 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
         length: number;
         recurringEvent: Prisma.JsonValue;
         bookingPaused: boolean;
+        metadata: Prisma.JsonValue;
+        price: number;
+        seatsPerTimeSlot: number | null;
+        firstLocation: string | null;
         teamName: string | null;
         username: string | null;
       }[]
@@ -94,6 +116,9 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
     bookingPaused: row.bookingPaused,
     recurringEvent: gridCollectiveIds.has(row.id) ? null : parseRecurringEvent(row.recurringEvent),
     gridCollective: gridCollectiveIds.has(row.id),
+    // Mesmas recusas do servidor para série: vagas, pagamento e serviço clínico.
+    seriesAllowed: allowsGridSeries(row),
+    firstLocation: row.firstLocation,
     username: row.teamId ? null : row.username,
     gridHosts: (gridHostsByCalendar.get(row.id) ?? [])
       .map(({ id, name, username, timeZone }) => ({ id, label: name || username || "", timeZone }))

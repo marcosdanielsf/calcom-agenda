@@ -51,6 +51,8 @@ type ServiceOption = {
   length: number;
   recurringEvent: RecurringEvent | null;
   collective: boolean;
+  seriesAllowed: boolean;
+  firstLocation: string | null;
   hosts: HostOption[];
 };
 
@@ -94,6 +96,8 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
           length: eventType.length,
           recurringEvent: eventType.recurringEvent,
           collective: !!eventType.gridCollective,
+          seriesAllowed: eventType.seriesAllowed,
+          firstLocation: eventType.firstLocation,
           hosts: eventType.gridHosts.map(({ id, label, timeZone }) => ({ value: id, label, timeZone })),
         })),
     [eventTypesQuery.data, t]
@@ -123,7 +127,7 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
   const host = hosts.find((option) => option.value === hostId) ?? (hosts.length === 1 ? hosts[0] : null);
   // Teto da série: o do tipo de agendamento, se houver; senão 30.
   const maxOccurrences = Math.min(30, service?.recurringEvent?.count || 30);
-  const canRepeat = !!service && !service.collective && maxOccurrences >= 2;
+  const canRepeat = !!service && !service.collective && service.seriesAllowed && maxOccurrences >= 2;
   // A duração é a do serviço: o motor recusa qualquer outra (validateEventLength).
   const duration = service?.length ?? 30;
   const bookingWindow = buildBookingWindow({ date, time, durationMinutes: duration, timeZone: timezone });
@@ -148,20 +152,30 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
       yearly: t("agenda_repeat_yearly", { date: format({ day: "numeric", month: "long" }) }),
       weekdays: t("agenda_repeat_weekdays"),
     };
-    // "Todos os dias úteis" só vale quando a primeira data já é dia útil.
+    // "Todos os dias úteis" só vale com a primeira data em dia útil; se já estava escolhido, fica e a tela avisa.
     const weekend = local.day() === 0 || local.day() === 6;
+    // Tipo com intervalo próprio (quinzenal) só repete na mesma frequência e no mesmo passo.
+    const interval = service?.recurringEvent?.interval ?? 1;
+    const typeFreq = service?.recurringEvent?.freq;
+    const freqOf: Partial<Record<GridSeriesFrequency, number>> = { yearly: 0, monthly: 1, weekly: 2, daily: 3 };
     return [
       none,
-      ...GRID_SERIES_FREQUENCIES.filter((value) => value !== "weekdays" || !weekend).map((value) => ({
+      ...GRID_SERIES_FREQUENCIES.filter(
+        (value) =>
+          (interval <= 1 || freqOf[value] === Number(typeFreq)) &&
+          (value !== "weekdays" || !weekend || frequency === "weekdays")
+      ).map((value) => ({
         value,
-        label: labels[value],
+        label: interval > 1 ? `${labels[value]} (${t("agenda_repeat_interval", { interval })})` : labels[value],
       })),
     ];
-  }, [bookingWindow, seriesTimeZone, i18n.language, t]);
+  }, [bookingWindow, seriesTimeZone, i18n.language, t, service, frequency]);
   const repeatOption =
     (canRepeat && repeatOptions.find((option) => option.value === frequency)) || repeatOptions[0];
   const repeatFrequency = repeatOption.value === "none" ? null : repeatOption.value;
   const repeats = repeatFrequency !== null;
+  const firstDay = bookingWindow ? dayjs(bookingWindow.start).tz(seriesTimeZone).day() : null;
+  const weekdaysOnWeekend = repeatFrequency === "weekdays" && (firstDay === 0 || firstDay === 6);
 
   const summary = useMemo(() => {
     if (!bookingWindow) return null;
@@ -249,6 +263,10 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
     const phoneNumber = normalizeBrazilPhone(phone);
     if (phoneNumber && !E164_PHONE.test(phoneNumber)) {
       setError(t("agenda_new_booking_phone_invalid"));
+      return;
+    }
+    if (weekdaysOnWeekend) {
+      setError(t("agenda_repeat_weekdays_weekend"));
       return;
     }
     setError(null);
@@ -413,7 +431,16 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
             data-testid="new-booking-notes"
             onChange={(event) => setNotes(event.target.value)}
           />
+          {weekdaysOnWeekend && <Alert severity="warning" message={t("agenda_repeat_weekdays_weekend")} />}
           {repeats && <p className="text-subtle text-sm">{t("agenda_new_booking_series_internal")}</p>}
+          {repeats && service?.firstLocation?.startsWith("integrations:") && (
+            <Alert severity="warning" message={t("agenda_series_notice_video")} />
+          )}
+          {repeats && notifyAttendee && service && !service.firstLocation?.startsWith("integrations:") && (
+            <p className="text-subtle text-sm">
+              {t(service.firstLocation ? "agenda_series_notice_email" : "agenda_series_notice_maybe")}
+            </p>
+          )}
           <Switch
             label={t("agenda_new_booking_notify")}
             data-testid="new-booking-notify"
@@ -450,7 +477,7 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
                 type="submit"
                 color="primary"
                 loading={mutation.isPending}
-                disabled={!service || !bookingWindow || (hosts.length > 0 && !host)}
+                disabled={!service || !bookingWindow || weekdaysOnWeekend || (hosts.length > 0 && !host)}
                 data-testid="new-booking-submit">
                 {t("agenda_new_booking_save")}
               </Button>

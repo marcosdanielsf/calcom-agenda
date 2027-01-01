@@ -2026,36 +2026,35 @@ async function handler(
             timeZone,
           });
           const list = dates.map(({ start }) => format.format(new Date(start))).join("; ");
+          const t = evt.attendees[0].language.translate;
           const seriesNotes = [
-            `${evt.attendees[0].language.translate("agenda_series_dates")}: ${list}`,
-            additionalNotes,
+            `${t("agenda_series_dates")}: ${list}`,
+            t("agenda_series_email_links"),
+            evt.hideCalendarNotes ? null : additionalNotes,
           ]
             .filter(Boolean)
             .join("\n\n");
-          // O convite anexo calcula em UTC: regra por dia da semana só entra se o dia for o mesmo lá.
-          const first = dayjs(dates[0].start);
-          const safeRule = !seriesRecurrence?.byweekday || first.tz(timeZone).day() === first.utc().day();
           try {
-            await emailsAndSmsHandler.send({
-              action: BookingActionMap.confirmed,
-              data: {
-                eventType: { metadata: eventType.metadata, schedulingType: eventType.schedulingType },
-                eventNameObject,
-                evt: {
-                  ...evt,
-                  uid: firstUid,
-                  iCalUID: undefined,
-                  startTime: dayjs(dates[0].start).utc().format(),
-                  endTime: dayjs(dates[0].end).utc().format(),
-                  recurringEvent: safeRule ? evt.recurringEvent : undefined,
-                  additionalNotes: seriesNotes,
-                },
-                additionalInformation: {},
+            const { sendSeriesConfirmation } = await import("@calcom/emails/email-manager");
+            // Sem regra de repetição no convite: cada reserva tem o próprio iCalUID, e o convite cobre só a
+            // primeira data, com o mesmo UID dela, para o cancelamento casar. As datas seguem no texto.
+            seriesNotified = await sendSeriesConfirmation(
+              {
+                ...evt,
+                uid: firstUid,
+                iCalUID: getICalUID({ uid: firstUid }),
+                startTime: dayjs(dates[0].start).utc().format(),
+                endTime: dayjs(dates[0].end).utc().format(),
+                recurringEvent: undefined,
+                cancelAllRemaining: true,
+                disableRescheduling: true,
+                hideCalendarNotes: false,
                 additionalNotes: seriesNotes,
                 customInputs,
               },
-            });
-            seriesNotified = true;
+              customTitle ? undefined : eventNameObject,
+              eventType.metadata
+            );
           } catch (error) {
             tracingLogger.error("Series notification failed", safeStringify({ error: String(error) }));
           }

@@ -351,6 +351,7 @@ export const getCancelLink = (
     type: string;
     organizer: Person;
     recurringEvent?: RecurringEvent | null;
+    cancelAllRemaining?: boolean;
     bookerUrl?: string | null;
     uid?: string | null;
     attendeeSeatId?: string;
@@ -371,7 +372,7 @@ export const getCancelLink = (
     uid: Uid,
     cancelledBy: attendee?.email,
     seatReferenceUid: seatReferenceUid || undefined,
-    isRecurring: !!calEvent.recurringEvent,
+    isRecurring: !!calEvent.recurringEvent || !!calEvent.cancelAllRemaining,
   });
 };
 

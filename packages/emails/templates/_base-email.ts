@@ -13,6 +13,8 @@ import { sanitizeDisplayName } from "../lib/sanitizeDisplayName";
 
 export default class BaseEmail {
   name = "";
+  /** Só vira verdadeiro quando o servidor de e-mail aceita a mensagem: `sendEmail` engole a falha. */
+  delivered = false;
 
   protected getTimezone() {
     return "";
@@ -45,6 +47,7 @@ export default class BaseEmail {
       console.log(
         "Skipped Sending Email as process.env.NEXT_PUBLIC_UNIT_TESTS is set. Emails are available in globalThis.testEmails"
       );
+      this.delivered = true;
       return new Promise((r) => r("Skipped sendEmail for Unit Tests"));
     }
 
@@ -81,6 +84,7 @@ export default class BaseEmail {
             this.printNodeMailerError(err);
             reject(err);
           } else {
+            this.delivered = true;
             resolve(info);
           }
         }

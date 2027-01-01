@@ -210,6 +210,8 @@ export interface CalendarEvent {
   hideOrganizerEmail?: boolean;
   disableCancelling?: boolean;
   disableRescheduling?: boolean;
+  /** Série interna sem regra de repetição no convite: o link de cancelar ainda pede todas as restantes. */
+  cancelAllRemaining?: boolean;
 
   // It has responses to all the fields(system + user)
   responses?: CalEventResponses | null;
