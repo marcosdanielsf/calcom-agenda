@@ -167,6 +167,8 @@ export class NexusAgendaIaError extends Error {
       | "recurrence_invalid_time"
       | "series_in_progress"
       | "series_unverified"
+      | "series_request_mismatch"
+      | "series_rolled_back"
       | "failed",
     public readonly status: number,
     /** Campos extras da resposta de erro (datas em conflito de uma série). */
@@ -452,7 +454,9 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
     }
     case "book": {
       await newPersonalBookingAllowed(input.eventTypeId);
-      if (Date.parse(input.start) <= now.getTime()) throw new NexusAgendaIaError("slot_unavailable", 409);
+      // Série confere o horário passado depois de reler pelo requestId, para a retentativa achar o que já gravou.
+      if (!input.recurrence && Date.parse(input.start) <= now.getTime())
+        throw new NexusAgendaIaError("slot_unavailable", 409);
       const duration = await deps.eventTypeDuration(input.eventTypeId);
       if (!duration) throw new NexusAgendaIaError("not_found", 404);
       const startMs = Date.parse(input.start);

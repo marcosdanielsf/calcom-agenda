@@ -256,6 +256,7 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
         return;
       }
       seriesRequestId.current = null;
+      setSeriesRecovery(null);
       setError(describeMutationError(mutationError.message, t));
     },
   });
@@ -376,6 +377,9 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
           <p className="text-subtle text-sm" data-testid="new-booking-duration">
             {t("duration")}: {duration} {t("minutes").toLowerCase()}
           </p>
+          {repeatEnabled && service && !service.collective && !service.seriesAllowed && (
+            <p className="text-subtle text-sm">{t("agenda_repeat_blocked_type")}</p>
+          )}
           {canRepeat && (
             <div>
               <Label htmlFor="new-booking-repeat">{t("agenda_repeat")}</Label>

@@ -1,5 +1,5 @@
 import { gridServiceCollectivesFor } from "@calcom/features/bookings/lib/nexusServiceCollective";
-import { isGridSeriesRepeatEnabled } from "@calcom/lib/gridSeriesFlag";
+import { allowsGridSeries, isGridSeriesRepeatEnabled } from "@calcom/lib/gridSeriesFlag";
 import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import db from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
@@ -49,27 +49,12 @@ export async function gridRoundRobinsFor(userId: number, eventTypeId?: number) {
   }));
 }
 
-function allowsGridSeries(row: { metadata: Prisma.JsonValue; price: number; seatsPerTimeSlot: number | null }) {
-  const metadata = (row.metadata ?? {}) as {
-    nexusServiceId?: unknown;
-    requiresBookingPayment?: unknown;
-    apps?: Record<string, { enabled?: boolean; price?: number } | null>;
-  };
-  const paidApp = Object.values(metadata.apps ?? {}).some((app) => !!app?.enabled && Number(app.price) > 0);
-  return (
-    !row.seatsPerTimeSlot &&
-    !(row.price > 0) &&
-    !paidApp &&
-    !metadata.nexusServiceId &&
-    !metadata.requiresBookingPayment
-  );
-}
-
 export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
   const userId = ctx.user.id;
   const query = Prisma.sql`SELECT "public"."EventType"."id", "public"."EventType"."teamId", "public"."EventType"."title", "public"."EventType"."slug", "public"."EventType"."length", "public"."EventType"."recurringEvent", "j1"."name" as "teamName", "u"."username" as "username",
       COALESCE("public"."EventType"."metadata"->>'nexusBookingPaused' = 'true', false) AS "bookingPaused",
-      "public"."EventType"."metadata", "public"."EventType"."price", "public"."EventType"."seatsPerTimeSlot", "public"."EventType"."locations"->0->>'type' AS "firstLocation"
+      "public"."EventType"."metadata", "public"."EventType"."price", "public"."EventType"."seatsPerTimeSlot", "public"."EventType"."locations"->0->>'type' AS "firstLocation",
+      "public"."EventType"."bookingLimits", "public"."EventType"."durationLimits", "public"."EventType"."maxActiveBookingsPerBooker", "public"."EventType"."requiresConfirmation", "public"."EventType"."requiresConfirmationForFreeEmail", "j1"."bookingLimits" AS "teamBookingLimits"
     FROM "public"."EventType"
     LEFT JOIN "public"."Team" AS "j1" ON ("j1"."id") = ("public"."EventType"."teamId")
     LEFT JOIN "public"."users" AS "u" ON ("u"."id") = ("public"."EventType"."userId")
@@ -77,7 +62,8 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
     UNION
     SELECT "public"."EventType"."id", "public"."EventType"."teamId", "public"."EventType"."title", "public"."EventType"."slug", "public"."EventType"."length", "public"."EventType"."recurringEvent", "j1"."name" as "teamName", "u"."username" as "username",
       COALESCE("public"."EventType"."metadata"->>'nexusBookingPaused' = 'true', false) AS "bookingPaused",
-      "public"."EventType"."metadata", "public"."EventType"."price", "public"."EventType"."seatsPerTimeSlot", "public"."EventType"."locations"->0->>'type' AS "firstLocation"
+      "public"."EventType"."metadata", "public"."EventType"."price", "public"."EventType"."seatsPerTimeSlot", "public"."EventType"."locations"->0->>'type' AS "firstLocation",
+      "public"."EventType"."bookingLimits", "public"."EventType"."durationLimits", "public"."EventType"."maxActiveBookingsPerBooker", "public"."EventType"."requiresConfirmation", "public"."EventType"."requiresConfirmationForFreeEmail", "j1"."bookingLimits" AS "teamBookingLimits"
     FROM "public"."EventType"
     INNER JOIN "public"."Team" AS "j1" ON ("j1"."id") = ("public"."EventType"."teamId")
     INNER JOIN "public"."Membership" AS "t2" ON "t2"."teamId" = "j1"."id"
@@ -98,6 +84,12 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
         price: number;
         seatsPerTimeSlot: number | null;
         firstLocation: string | null;
+        bookingLimits: Prisma.JsonValue;
+        durationLimits: Prisma.JsonValue;
+        teamBookingLimits: Prisma.JsonValue;
+        maxActiveBookingsPerBooker: number | null;
+        requiresConfirmation: boolean;
+        requiresConfirmationForFreeEmail: boolean;
         teamName: string | null;
         username: string | null;
       }[]
@@ -117,7 +109,7 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
     bookingPaused: row.bookingPaused,
     recurringEvent: gridCollectiveIds.has(row.id) ? null : parseRecurringEvent(row.recurringEvent),
     gridCollective: gridCollectiveIds.has(row.id),
-    // Mesmas recusas do servidor para série: vagas, pagamento e serviço clínico.
+    // Mesma regra que o servidor aplica ao criar a série.
     seriesAllowed: allowsGridSeries(row),
     repeatEnabled: isGridSeriesRepeatEnabled(),
     firstLocation: row.firstLocation,

@@ -513,12 +513,14 @@ async function handler(
     expectedOrganizer,
     seriesRecurrence,
     seriesNotify = false,
+    agentSeries = false,
     allowCustomLength = false,
     customTitle,
     forceUnconfirmed = false,
     traceContext: passedTraceContext,
   } = input;
-  const isInternalSeries = (isOwnerBooking || !!expectedOrganizer) && !!rawBookingData.recurringEventId;
+  const isInternalSeries =
+    (isOwnerBooking || agentSeries || !!expectedOrganizer) && !!rawBookingData.recurringEventId;
   let bookingEmailsAndSmsTaskerAction: BookingActionType = BookingActionMap.requested;
 
   const traceContext = passedTraceContext
@@ -1064,7 +1066,7 @@ async function handler(
       ) {
         const start = input.bookingData.allRecurringDates[i].start;
         const end = input.bookingData.allRecurringDates[i].end;
-        if (seriesOrganizer && i > 0) {
+        if ((seriesOrganizer || agentSeries) && i > 0) {
           await validateBookingTimeIsNotOutOfBounds(
             start,
             reqBody.timeZone,

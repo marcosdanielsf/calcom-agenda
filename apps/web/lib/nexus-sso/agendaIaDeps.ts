@@ -295,6 +295,7 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
         result = await createByOwnerHandler({
           ctx: { user: { id: input.ownerId, locale: "pt-BR" } },
           customTitle: input.title,
+          fromAgent: true,
           input: {
             eventTypeId: input.eventTypeId,
             start: input.start,
@@ -321,6 +322,10 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
           throw code === "CONFLICT"
             ? new NexusAgendaIaError("series_in_progress", 409)
             : new NexusAgendaIaError("series_unverified", 502);
+        if (message === "agenda_new_booking_recurrence_mismatch")
+          throw new NexusAgendaIaError("series_request_mismatch", 409);
+        if (message === "agenda_new_booking_recurrence_rolled_back")
+          throw new NexusAgendaIaError("series_rolled_back", 409);
         if (message === "agenda_new_booking_recurrence_unavailable")
           throw new NexusAgendaIaError("recurrence_unavailable", 409);
         if (message === "agenda_new_booking_recurrence_invalid_time")
