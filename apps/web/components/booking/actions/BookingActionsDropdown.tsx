@@ -267,7 +267,18 @@ export function BookingActionsDropdown({
   const [description, setDescription] = useState("");
   const originalDescription = ownerDescription(booking.metadata) ?? "";
   const [reason, setReason] = useState("");
+  // Shown inside the dialog: a toast alone went unnoticed when a change did not finish.
+  const [changeError, setChangeError] = useState<string | null>(null);
+  const closeChange = async () => {
+    setOperation(null);
+    // Refresh only after reading: a refetch can move the row and unmount this dialog.
+    if (changeError) {
+      setChangeError(null);
+      await utils.viewer.bookings.invalidate();
+    }
+  };
   const openChange = (action: "edit" | "remove") => {
+    setChangeError(null);
     setOperation(action);
     setScope("one");
     setTitle(booking.title);
@@ -275,20 +286,24 @@ export function BookingActionsDropdown({
     setReason("");
   };
   const change = trpc.viewer.bookings.changeByOwner.useMutation({
-    onSuccess: async ({ uncertain, completed, total }) => {
-      setOperation(null);
+    onSuccess: async ({ uncertain, completed, total, cancelledOnly }) => {
       if (uncertain) {
-        showToast(t("agenda_change_uncertain", { completed, total }), "error");
-      } else {
-        showToast(t("agenda_change_complete", { completed }), "success");
+        const message = cancelledOnly
+          ? t("agenda_change_cancelled_only")
+          : t("agenda_change_uncertain", { completed, total });
+        setChangeError(message);
+        showToast(message, "error");
+        return;
       }
+      setOperation(null);
+      showToast(t("agenda_change_complete", { completed }), "success");
       onOwnerChange?.();
       await utils.viewer.bookings.invalidate();
     },
-    onError: async () => {
-      setOperation(null);
-      showToast(t("agenda_change_failed"), "error");
-      await utils.viewer.bookings.invalidate();
+    onError: () => {
+      const message = t("agenda_change_failed");
+      setChangeError(message);
+      showToast(message, "error");
     },
   });
 
@@ -482,14 +497,14 @@ export function BookingActionsDropdown({
   const dialogs = (
     <>
       {operation && (
-        <Dialog open onOpenChange={(open) => !open && !change.isPending && setOperation(null)}>
+        <Dialog open onOpenChange={(open) => !open && !change.isPending && closeChange()}>
           <DialogContent title={t(operation === "edit" ? "edit_booking" : "agenda_remove")} enableOverflow>
             <form
               className="space-y-4"
               onSubmit={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                if (change.isPending) return;
+                if (change.isPending || changeError) return;
                 const selection = {
                   uid: booking.uid,
                   scope,
@@ -596,12 +611,17 @@ export function BookingActionsDropdown({
                   )}
                 </>
               )}
+              {changeError && (
+                <p role="alert" className="text-error" data-testid="agenda-change-error">
+                  {changeError}
+                </p>
+              )}
               <DialogFooter noSticky>
                 <Button
                   type="button"
                   color="secondary"
                   disabled={change.isPending}
-                  onClick={() => setOperation(null)}>
+                  onClick={closeChange}>
                   {t("cancel")}
                 </Button>
                 <Button
@@ -609,8 +629,9 @@ export function BookingActionsDropdown({
                   color={operation === "remove" ? "destructive" : "primary"}
                   loading={change.isPending}
                   disabled={
-                    operation === "edit" &&
-                    (!title.trim() || (title === booking.title && description === originalDescription))
+                    !!changeError ||
+                    (operation === "edit" &&
+                      (!title.trim() || (title === booking.title && description === originalDescription)))
                   }>
                   {t(
                     operation === "edit"

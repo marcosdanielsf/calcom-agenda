@@ -3180,6 +3180,7 @@
   "choose_event_type_in_agent_setup": "Please choose an event type in the agent setup.",
   "agenda_mark_attended": "Mark as showed",
   "agenda_unmark_attended": "Unmark as showed",
+  "agenda_change_cancelled_only": "The booking was cancelled, but the connected calendar or the notice could not be confirmed. Check the calendar, then use Delete again to remove it from the list.",
   "mark_as_no_show": "Mark as no-show",
   "unmark_as_no_show": "Unmark no-show",
   "account_unlinked_success": "Account unlinked successfully",

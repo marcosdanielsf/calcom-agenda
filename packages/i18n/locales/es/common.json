@@ -3161,6 +3161,7 @@
   "agenda_booking_attended": "Asistió",
   "agenda_remove": "Eliminar",
   "agenda_cancel_remove": "Cancelar y eliminar",
+  "agenda_change_cancelled_only": "El compromiso fue cancelado, pero no se pudo confirmar el calendario conectado o el aviso. Revisa el calendario y usa Eliminar otra vez para quitarlo de la lista.",
   "mark_as_no_show": "Marcar como no presentado",
   "unmark_as_no_show": "Desmarcar como no presentado",
   "account_unlinked_success": "Cuenta desvinculada con éxito",
