@@ -48,6 +48,7 @@ import type {
 import { getAllCredentialsIncludeServiceAccountKey } from "./getAllCredentialsForUsersOnEvent/getAllCredentials";
 import { seatSafeLocation } from "./get-booking";
 import { getBookingToDelete } from "./getBookingToDelete";
+import { findFirstSeriesOccurrence, findNextSeriesOccurrence, isNoticeSeries } from "./nexusNoticeSeries";
 import cancelAttendeeSeat from "./handleSeats/cancel/cancelAttendeeSeat";
 import type { IBookingCancelService } from "./interfaces/IBookingCancelService";
 import { isPrismaError } from "@calcom/lib/server/getServerErrorFromUnknown";
@@ -123,6 +124,18 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
     }
     throw error;
   }
+  // O link do aviso aponta para a 1ª data. Se ela já passou ou foi cancelada sozinha, o pedido de cancelar
+  // todas as restantes segue pela próxima data da série.
+  if (
+    allRemainingBookings &&
+    !seatReferenceUid &&
+    isNoticeSeries(bookingToDelete) &&
+    (bookingToDelete.status === BookingStatus.CANCELLED || new Date() > new Date(bookingToDelete.endTime))
+  ) {
+    const next = await findNextSeriesOccurrence(bookingToDelete.recurringEventId as string);
+    if (next) bookingToDelete = await getBookingToDelete(next.id, next.uid);
+  }
+
   const {
     userId,
     platformBookingUrl,
@@ -336,6 +349,12 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
       message: "Attendee successfully removed.",
       isPlatformManagedUserBooking: bookingToDelete.user.isPlatformManaged,
     } satisfies HandleCancelBookingResponse;
+
+  // O cancelamento leva o UID do único convite que o contato recebeu (o da 1ª data).
+  if (allRemainingBookings && isNoticeSeries(bookingToDelete)) {
+    const first = await findFirstSeriesOccurrence(bookingToDelete.recurringEventId as string);
+    if (first?.iCalUID) evt.iCalUID = first.iCalUID;
+  }
 
   let unconfirmed = false;
   const notifyCancellation = () => Promise.all(webhooks.map((webhook) =>

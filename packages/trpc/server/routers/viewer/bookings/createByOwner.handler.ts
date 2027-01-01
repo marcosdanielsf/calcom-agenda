@@ -7,6 +7,7 @@ import {
   gridServiceCollectivesFor,
   validateNexusServiceCollective,
 } from "@calcom/features/bookings/lib/nexusServiceCollective";
+import { NOTICE_SERIES_MARK } from "@calcom/features/bookings/lib/nexusNoticeSeries";
 import {
   clinicalMappedIndividualOwner,
   hasProfessionalBookingConflict,
@@ -262,6 +263,9 @@ export async function createByOwnerHandler({
             ...date,
             recurringEventId,
             recurringCount: dates.length,
+            ...(frequency
+              ? { metadata: { ...bookingData.metadata, nexusSeries: NOTICE_SERIES_MARK } }
+              : {}),
           })),
           bookingMeta: {
             userId: ctx.user.id,
