@@ -1,4 +1,6 @@
 {
+  "agenda_others_column": "Otros",
+  "agenda_block_hidden": "Tiempo bloqueado guardado. El filtro actual lo oculta.",
   "agenda_repeat": "Repetir",
   "agenda_repeat_none": "No se repite",
   "agenda_repeat_daily": "Diariamente",
