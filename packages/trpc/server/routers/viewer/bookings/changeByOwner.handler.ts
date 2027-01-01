@@ -207,14 +207,15 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
         }
         completed++;
       } catch (error) {
+        const failure = error as { name?: string; code?: string; statusCode?: number; message?: string } | null;
         logger.error(
-          `changeByOwner ${input.action} stopped at booking ${row.uid}: ${
-            error instanceof Error ? error.message : String(error)
-          }`
+          `changeByOwner ${input.action} stopped at booking ${row.uid}: ${failure?.name ?? "Error"} ${
+            failure?.statusCode ?? failure?.code ?? ""
+          } ${String(failure?.message ?? error).slice(0, 200)}`
         );
         // 502 is handleCancelBooking saying it cancelled but could not confirm the calendar or the notice.
         const cancelledOnly =
-          input.action === "remove" && (error as { statusCode?: number } | null)?.statusCode === 502;
+          input.action === "remove" && failure?.statusCode === 502;
         return { completed, total: targets.length, uncertain: true, cancelledOnly };
       }
     }

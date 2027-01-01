@@ -274,6 +274,8 @@ export function BookingActionsDropdown({
     // Refresh only after reading: a refetch can move the row and unmount this dialog.
     if (changeError) {
       setChangeError(null);
+      // The open panel holds the old version; closing it makes a retry start from fresh data.
+      onOwnerChange?.();
       await utils.viewer.bookings.invalidate();
     }
   };
