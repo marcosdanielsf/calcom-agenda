@@ -1,4 +1,5 @@
 import { gridServiceCollectivesFor } from "@calcom/features/bookings/lib/nexusServiceCollective";
+import { isGridSeriesRepeatEnabled } from "@calcom/lib/gridSeriesFlag";
 import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import db from "@calcom/prisma";
 import { Prisma } from "@calcom/prisma/client";
@@ -118,6 +119,7 @@ export const listWithTeamHandler = async ({ ctx }: ListWithTeamOptions) => {
     gridCollective: gridCollectiveIds.has(row.id),
     // Mesmas recusas do servidor para série: vagas, pagamento e serviço clínico.
     seriesAllowed: allowsGridSeries(row),
+    repeatEnabled: isGridSeriesRepeatEnabled(),
     firstLocation: row.firstLocation,
     username: row.teamId ? null : row.username,
     gridHosts: (gridHostsByCalendar.get(row.id) ?? [])

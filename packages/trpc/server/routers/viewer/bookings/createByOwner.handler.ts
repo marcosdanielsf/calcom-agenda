@@ -15,6 +15,7 @@ import {
 import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowError";
 import { ErrorCode } from "@calcom/lib/errorCodes";
+import { isGridSeriesRepeatEnabled } from "@calcom/lib/gridSeriesFlag";
 import { HttpError } from "@calcom/lib/http-error";
 import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import { usesNexusBooking } from "@calcom/lib/nexus-booking/server";
@@ -65,6 +66,11 @@ export async function createByOwnerHandler({
     });
   }
   await checkRateLimitAndThrowError({ rateLimitingType: "core", identifier: `createByOwner:${ctx.user.id}` });
+  // Desligada, só existe a série pela configuração do tipo, sem aviso ao contato.
+  const repeatEnabled = isGridSeriesRepeatEnabled();
+  if (input.recurrence?.frequency && !repeatEnabled) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "agenda_new_booking_recurrence_unavailable" });
+  }
 
   const eventType = await prisma.eventType.findUnique({
     where: { id: input.eventTypeId },
@@ -159,7 +165,7 @@ export async function createByOwnerHandler({
         throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_recurrence_unverified" });
       }
       // Releitura não prova que o aviso saiu: quando ele era devido, a resposta diz que não.
-      const unconfirmedNotice = input.notifyAttendee !== false ? { notified: false } : {};
+      const unconfirmedNotice = repeatEnabled && input.notifyAttendee !== false ? { notified: false } : {};
       const existing = await readSeries();
       if (existing.count) return { ...existing, ...unconfirmedNotice };
       if (reconcileOnly) return existing;
@@ -203,7 +209,7 @@ export async function createByOwnerHandler({
       const { getRecurringBookingService } = await import(
         "@calcom/features/bookings/di/RecurringBookingService.container"
       );
-      const notify = input.notifyAttendee !== false;
+      const notify = repeatEnabled && input.notifyAttendee !== false;
       let notified = false;
       try {
         const created = await getRecurringBookingService().createBooking({
@@ -232,7 +238,7 @@ export async function createByOwnerHandler({
         if (recovered.count) return { ...recovered, ...unconfirmedNotice };
         if (cause instanceof HttpError) {
           const conflicts = cause.data?.conflicts;
-          if (Array.isArray(conflicts)) {
+          if (repeatEnabled && Array.isArray(conflicts)) {
             return {
               uid: null,
               id: null,
