@@ -22,7 +22,16 @@ import { HorizontalLines } from "./horizontalLines";
 import { Spinner } from "./spinner/Spinner";
 import { VerticalLines } from "./verticalLines";
 
-type CalendarProps = CalendarComponentProps & { mobileSupported?: boolean; timeFormat?: TimeFormat };
+// Largura mínima de cada coluna por pessoa: em tela estreita a grade rola na horizontal.
+const RESOURCE_COLUMN_MIN_PX = 160;
+const HOURS_GUTTER_PX = 64;
+
+type CalendarProps = CalendarComponentProps & {
+  mobileSupported?: boolean;
+  timeFormat?: TimeFormat;
+  /** Colunas de um mesmo dia (startDate), uma por pessoa */
+  resources?: { id: number; name: string }[];
+};
 
 function CalendarInner(props: CalendarProps) {
   const container = useRef<HTMLDivElement | null>(null);
@@ -46,7 +55,9 @@ function CalendarInner(props: CalendarProps) {
   const updateCurrentTimeOnFocus = useCalendarStore((state) => state.updateCurrentTimeOnFocus ?? false);
   const highlightToday = useCalendarStore((state) => state.highlightToday ?? false);
 
-  const days = useMemo(() => {
+  const resources = props.resources;
+
+  const dateDays = useMemo(() => {
     if (!props.timeFormat) return getDaysBetweenDates(startDate, endDate);
     const first = dayjs(startDate).tz(timezone).format("YYYY-MM-DD");
     const last = dayjs(endDate).tz(timezone).format("YYYY-MM-DD");
@@ -60,9 +71,13 @@ function CalendarInner(props: CalendarProps) {
     }
     return result;
   }, [startDate, endDate, timezone, props.timeFormat]);
+  const days = useMemo(
+    () => (resources ? resources.map(() => dateDays[0]) : dateDays),
+    [resources, dateDays]
+  );
   // Com um dia só na tela a coluna inteira seria "hoje": o destaque só vale na semana.
   const todayIndex =
-    highlightToday && days.length > 1
+    highlightToday && !resources && days.length > 1
       ? days.findIndex((day) =>
           props.timeFormat
             ? day.format("YYYY-MM-DD") === dayjs().tz(timezone).format("YYYY-MM-DD")
@@ -98,7 +113,11 @@ function CalendarInner(props: CalendarProps) {
           ref={container}
           className="bg-default dark:bg-cal-muted relative isolate flex h-full flex-auto flex-col">
           <div
-            style={{ width: "165%" }}
+            style={
+              resources
+                ? { width: "100%", minWidth: HOURS_GUTTER_PX + resources.length * RESOURCE_COLUMN_MIN_PX }
+                : { width: "165%" }
+            }
             className="flex max-w-full flex-none flex-col sm:max-w-none md:max-w-full">
             <DateValues
               accountTimeZone={props.timeFormat ? timezone : undefined}
@@ -107,6 +126,7 @@ function CalendarInner(props: CalendarProps) {
               showBorder={showBorder}
               borderColor={borderColor}
               todayIndex={todayIndex}
+              resources={resources}
             />
             <div className="relative flex flex-auto">
               <CurrentTime
@@ -150,9 +170,13 @@ function CalendarInner(props: CalendarProps) {
                   {/*Loop over events per day  */}
                   {days.map((day, i) => {
                     return (
-                      <li key={day.toISOString()} className="relative" style={{ gridColumnStart: i + 1 }}>
+                      <li
+                        key={resources ? resources[i].id : day.toISOString()}
+                        className="relative"
+                        style={{ gridColumnStart: i + 1 }}>
                         <EventList
                           day={day}
+                          resourceId={resources?.[i].id}
                           timezone={props.timeFormat ? timezone : undefined}
                           timeFormat={props.timeFormat}
                         />

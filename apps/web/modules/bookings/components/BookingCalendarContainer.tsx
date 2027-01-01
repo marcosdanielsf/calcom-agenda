@@ -1,5 +1,6 @@
 "use client";
 
+import dayjs from "@calcom/dayjs";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { getTimeFormatStringFromUserTimeFormat } from "@calcom/lib/timeFormat";
 import { trpc } from "@calcom/trpc/react";
@@ -95,7 +96,7 @@ function BookingCalendarInner({
   const { range, setRange, anchor, setAnchor, window: rangeWindow, userWeekStart } = calendarRange;
   const [newBookingStart, setNewBookingStart] = useState<Date | null>(null);
   const [contact, setContact] = useState<BookingContact | undefined>();
-  const { kind, setKind, includesPersonal } = useBookingFilters();
+  const { kind, setKind, includesPersonal, userIds, eventTypeIds, teamIds } = useBookingFilters();
   const [editing, setEditing] = useState<{ owner: number; value: Date | Block } | null>(null);
   const blockQuery = usePersonalTimeBlocks(
     nexus ? user?.id : undefined,
@@ -155,13 +156,39 @@ function BookingCalendarInner({
     );
   }, [allowedFilterIds, t, permissions, status]);
 
-  const { membersTruncated } = useBookingFilterOptions({
+  const { members, membersTruncated } = useBookingFilterOptions({
     canReadOthersBookings: permissions.canReadOthersBookings,
   });
 
   const getFacetedUniqueValues = useFacetedUniqueValues({
     canReadOthersBookings: permissions.canReadOthersBookings,
   });
+
+  // Na visão de dia, com mais de uma pessoa, a grade ganha uma coluna por anfitrião.
+  const dayPeople = useMemo(() => {
+    if (!nexus || !user || range !== "day") return undefined;
+    const names = new Map<number, string | null>((members ?? []).map((member) => [member.id, member.name]));
+    names.set(user.id, user.name);
+    const ids = new Set<number>(userIds ?? []);
+    // Filtro por calendário ou grupo: as pessoas são os anfitriões dos compromissos do dia.
+    if (!ids.size && (eventTypeIds?.length || teamIds?.length)) {
+      for (const booking of bookings) {
+        if (!dayjs(booking.startTime).tz(timezone).isSame(visibleWindow.start, "day")) continue;
+        if (booking.user) {
+          ids.add(booking.user.id);
+          names.set(booking.user.id, booking.user.name);
+        }
+      }
+    }
+    if (ids.size < 2) return undefined;
+    return Array.from(ids, (id) => ({
+      id,
+      name:
+        names.get(id) ||
+        bookings.find((booking) => booking.user?.id === id)?.user?.name ||
+        t("agenda_member_unnamed"),
+    }));
+  }, [nexus, user, range, members, userIds, eventTypeIds, teamIds, bookings, timezone, visibleWindow, t]);
 
   const table = useReactTable<RowData>({
     data: rowData,
@@ -198,7 +225,7 @@ function BookingCalendarInner({
             setNewBookingStart(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }));
           }}
           createBlock={
-            blockQuery.data?.canCreate && personal
+            blockQuery.data?.canCreate
               ? () => openBlock(defaultBookingStart({ anchor, now: new Date(), timeZone: timezone }))
               : undefined
           }
@@ -303,6 +330,8 @@ function BookingCalendarInner({
               blocks={blocks}
               showPersonal={!nexus || personal}
               onBlockClick={openBlock}
+              people={dayPeople}
+              personalOwnerId={user?.id}
               rangeStart={visibleWindow.start}
               dayCount={range === "day" ? 1 : 7}
               onEmptyCellClick={

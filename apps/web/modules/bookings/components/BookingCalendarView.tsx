@@ -28,6 +28,10 @@ type BookingCalendarViewProps = {
   blocks?: Block[];
   onBlockClick?: (block: Block) => void;
   showPersonal?: boolean;
+  /** Visão de dia com várias pessoas: uma coluna para cada uma */
+  people?: { id: number; name: string }[];
+  /** Dono dos bloqueios e do Google Agenda, para cair na coluna certa */
+  personalOwnerId?: number;
   bookings: BookingOutput[];
   rangeStart: dayjs.Dayjs;
   dayCount: number;
@@ -42,6 +46,8 @@ export function BookingCalendarView({
   blocks = [],
   onBlockClick,
   showPersonal = true,
+  people,
+  personalOwnerId,
   bookings,
   rangeStart,
   dayCount,
@@ -119,6 +125,7 @@ export function BookingCalendarView({
             status: booking.status,
             ...(eventTypeColor && { color: eventTypeColor }),
             bookingUid: booking.uid,
+            resourceId: booking.user?.id,
           },
         };
       });
@@ -132,6 +139,7 @@ export function BookingCalendarView({
           options: {
             className: "bg-muted text-emphasis border-l-4 border-red-300",
             "data-test-id": "personal-time-block",
+            resourceId: personalOwnerId,
           },
         })
       )
@@ -139,7 +147,12 @@ export function BookingCalendarView({
     return withTimeState(
       [
         ...(kind === "blocks" ? [] : bookingEvents),
-        ...(kind === "appointments" || !showPersonal ? [] : googleBusyEvents),
+        ...(kind === "appointments" || !showPersonal
+          ? []
+          : googleBusyEvents.map((event) => ({
+              ...event,
+              options: { ...event.options, resourceId: personalOwnerId },
+            }))),
         ...personal,
       ],
       now
@@ -148,6 +161,7 @@ export function BookingCalendarView({
     blocks,
     kind,
     showPersonal,
+    personalOwnerId,
     timezone,
     bookings,
     googleBusyEvents,
@@ -176,6 +190,7 @@ export function BookingCalendarView({
           events={events}
           startDate={startDate}
           endDate={endDate}
+          resources={people}
           gridCellsPerHour={4}
           hoverEventDuration={onEmptyCellClick ? NEW_BOOKING_GRID_STEP_MINUTES : 0}
           onEmptyCellClick={onEmptyCellClick}
