@@ -24,6 +24,8 @@ export const ZNoShowInputSchema = z
       )
       .optional(),
     noShowHost: z.boolean().optional(),
+    // Explicit "showed" decision for the booker. noShow defaults to false, so false alone means nothing.
+    attended: z.boolean().optional(),
   })
   .refine(
     (data) => {
@@ -64,6 +66,7 @@ type HandleMarkAttendeesAndHostNoShowArgs = {
   bookingUid: string;
   attendees?: { email: string; noShow: boolean }[];
   noShowHost?: boolean;
+  attended?: boolean;
   userId: number;
   locale?: string;
   platformClientParams?: PlatformClientParams;
@@ -73,6 +76,7 @@ type HandleMarkNoShowArgs = {
   bookingUid: string;
   attendees?: { email: string; noShow: boolean }[];
   noShowHost?: boolean;
+  attended?: boolean;
   userId?: number;
   locale?: string;
   platformClientParams?: PlatformClientParams;
@@ -161,7 +165,15 @@ const getBookingAttendeesFromEmails = async (
 };
 
 const handleMarkNoShow = async (
-  { bookingUid, attendees, noShowHost, userId, locale, platformClientParams }: HandleMarkNoShowArgs,
+  {
+    bookingUid,
+    attendees,
+    noShowHost,
+    attended,
+    userId,
+    locale,
+    platformClientParams,
+  }: HandleMarkNoShowArgs,
   saveBooker?: (attendeeId: number) => Promise<NoShowAttendees[number]>
 ): Promise<ResponsePayloadResult> => {
   const responsePayload = new ResponsePayload();
@@ -191,6 +203,17 @@ const handleMarkNoShow = async (
       const updatedAttendees = saveBooker
         ? [await saveBooker(booker.id)]
         : await updateAttendees({ attendees, emailToAttendeeMap });
+      // The saveBooker path writes the marker inside its own transaction.
+      // A marker failure must not swallow the webhook: the attendee is already saved at this point.
+      let markerFailed = false;
+      if (!saveBooker) {
+        try {
+          await saveAttendedMarker({ booking, updatedAttendees, emailToAttendeeMap, attended });
+        } catch (error) {
+          markerFailed = true;
+          logger.error("Failed to save attendance marker", error instanceof Error ? error.message : error);
+        }
+      }
       const payload = buildResultPayload({ updatedAttendees, t });
       const { webhooks, bookingId } = await getWebhooksService({
         platformClientId: platformClientParams?.platformClientId,
@@ -209,6 +232,8 @@ const handleMarkNoShow = async (
       responsePayload.setMessage(payload.message);
 
       await handleSendingAttendeeNoShowDataToApps(bookingUid, attendees);
+      // "Showed" lives only in the marker, so reporting success without it would be false.
+      if (markerFailed && attended) throw new Error("Attendance marker not saved");
     }
 
     if (noShowHost !== undefined) {
@@ -225,6 +250,32 @@ const handleMarkNoShow = async (
     }
     throw new HttpError({ statusCode: 500, message: "Failed to update no-show status" });
   }
+};
+
+// Any new decision about the booker replaces "showed", otherwise undoing a no-show would bring it back.
+// Uses the booking already loaded: nothing is read, and nothing is written unless the marker changes.
+const saveAttendedMarker = async ({
+  booking,
+  updatedAttendees,
+  emailToAttendeeMap,
+  attended,
+}: {
+  booking: { id: number; metadata: unknown; attendees: { id: number }[] };
+  updatedAttendees: NoShowAttendees;
+  emailToAttendeeMap: EmailToAttendeeMap;
+  attended?: boolean;
+}) => {
+  const { metadata } = booking;
+  if (metadata !== null && (typeof metadata !== "object" || Array.isArray(metadata))) return;
+  const marked = !!metadata && "nexusAttendedBookerId" in metadata && metadata.nexusAttendedBookerId !== null;
+  if (!attended && !marked) return;
+  const bookerId = Math.min(...booking.attendees.map((a) => a.id));
+  if (!updatedAttendees.some((a) => emailToAttendeeMap[a.email]?.id === bookerId)) return;
+  await prisma.booking.update({
+    where: { id: booking.id },
+    data: { metadata: { ...metadata, nexusAttendedBookerId: attended ? bookerId : null } },
+    select: { id: true },
+  });
 };
 
 const updateAttendees = async ({
@@ -318,6 +369,7 @@ export const handleMarkAttendeesAndHostNoShow = async ({
   bookingUid,
   attendees,
   noShowHost,
+  attended,
   userId,
   locale,
   platformClientParams,
@@ -326,6 +378,7 @@ export const handleMarkAttendeesAndHostNoShow = async ({
     bookingUid,
     attendees,
     noShowHost,
+    attended,
     userId,
     locale,
     platformClientParams,

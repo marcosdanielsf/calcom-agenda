@@ -16,5 +16,7 @@ export interface CalendarEvent {
     bookingUid?: string;
     "data-test-id"?: string;
     borderOnly?: boolean;
+    /** Coluna do evento quando a grade de dia é dividida por pessoa */
+    resourceId?: number;
   };
 }

@@ -14,12 +14,13 @@ type NoShowOptions = {
 };
 
 export const markNoShow = async ({ ctx, input }: NoShowOptions) => {
-  const { bookingUid, attendees, noShowHost } = input;
+  const { bookingUid, attendees, noShowHost, attended } = input;
 
   return handleMarkAttendeesAndHostNoShow({
     bookingUid,
     attendees,
     noShowHost,
+    attended,
     userId: ctx.user.id,
     locale: ctx.user.locale,
   });

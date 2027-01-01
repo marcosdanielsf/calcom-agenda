@@ -7,6 +7,7 @@ import {
   gridServiceCollectivesFor,
   validateNexusServiceCollective,
 } from "@calcom/features/bookings/lib/nexusServiceCollective";
+import { NOTICE_SERIES_MARK } from "@calcom/features/bookings/lib/nexusNoticeSeries";
 import {
   clinicalMappedIndividualOwner,
   hasProfessionalBookingConflict,
@@ -15,12 +16,13 @@ import {
 import { isNexusServiceCollective } from "@calcom/features/eventtypes/lib/isNexusServiceCollective";
 import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowError";
 import { ErrorCode } from "@calcom/lib/errorCodes";
+import { allowsGridSeries, isGridSeriesRepeatEnabled } from "@calcom/lib/gridSeriesFlag";
 import { HttpError } from "@calcom/lib/http-error";
 import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import { usesNexusBooking } from "@calcom/lib/nexus-booking/server";
-import { buildGridBookingSeries } from "@calcom/lib/parse-dates";
+import { buildGridBookingSeries, gridSeriesRule } from "@calcom/lib/parse-dates";
 import { prisma } from "@calcom/prisma";
-import { CreationSource, SchedulingType } from "@calcom/prisma/enums";
+import { BookingStatus, CreationSource, SchedulingType } from "@calcom/prisma/enums";
 import { withBookingSeriesLock } from "@calcom/prisma/withBookingSeriesLock";
 import { TRPCError } from "@trpc/server";
 import { v5 as uuidv5 } from "uuid";
@@ -34,21 +36,32 @@ type CreateByOwnerOptions = {
     req?: { headers?: { host?: string } };
   };
   input: TCreateByOwnerInputSchema;
+  /** Título escolhido pelo chamador do servidor; vale só para a série. Não vem da tela (tRPC). */
+  customTitle?: string;
+  /** Pedido da agenda-ia: sem os privilégios de dono (antecedência mínima e janela valem). Não vem da tela. */
+  fromAgent?: boolean;
 };
 
 export const NEXUS_OWNER_BOOKING_ORIGIN = "agenda_grid";
+const SERIES_ROLLBACK_REASON = "nexus_series_rollback";
 
 type OwnerBookingResult = {
   uid: string | null;
   id: number | null;
   count?: number;
   seriesId?: string;
-  seriesState?: "complete" | "partial" | "unverified";
+  seriesState?: "complete" | "partial" | "unverified" | "conflict";
+  /** Inícios indisponíveis: nada foi gravado. */
+  conflicts?: string[];
+  /** Falso = série criada, mas o aviso pedido ao contato não saiu. */
+  notified?: boolean;
 };
 
 export async function createByOwnerHandler({
   ctx,
   input,
+  customTitle,
+  fromAgent = false,
 }: CreateByOwnerOptions): Promise<OwnerBookingResult> {
   // Com o motor em modo Nexus a reserva pública vai para o Nexus; esta rota só sabe gravar no motor nativo.
   if (usesNexusBooking()) {
@@ -58,6 +71,11 @@ export async function createByOwnerHandler({
     });
   }
   await checkRateLimitAndThrowError({ rateLimitingType: "core", identifier: `createByOwner:${ctx.user.id}` });
+  // Desligada, só existe a série pela configuração do tipo, sem aviso ao contato.
+  const repeatEnabled = isGridSeriesRepeatEnabled();
+  if (input.recurrence?.frequency && !repeatEnabled) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "agenda_new_booking_recurrence_unavailable" });
+  }
 
   const eventType = await prisma.eventType.findUnique({
     where: { id: input.eventTypeId },
@@ -69,6 +87,13 @@ export async function createByOwnerHandler({
       seatsPerTimeSlot: true,
       metadata: true,
       recurringEvent: true,
+      price: true,
+      bookingLimits: true,
+      durationLimits: true,
+      maxActiveBookingsPerBooker: true,
+      requiresConfirmation: true,
+      requiresConfirmationForFreeEmail: true,
+      team: { select: { bookingLimits: true } },
       owner: { select: { timeZone: true } },
     },
   });
@@ -122,14 +147,35 @@ export async function createByOwnerHandler({
 
   const hostname = ctx.req?.headers?.host ?? "";
   if (input.recurrence) {
-    const { count, requestId, reconcileOnly } = input.recurrence;
+    const { count, requestId, reconcileOnly, frequency } = input.recurrence;
     const recurringEventId = uuidv5(`agenda-grid:${ctx.user.id}:${eventType.id}:${requestId}`, uuidv5.URL);
     const readSeries = async () => {
       const rows = await prisma.booking.findMany({
         where: { recurringEventId, eventTypeId: eventType.id, ...(!host ? { userId: ctx.user.id } : {}) },
         orderBy: { startTime: "asc" },
-        select: { id: true, uid: true, userId: true },
+        select: {
+          id: true,
+          uid: true,
+          userId: true,
+          startTime: true,
+          status: true,
+          cancellationReason: true,
+          attendees: { select: { email: true }, orderBy: { id: "asc" } },
+        },
       });
+      if (frequency && rows.length) {
+        if (rows.every((row) => row.cancellationReason === SERIES_ROLLBACK_REASON)) {
+          throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_recurrence_rolled_back" });
+        }
+        // A mesma chave com outro horário ou outro contato não é repetição do pedido.
+        const email = input.attendee.email.toLowerCase();
+        if (
+          rows[0].startTime?.getTime() !== new Date(input.start).getTime() ||
+          !rows[0].attendees?.some((attendee) => attendee.email.toLowerCase() === email)
+        ) {
+          throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_recurrence_mismatch" });
+        }
+      }
       // A chave da operação pertence à série. Trocar o responsável não pode
       // transformar uma repetição em nova gravação nem revelar a reserva anterior.
       if (host && rows.some((row) => row.userId !== host.id)) {
@@ -147,21 +193,48 @@ export async function createByOwnerHandler({
     };
     // The same request can arrive from two tabs with different selected hosts.
     // Hold a per-series lock until the final read, without queueing two writers.
-    return withBookingSeriesLock(recurringEventId, async (acquired) => {
+    return withBookingSeriesLock<OwnerBookingResult>(recurringEventId, async (acquired) => {
       if (!acquired) {
         throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_recurrence_unverified" });
       }
+      // Releitura não prova que o aviso saiu: quando ele era devido, a resposta diz que não.
+      const unconfirmedNotice = repeatEnabled && input.notifyAttendee !== false ? { notified: false } : {};
       const existing = await readSeries();
-      if (existing.count || reconcileOnly) return existing;
-      const recurrence = parseRecurringEvent(eventType.recurringEvent);
+      if (existing.count) return { ...existing, ...unconfirmedNotice };
+      if (reconcileOnly) return existing;
+      if (frequency) {
+        // Conferido aqui, depois da releitura: repetir um pedido antigo continua devolvendo a série.
+        if (Date.parse(input.start) <= Date.now() && fromAgent) {
+          throw new TRPCError({ code: "CONFLICT", message: "agenda_block_conflict" });
+        }
+        if (!allowsGridSeries({ ...eventType, teamBookingLimits: eventType.team?.bookingLimits })) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "agenda_new_booking_recurrence_unavailable",
+          });
+        }
+      }
+      const typeRecurrence = parseRecurringEvent(eventType.recurringEvent);
       const seriesTimeZone = host?.timeZone ?? eventType.owner?.timeZone;
+      const maxCount = typeRecurrence?.count ?? (frequency ? 30 : 0);
+      let recurrence =
+        frequency && seriesTimeZone
+          ? gridSeriesRule(frequency, input.start, seriesTimeZone, count)
+          : typeRecurrence;
+      // Tipo com intervalo próprio (quinzenal) não pode virar semanal: só aceita a mesma frequência, no mesmo passo.
+      if (frequency && recurrence && typeRecurrence && typeRecurrence.interval > 1) {
+        recurrence =
+          frequency !== "weekdays" && recurrence.freq === typeRecurrence.freq
+            ? { ...recurrence, interval: typeRecurrence.interval }
+            : null;
+      }
       if (
         (!expectedOrganizer && eventType.schedulingType) ||
         clinicalOwnerId ||
         eventType.seatsPerTimeSlot ||
         !recurrence ||
         !seriesTimeZone ||
-        count > recurrence.count
+        count > maxCount
       ) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
@@ -181,27 +254,64 @@ export async function createByOwnerHandler({
       const { getRecurringBookingService } = await import(
         "@calcom/features/bookings/di/RecurringBookingService.container"
       );
+      const notify = repeatEnabled && input.notifyAttendee !== false;
+      let notified = false;
       try {
-        await getRecurringBookingService().createBooking({
+        const created = await getRecurringBookingService().createBooking({
           bookingData: dates.map((date) => ({
             ...bookingData,
             ...date,
             recurringEventId,
             recurringCount: dates.length,
+            ...(frequency
+              ? { metadata: { ...bookingData.metadata, nexusSeries: NOTICE_SERIES_MARK } }
+              : {}),
           })),
           bookingMeta: {
             userId: ctx.user.id,
             hostname,
-            isOwnerBooking: !expectedOrganizer,
+            isOwnerBooking: !expectedOrganizer && !fromAgent,
+            ...(fromAgent ? { agentSeries: true } : {}),
             expectedOrganizer,
             noEmail: true,
+            ...(frequency ? { seriesRecurrence: recurrence } : {}),
+            ...(notify ? { seriesNotify: true } : {}),
+            ...(customTitle ? { customTitle } : {}),
           },
           creationSource: CreationSource.WEBAPP,
         });
+        const last = created?.[created.length - 1];
+        notified = !!last && "seriesNotified" in last && last.seriesNotified === true;
       } catch (cause) {
         const recovered = await readSeries();
-        if (recovered.count) return recovered;
+        if (frequency && recovered.seriesState === "partial") {
+          // Nada de série pela metade: o contato ainda não foi avisado, então cancela sem e-mail.
+          const undone = await prisma.booking
+            .updateMany({
+              where: { recurringEventId, eventTypeId: eventType.id },
+              data: { status: BookingStatus.CANCELLED, cancellationReason: SERIES_ROLLBACK_REASON },
+            })
+            .then(() => true)
+            .catch(() => false);
+          if (undone) {
+            throw new TRPCError({ code: "CONFLICT", message: "agenda_new_booking_recurrence_rolled_back", cause });
+          }
+        }
+        if (recovered.count) return { ...recovered, ...unconfirmedNotice };
+        if (frequency && String(cause).includes("nexus_time_conflict")) {
+          throw new TRPCError({ code: "CONFLICT", message: "agenda_block_conflict", cause });
+        }
         if (cause instanceof HttpError) {
+          const conflicts = cause.data?.conflicts;
+          if (repeatEnabled && Array.isArray(conflicts)) {
+            return {
+              uid: null,
+              id: null,
+              count: 0,
+              seriesState: "conflict",
+              conflicts: conflicts.map(String),
+            };
+          }
           if (
             cause.message === "agenda_new_booking_recurrence_conflict" ||
             cause.message === "agenda_new_booking_host_unavailable"
@@ -214,6 +324,14 @@ export async function createByOwnerHandler({
           if (cause.message === ErrorCode.BookingTimeOutOfBounds) {
             throw new TRPCError({ code: "BAD_REQUEST", message: cause.message, cause });
           }
+          // Recusa de regra antes de gravar qualquer data não é resultado incerto.
+          if (frequency && cause.statusCode < 500) {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: "agenda_new_booking_recurrence_unavailable",
+              cause,
+            });
+          }
         }
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
@@ -221,7 +339,7 @@ export async function createByOwnerHandler({
           cause,
         });
       }
-      return readSeries();
+      return { ...(await readSeries()), ...(notify ? { notified } : {}) };
     });
   }
 

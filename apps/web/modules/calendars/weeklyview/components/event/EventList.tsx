@@ -11,9 +11,11 @@ type Props = {
   day: dayjs.Dayjs;
   timezone?: string;
   timeFormat?: TimeFormat;
+  /** Mostra só os eventos desta coluna */
+  resourceId?: number;
 };
 
-export function EventList({ day, timezone, timeFormat }: Props) {
+export function EventList({ day, timezone, timeFormat, resourceId }: Props) {
   const { startHour, events, eventOnClick, selectedBookingUid } = useCalendarStore(
     (state) => ({
       startHour: state.startHour,
@@ -31,10 +33,11 @@ export function EventList({ day, timezone, timeFormat }: Props) {
       return (
         (timezone
           ? dayjs(event.start).tz(timezone).format("YYYY-MM-DD") === day.format("YYYY-MM-DD")
-          : dayjs(event.start).isSame(day, "day")) && !event.options?.allDay
+          : dayjs(event.start).isSame(day, "day")) && !event.options?.allDay &&
+        (resourceId === undefined || event.options?.resourceId === resourceId)
       );
     });
-  }, [events, day, timezone]);
+  }, [events, day, timezone, resourceId]);
 
   const layoutMap = useMemo(() => {
     const layouts = calculateEventLayouts(dayEvents);

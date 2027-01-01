@@ -2,6 +2,7 @@
 // reservar, listar, remarcar e cancelar. Servidor a servidor (rota /api/nexus/agenda-ia). So tipo de agendamento pessoal
 // do proprio dono: tipo de outra conta responde como inexistente, igual ao createByOwner.
 import { extractBaseEmail } from "@calcom/lib/extract-base-email";
+import { GRID_SERIES_FREQUENCIES, type GridSeriesFrequency } from "@calcom/lib/parse-dates";
 import { z } from "zod";
 
 const isoDate = z.string().refine((v) => !Number.isNaN(Date.parse(v)), "data invalida");
@@ -73,6 +74,15 @@ export const nexusAgendaIaInputSchema = z.discriminatedUnion("op", [
       end: isoDate.optional(),
       guests: z.array(z.string().trim().email().max(254)).max(MAX_GUESTS).optional(),
       status: z.literal("unconfirmed").optional(),
+      // Série. `requestId` é a chave da operação: repetir o mesmo pedido relê a série, sem gravar nem avisar de novo.
+      recurrence: z
+        .object({
+          frequency: z.enum(GRID_SERIES_FREQUENCIES),
+          count: z.number().int().min(2).max(30),
+          requestId: z.string().uuid(),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   z
@@ -152,8 +162,17 @@ export class NexusAgendaIaError extends Error {
       | "guests_need_attendee_email"
       | "guests_not_included"
       | "booking_decision_unavailable"
+      | "recurrence_unsupported_fields"
+      | "recurrence_unavailable"
+      | "recurrence_invalid_time"
+      | "series_in_progress"
+      | "series_unverified"
+      | "series_request_mismatch"
+      | "series_rolled_back"
       | "failed",
-    public readonly status: number
+    public readonly status: number,
+    /** Campos extras da resposta de erro (datas em conflito de uma série). */
+    public readonly details?: { conflicts: string[] }
   ) {
     super(code);
   }
@@ -176,7 +195,30 @@ export type AgendaIaBooking = {
   canDecide?: boolean;
 };
 
+export type AgendaIaSeriesInput = {
+  ownerId: number;
+  eventTypeId: number;
+  start: string;
+  end: string;
+  timeZone: string;
+  attendee: { name: string; email?: string; phone?: string };
+  notes?: string;
+  title?: string;
+  recurrence: { frequency: GridSeriesFrequency; count: number; requestId: string };
+};
+
+export type AgendaIaSeriesResult = {
+  uid: string | null;
+  seriesId: string;
+  seriesState: "complete" | "partial";
+  count: number;
+  occurrences: { uid: string; start: string; end: string; status: string }[];
+  notified?: boolean;
+};
+
 export interface AgendaIaDeps {
+  /** Série pelo mesmo caminho da grade: conflito em qualquer data não grava nada. */
+  createSeries?(input: AgendaIaSeriesInput): Promise<AgendaIaSeriesResult>;
   /** Dono do tipo de agendamento, ou null quando ele nao existe. */
   eventTypeOwner(eventTypeId: number): Promise<number | null>;
   personalBookingRetired?(eventTypeId: number): Promise<boolean>;
@@ -412,7 +454,9 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
     }
     case "book": {
       await newPersonalBookingAllowed(input.eventTypeId);
-      if (Date.parse(input.start) <= now.getTime()) throw new NexusAgendaIaError("slot_unavailable", 409);
+      // Série confere o horário passado depois de reler pelo requestId, para a retentativa achar o que já gravou.
+      if (!input.recurrence && Date.parse(input.start) <= now.getTime())
+        throw new NexusAgendaIaError("slot_unavailable", 409);
       const duration = await deps.eventTypeDuration(input.eventTypeId);
       if (!duration) throw new NexusAgendaIaError("not_found", 404);
       const startMs = Date.parse(input.start);
@@ -427,6 +471,23 @@ export async function runNexusAgendaIaOp(ownerId: number, input: NexusAgendaIaIn
       }
       if (input.title !== undefined && hasInvalidTitleChar(input.title))
         throw new NexusAgendaIaError("title_invalid", 400);
+      if (input.recurrence) {
+        // A série anda no expediente e na duração do tipo, confirmada e sem convidados.
+        if (input.guests?.length || input.status || (customEndMs ?? defaultEndMs) !== defaultEndMs)
+          throw new NexusAgendaIaError("recurrence_unsupported_fields", 400);
+        if (!deps.createSeries) throw new NexusAgendaIaError("calendar_unavailable", 503);
+        return deps.createSeries({
+          ownerId,
+          eventTypeId: input.eventTypeId,
+          start: new Date(startMs).toISOString(),
+          end: new Date(defaultEndMs).toISOString(),
+          timeZone: input.timeZone,
+          attendee: input.attendee,
+          notes: input.notes,
+          title: input.title,
+          recurrence: input.recurrence,
+        });
+      }
       const policy =
         input.guests?.length || customEndMs !== undefined
           ? await deps.eventTypePolicy(input.eventTypeId, ownerId)

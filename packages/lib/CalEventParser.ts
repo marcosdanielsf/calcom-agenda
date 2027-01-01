@@ -296,6 +296,7 @@ export const getManageLink = (
     type: string;
     organizer: Person;
     recurringEvent?: RecurringEvent | null;
+    cancelAllRemaining?: boolean;
     bookerUrl?: string | null;
     uid?: string | null;
     attendeeSeatId?: string;
@@ -311,7 +312,7 @@ export const getManageLink = (
 
   return `${t("need_to_reschedule_or_cancel")} ${calEvent.bookerUrl ?? WEBAPP_URL}/booking/${getUid(
     calEvent.uid
-  )}?changes=true`;
+  )}?changes=true${calEvent.cancelAllRemaining ? "&allRemainingBookings=true" : ""}`;
 };
 
 export const getPlatformCancelLink = (
@@ -351,6 +352,7 @@ export const getCancelLink = (
     type: string;
     organizer: Person;
     recurringEvent?: RecurringEvent | null;
+    cancelAllRemaining?: boolean;
     bookerUrl?: string | null;
     uid?: string | null;
     attendeeSeatId?: string;
@@ -371,7 +373,7 @@ export const getCancelLink = (
     uid: Uid,
     cancelledBy: attendee?.email,
     seatReferenceUid: seatReferenceUid || undefined,
-    isRecurring: !!calEvent.recurringEvent,
+    isRecurring: !!calEvent.recurringEvent || !!calEvent.cancelAllRemaining,
   });
 };
 

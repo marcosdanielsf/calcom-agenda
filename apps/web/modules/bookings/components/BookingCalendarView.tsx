@@ -22,12 +22,18 @@ import type { Block, CalendarKind } from "./PersonalTimeBlocks";
 const GRID_BOTTOM_GAP_PX = 24;
 const GRID_MIN_HEIGHT_PX = 320;
 const NOW_TICK_MS = 60_000;
+// Nenhum usuário tem id 0.
+const OTHERS_COLUMN_ID = 0;
 
 type BookingCalendarViewProps = {
   kind?: CalendarKind;
   blocks?: Block[];
   onBlockClick?: (block: Block) => void;
   showPersonal?: boolean;
+  /** Visão de dia com várias pessoas: uma coluna para cada uma */
+  people?: { id: number; name: string }[];
+  /** Dono dos bloqueios e do Google Agenda, para cair na coluna certa */
+  personalOwnerId?: number;
   bookings: BookingOutput[];
   rangeStart: dayjs.Dayjs;
   dayCount: number;
@@ -42,6 +48,8 @@ export function BookingCalendarView({
   blocks = [],
   onBlockClick,
   showPersonal = true,
+  people,
+  personalOwnerId,
   bookings,
   rangeStart,
   dayCount,
@@ -119,6 +127,7 @@ export function BookingCalendarView({
             status: booking.status,
             ...(eventTypeColor && { color: eventTypeColor }),
             bookingUid: booking.uid,
+            resourceId: booking.user?.id,
           },
         };
       });
@@ -132,22 +141,38 @@ export function BookingCalendarView({
           options: {
             className: "bg-muted text-emphasis border-l-4 border-red-300",
             "data-test-id": "personal-time-block",
+            resourceId: personalOwnerId,
           },
         })
       )
     );
-    return withTimeState(
+    const all = withTimeState(
       [
         ...(kind === "blocks" ? [] : bookingEvents),
-        ...(kind === "appointments" || !showPersonal ? [] : googleBusyEvents),
+        ...(kind === "appointments" || !showPersonal
+          ? []
+          : googleBusyEvents.map((event) => ({
+              ...event,
+              options: { ...event.options, resourceId: personalOwnerId },
+            }))),
         ...personal,
       ],
       now
     );
+    if (!people) return all;
+    // Nada some: o que não é de nenhuma coluna vai para "Outros".
+    const owners = new Set(people.map((person) => person.id));
+    return all.map((event) =>
+      owners.has(event.options?.resourceId ?? OTHERS_COLUMN_ID)
+        ? event
+        : { ...event, options: { ...event.options, resourceId: OTHERS_COLUMN_ID } }
+    );
   }, [
+    people,
     blocks,
     kind,
     showPersonal,
+    personalOwnerId,
     timezone,
     bookings,
     googleBusyEvents,
@@ -159,6 +184,16 @@ export function BookingCalendarView({
     forcedTheme,
     now,
   ]);
+
+  // Só a própria coluna aceita clique em vazio: o novo compromisso não recebe outro responsável.
+  const columns = useMemo(() => {
+    if (!people) return undefined;
+    const hasOthers = events.some((event) => event.options?.resourceId === OTHERS_COLUMN_ID);
+    return [
+      ...people,
+      ...(hasOthers ? [{ id: OTHERS_COLUMN_ID, name: t("agenda_others_column") }] : []),
+    ].map((column) => ({ ...column, readOnly: column.id !== personalOwnerId }));
+  }, [people, events, personalOwnerId, t]);
 
   return (
     <>
@@ -176,6 +211,7 @@ export function BookingCalendarView({
           events={events}
           startDate={startDate}
           endDate={endDate}
+          resources={columns}
           gridCellsPerHour={4}
           hoverEventDuration={onEmptyCellClick ? NEW_BOOKING_GRID_STEP_MINUTES : 0}
           onEmptyCellClick={onEmptyCellClick}

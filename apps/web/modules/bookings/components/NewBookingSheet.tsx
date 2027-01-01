@@ -5,6 +5,11 @@
 import dayjs from "@calcom/dayjs";
 import { useTimePreferences } from "@calcom/features/bookings/lib/timePreferences";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
+import {
+  GRID_SERIES_FREQUENCIES,
+  type GridSeriesFrequency,
+  gridSeriesMonthWeek,
+} from "@calcom/lib/parse-dates";
 import { getRecurringFreq } from "@calcom/lib/recurringStrings";
 import { trpc } from "@calcom/trpc/react";
 import useMeQuery from "@calcom/trpc/react/hooks/useMeQuery";
@@ -40,11 +45,16 @@ type NewBookingSheetProps = {
 };
 
 type HostOption = { label: string; value: number; timeZone: string };
+type RepeatOption = { label: string; value: GridSeriesFrequency | "none" };
 type ServiceOption = {
   label: string;
   value: number;
   length: number;
   recurringEvent: RecurringEvent | null;
+  collective: boolean;
+  seriesAllowed: boolean;
+  repeatEnabled: boolean;
+  firstLocation: string | null;
   hosts: HostOption[];
 };
 
@@ -87,6 +97,10 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
               : eventType.title,
           length: eventType.length,
           recurringEvent: eventType.recurringEvent,
+          collective: !!eventType.gridCollective,
+          seriesAllowed: eventType.seriesAllowed,
+          repeatEnabled: eventType.repeatEnabled,
+          firstLocation: eventType.firstLocation,
           hosts: eventType.gridHosts.map(({ id, label, timeZone }) => ({ value: id, label, timeZone })),
         })),
     [eventTypesQuery.data, t]
@@ -102,7 +116,8 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [notifyAttendee, setNotifyAttendee] = useState(true);
-  const [repeats, setRepeats] = useState(false);
+  const [frequency, setFrequency] = useState<RepeatOption["value"]>("none");
+  const [typeRepeats, setTypeRepeats] = useState(false);
   const [occurrences, setOccurrences] = useState("2");
   const [seriesRecovery, setSeriesRecovery] = useState<TCreateByOwnerInputSchema | null>(null);
   const seriesRequestId = useRef<string | null>(null);
@@ -114,11 +129,64 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
       : (services.find((option) => option.value === serviceId) ?? null);
   const hosts = service?.hosts ?? [];
   const host = hosts.find((option) => option.value === hostId) ?? (hosts.length === 1 ? hosts[0] : null);
-  const recurringEvent = hosts.length === 0 || host ? service?.recurringEvent : null;
-  const maxOccurrences = Math.min(30, recurringEvent?.count ?? 0);
+  // Sem a trava ligada no servidor, só existe a série pela configuração do tipo, como antes.
+  const repeatEnabled = !!service?.repeatEnabled;
+  const typeRecurrence = hosts.length === 0 || host ? service?.recurringEvent : null;
+  // Teto da série: o do tipo de agendamento, se houver; senão 30.
+  const maxOccurrences = repeatEnabled
+    ? Math.min(30, service?.recurringEvent?.count || 30)
+    : Math.min(30, typeRecurrence?.count ?? 0);
+  const canRepeat =
+    repeatEnabled && !!service && !service.collective && service.seriesAllowed && maxOccurrences >= 2;
   // A duração é a do serviço: o motor recusa qualquer outra (validateEventLength).
   const duration = service?.length ?? 30;
   const bookingWindow = buildBookingWindow({ date, time, durationMinutes: duration, timeZone: timezone });
+
+  // A série anda no fuso de quem atende: os nomes dos dias seguem o mesmo fuso do servidor.
+  const seriesTimeZone = host?.timeZone ?? user?.timeZone ?? timezone;
+  const repeatOptions = useMemo<RepeatOption[]>(() => {
+    const none: RepeatOption = { value: "none", label: t("agenda_repeat_none") };
+    if (!bookingWindow) return [none];
+    const local = dayjs(bookingWindow.start).tz(seriesTimeZone);
+    const format = (options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat(i18n.language, { ...options, timeZone: seriesTimeZone }).format(local.toDate());
+    const weekday = format({ weekday: "long" });
+    const week = gridSeriesMonthWeek(bookingWindow.start, seriesTimeZone);
+    const labels: Record<GridSeriesFrequency, string> = {
+      daily: t("agenda_repeat_daily"),
+      weekly: t("agenda_repeat_weekly", { weekday }),
+      monthly:
+        week === -1
+          ? t("agenda_repeat_monthly_last", { weekday })
+          : t("agenda_repeat_monthly_nth", { weekday, week }),
+      yearly: t("agenda_repeat_yearly", { date: format({ day: "numeric", month: "long" }) }),
+      weekdays: t("agenda_repeat_weekdays"),
+    };
+    // "Todos os dias úteis" só vale com a primeira data em dia útil; se já estava escolhido, fica e a tela avisa.
+    const weekend = local.day() === 0 || local.day() === 6;
+    // Tipo com intervalo próprio (quinzenal) só repete na mesma frequência e no mesmo passo.
+    const interval = service?.recurringEvent?.interval ?? 1;
+    const typeFreq = service?.recurringEvent?.freq;
+    const freqOf: Partial<Record<GridSeriesFrequency, number>> = { yearly: 0, monthly: 1, weekly: 2, daily: 3 };
+    return [
+      none,
+      ...GRID_SERIES_FREQUENCIES.filter(
+        (value) =>
+          (interval <= 1 || freqOf[value] === Number(typeFreq)) &&
+          (value !== "weekdays" || !weekend || frequency === "weekdays")
+      ).map((value) => ({
+        value,
+        label: interval > 1 ? `${labels[value]} (${t("agenda_repeat_interval", { interval })})` : labels[value],
+      })),
+    ];
+  }, [bookingWindow, seriesTimeZone, i18n.language, t, service, frequency]);
+  const repeatOption =
+    (canRepeat && repeatOptions.find((option) => option.value === frequency)) || repeatOptions[0];
+  const repeatFrequency = repeatOption.value === "none" ? null : repeatOption.value;
+  const seriesByType = !repeatEnabled && typeRepeats && maxOccurrences >= 2;
+  const repeats = repeatFrequency !== null || seriesByType;
+  const firstDay = bookingWindow ? dayjs(bookingWindow.start).tz(seriesTimeZone).day() : null;
+  const weekdaysOnWeekend = repeatFrequency === "weekdays" && (firstDay === 0 || firstDay === 6);
 
   const summary = useMemo(() => {
     if (!bookingWindow) return null;
@@ -134,7 +202,23 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
   }, [bookingWindow, timezone, i18n.language]);
 
   const mutation = trpc.viewer.bookings.createByOwner.useMutation({
-    onSuccess: async ({ count, seriesState }, submitted) => {
+    onSuccess: async ({ count, seriesState, conflicts, notified }, submitted) => {
+      if (seriesState === "conflict") {
+        seriesRequestId.current = null;
+        setSeriesRecovery(null);
+        const format = new Intl.DateTimeFormat(i18n.language, {
+          weekday: "short",
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: timezone,
+        });
+        const dates = (conflicts ?? []).map((date) => format.format(new Date(date))).join("; ");
+        setError(t("agenda_new_booking_recurrence_conflicts", { dates }));
+        return;
+      }
       if (seriesState === "partial" || seriesState === "unverified") {
         setSeriesRecovery(submitted);
         setError(
@@ -148,10 +232,14 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
         await utils.viewer.bookings.get.invalidate();
         return;
       }
-      showToast(
-        count ? t("agenda_new_booking_series_created", { count }) : t("agenda_new_booking_created"),
-        "success"
-      );
+      if (notified === false) {
+        showToast(t("agenda_new_booking_series_not_notified", { count }), "warning");
+      } else {
+        showToast(
+          count ? t("agenda_new_booking_series_created", { count }) : t("agenda_new_booking_created"),
+          "success"
+        );
+      }
       await utils.viewer.bookings.get.invalidate();
       onClose();
     },
@@ -168,6 +256,7 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
         return;
       }
       seriesRequestId.current = null;
+      setSeriesRecovery(null);
       setError(describeMutationError(mutationError.message, t));
     },
   });
@@ -188,8 +277,12 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
       setError(t("agenda_new_booking_phone_invalid"));
       return;
     }
+    if (weekdaysOnWeekend) {
+      setError(t("agenda_repeat_weekdays_weekend"));
+      return;
+    }
     setError(null);
-    if (repeats && maxOccurrences >= 2 && !seriesRequestId.current) {
+    if (repeats && !seriesRequestId.current) {
       seriesRequestId.current = crypto.randomUUID();
     }
     mutation.mutate({
@@ -201,10 +294,14 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
       timeZone: user?.timeZone ?? timezone,
       attendee: { name: name.trim(), email: email.trim(), phoneNumber },
       notes: notes.trim() || undefined,
-      notifyAttendee: !repeats && notifyAttendee,
+      notifyAttendee: seriesByType ? false : notifyAttendee,
       recurrence:
-        repeats && maxOccurrences >= 2 && seriesRequestId.current
-          ? { count: Number(occurrences), requestId: seriesRequestId.current }
+        repeats && seriesRequestId.current
+          ? {
+              count: Number(occurrences),
+              requestId: seriesRequestId.current,
+              ...(repeatFrequency ? { frequency: repeatFrequency } : {}),
+            }
           : undefined,
     });
   };
@@ -234,7 +331,8 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
                 onChange={(option) => {
                   setServiceId(option?.value ?? null);
                   setHostId(null);
-                  setRepeats(false);
+                  setFrequency("none");
+                  setTypeRepeats(false);
                   setOccurrences("2");
                 }}
                 className="w-full"
@@ -279,27 +377,45 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
           <p className="text-subtle text-sm" data-testid="new-booking-duration">
             {t("duration")}: {duration} {t("minutes").toLowerCase()}
           </p>
-          {maxOccurrences >= 2 && (
-            <Switch label={t("recurring_event")} checked={repeats} onCheckedChange={setRepeats} />
+          {repeatEnabled && service && !service.collective && !service.seriesAllowed && (
+            <p className="text-subtle text-sm">{t("agenda_repeat_blocked_type")}</p>
           )}
-          {repeats && recurringEvent && maxOccurrences >= 2 && (
+          {canRepeat && (
             <div>
-              <p className="text-subtle mb-2 text-sm">
-                {getRecurringFreq({ t, recurringEvent })} · {host?.timeZone ?? user?.timeZone ?? timezone}
-              </p>
-              <TextField
-                name="newBookingOccurrences"
-                label={t("agenda_new_booking_occurrences")}
-                hint={t("agenda_new_booking_occurrences_hint", { max: maxOccurrences })}
-                type="number"
-                min={2}
-                max={maxOccurrences}
-                step={1}
-                required
-                value={occurrences}
-                onChange={(event) => setOccurrences(event.target.value)}
+              <Label htmlFor="new-booking-repeat">{t("agenda_repeat")}</Label>
+              <Select<RepeatOption>
+                inputId="new-booking-repeat"
+                options={repeatOptions}
+                value={repeatOption}
+                isSearchable={false}
+                isDisabled={mutation.isPending || !!seriesRecovery}
+                onChange={(option) => setFrequency(option?.value ?? "none")}
+                className="w-full"
+                data-testid="new-booking-repeat"
               />
             </div>
+          )}
+          {!repeatEnabled && maxOccurrences >= 2 && (
+            <Switch label={t("recurring_event")} checked={typeRepeats} onCheckedChange={setTypeRepeats} />
+          )}
+          {seriesByType && typeRecurrence && (
+            <p className="text-subtle text-sm">
+              {getRecurringFreq({ t, recurringEvent: typeRecurrence })} · {seriesTimeZone}
+            </p>
+          )}
+          {repeats && (
+            <TextField
+              name="newBookingOccurrences"
+              label={t("agenda_new_booking_occurrences")}
+              hint={t("agenda_new_booking_occurrences_hint", { max: maxOccurrences })}
+              type="number"
+              min={2}
+              max={maxOccurrences}
+              step={1}
+              required
+              value={occurrences}
+              onChange={(event) => setOccurrences(event.target.value)}
+            />
           )}
           <TextField
             name="newBookingName"
@@ -339,9 +455,21 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
             data-testid="new-booking-notes"
             onChange={(event) => setNotes(event.target.value)}
           />
-          {repeats ? (
-            <p className="text-subtle text-sm">{t("agenda_new_booking_series_internal")}</p>
-          ) : (
+          {weekdaysOnWeekend && <Alert severity="warning" message={t("agenda_repeat_weekdays_weekend")} />}
+          {repeats && (
+            <p className="text-subtle text-sm">
+              {t(seriesByType ? "agenda_new_booking_series_internal" : "agenda_series_internal_team")}
+            </p>
+          )}
+          {repeatFrequency && service?.firstLocation?.startsWith("integrations:") && (
+            <Alert severity="warning" message={t("agenda_series_notice_video")} />
+          )}
+          {repeatFrequency && notifyAttendee && service && !service.firstLocation?.startsWith("integrations:") && (
+            <p className="text-subtle text-sm">
+              {t(service.firstLocation ? "agenda_series_notice_email" : "agenda_series_notice_maybe")}
+            </p>
+          )}
+          {!seriesByType && (
             <Switch
               label={t("agenda_new_booking_notify")}
               data-testid="new-booking-notify"
@@ -379,7 +507,7 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
                 type="submit"
                 color="primary"
                 loading={mutation.isPending}
-                disabled={!service || !bookingWindow || (hosts.length > 0 && !host)}
+                disabled={!service || !bookingWindow || weekdaysOnWeekend || (hosts.length > 0 && !host)}
                 data-testid="new-booking-submit">
                 {t("agenda_new_booking_save")}
               </Button>

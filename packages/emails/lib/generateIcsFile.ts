@@ -29,10 +29,17 @@ export default function generateIcsFile({
   )
     return null;
 
+  // Cancelamento de série marcada: o texto fala das datas canceladas; o ICS fala do convite enviado.
+  let event = calEvent;
+  if (status === "CANCELLED" && calEvent.nexusSeriesIcs !== undefined) {
+    if (!calEvent.nexusSeriesIcs) return null;
+    event = { ...calEvent, ...calEvent.nexusSeriesIcs, recurringEvent: undefined };
+  }
+
   return {
     filename: "event.ics",
     content: generateIcsString({
-      event: calEvent,
+      event,
       status,
       t,
     }),

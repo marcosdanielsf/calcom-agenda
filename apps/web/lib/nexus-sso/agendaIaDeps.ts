@@ -281,6 +281,84 @@ export function createAgendaIaDeps(scope?: DecisionScope): AgendaIaDeps {
         ? "busy"
         : "free";
     },
+    async createSeries(input) {
+      const { createByOwnerHandler } = await import(
+        "@calcom/trpc/server/routers/viewer/bookings/createByOwner.handler"
+      );
+      const email =
+        input.attendee.email && !input.attendee.email.endsWith(PLACEHOLDER_DOMAIN)
+          ? input.attendee.email
+          : null;
+      const digits = (input.attendee.phone ?? "").replace(/\D/g, "");
+      let result: Awaited<ReturnType<typeof createByOwnerHandler>>;
+      try {
+        result = await createByOwnerHandler({
+          ctx: { user: { id: input.ownerId, locale: "pt-BR" } },
+          customTitle: input.title,
+          fromAgent: true,
+          input: {
+            eventTypeId: input.eventTypeId,
+            start: input.start,
+            end: input.end,
+            timeZone: input.timeZone,
+            attendee: {
+              name: input.attendee.name,
+              email: email ?? `${digits || "sem-contato"}${PLACEHOLDER_DOMAIN}`,
+              phoneNumber: input.attendee.phone,
+            },
+            notes: input.notes,
+            notifyAttendee: !!email,
+            recurrence: input.recurrence,
+          },
+        });
+      } catch (error) {
+        const { code, message, statusCode } = error as {
+          code?: string;
+          message?: string;
+          statusCode?: number;
+        };
+        if (statusCode === 429) throw error;
+        if (message === "agenda_new_booking_recurrence_unverified")
+          throw code === "CONFLICT"
+            ? new NexusAgendaIaError("series_in_progress", 409)
+            : new NexusAgendaIaError("series_unverified", 502);
+        if (message === "agenda_new_booking_recurrence_mismatch")
+          throw new NexusAgendaIaError("series_request_mismatch", 409);
+        if (message === "agenda_new_booking_recurrence_rolled_back")
+          throw new NexusAgendaIaError("series_rolled_back", 409);
+        if (message === "agenda_new_booking_recurrence_unavailable")
+          throw new NexusAgendaIaError("recurrence_unavailable", 409);
+        if (message === "agenda_new_booking_recurrence_invalid_time")
+          throw new NexusAgendaIaError("recurrence_invalid_time", 422);
+        if (message === ErrorCode.BookingTimeOutOfBounds)
+          throw new NexusAgendaIaError("time_out_of_bounds", 422);
+        if (code === "NOT_FOUND") throw new NexusAgendaIaError("not_found", 404);
+        if (code === "CONFLICT") throw new NexusAgendaIaError("slot_unavailable", 409);
+        throw error;
+      }
+      if (result.seriesState === "conflict")
+        throw new NexusAgendaIaError("slot_unavailable", 409, { conflicts: result.conflicts ?? [] });
+      if (!result.seriesId || (result.seriesState !== "complete" && result.seriesState !== "partial"))
+        throw new NexusAgendaIaError("series_unverified", 502);
+      const rows = await prisma.booking.findMany({
+        where: { recurringEventId: result.seriesId, eventTypeId: input.eventTypeId, userId: input.ownerId },
+        orderBy: { startTime: "asc" },
+        select: { uid: true, startTime: true, endTime: true, status: true },
+      });
+      return {
+        uid: result.uid,
+        seriesId: result.seriesId,
+        seriesState: result.seriesState,
+        count: rows.length,
+        occurrences: rows.map((row) => ({
+          uid: row.uid,
+          start: row.startTime.toISOString(),
+          end: row.endTime.toISOString(),
+          status: row.status.toLowerCase(),
+        })),
+        ...(result.notified === undefined ? {} : { notified: result.notified }),
+      };
+    },
     withProfessionalLock: withProfessionalBookingLock,
     hasProfessionalConflict: hasProfessionalBookingConflict,
     async slots(input) {

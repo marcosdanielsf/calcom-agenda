@@ -48,6 +48,7 @@ import type {
 import { getAllCredentialsIncludeServiceAccountKey } from "./getAllCredentialsForUsersOnEvent/getAllCredentials";
 import { seatSafeLocation } from "./get-booking";
 import { getBookingToDelete } from "./getBookingToDelete";
+import { findFirstSeriesOccurrence, findNextSeriesOccurrence, isNoticeSeries } from "./nexusNoticeSeries";
 import cancelAttendeeSeat from "./handleSeats/cancel/cancelAttendeeSeat";
 import type { IBookingCancelService } from "./interfaces/IBookingCancelService";
 import { isPrismaError } from "@calcom/lib/server/getServerErrorFromUnknown";
@@ -66,7 +67,12 @@ export type BookingToDelete = Awaited<ReturnType<typeof getBookingToDelete>>;
 
 export type CancelBookingInput = {
   userId?: number;
-  ownerGuard?: { updatedAt: Date | null; eventTypeId: number | null; recurringEventId: string | null };
+  ownerGuard?: {
+    updatedAt: Date | null;
+    eventTypeId: number | null;
+    recurringEventId: string | null;
+    status?: BookingStatus;
+  };
   userUuid?: string;
   bookingData: z.infer<typeof bookingCancelInput>;
   actionSource?: string;
@@ -118,6 +124,18 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
     }
     throw error;
   }
+  // O link do aviso aponta para a 1ª data. Se ela já passou ou foi cancelada sozinha, o pedido de cancelar
+  // todas as restantes segue pela próxima data da série.
+  if (
+    allRemainingBookings &&
+    !seatReferenceUid &&
+    isNoticeSeries(bookingToDelete) &&
+    (bookingToDelete.status === BookingStatus.CANCELLED || new Date() > new Date(bookingToDelete.endTime))
+  ) {
+    const next = await findNextSeriesOccurrence(bookingToDelete.recurringEventId as string);
+    if (next) bookingToDelete = await getBookingToDelete(next.id, next.uid);
+  }
+
   const {
     userId,
     platformBookingUrl,
@@ -156,7 +174,7 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
     bookingToDelete.userId === userId || bookingToDelete.user.email === cancelledBy;
 
   if (input.ownerGuard && (
-    bookingToDelete.userId !== userId || bookingToDelete.status !== BookingStatus.ACCEPTED ||
+    bookingToDelete.userId !== userId || bookingToDelete.status !== (input.ownerGuard.status ?? BookingStatus.ACCEPTED) ||
     bookingToDelete.paid || bookingToDelete.payment.length || bookingToDelete.eventType?.seatsPerTimeSlot ||
     allRemainingBookings || cancelSubsequentBookings || seatReferenceUid
   )) throw new HttpError({ statusCode: 409, message: "Booking changed" });
@@ -332,6 +350,18 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
       isPlatformManagedUserBooking: bookingToDelete.user.isPlatformManaged,
     } satisfies HandleCancelBookingResponse;
 
+  // O contato só recebeu o convite da 1ª data: o ICS do cancelamento leva o UID e o horário dela.
+  // Se ela já começou (ou não foi achada), o e-mail vai sem ICS para não apagar reunião realizada.
+  let seriesIcs: CalendarEvent["nexusSeriesIcs"];
+  if (allRemainingBookings && isNoticeSeries(bookingToDelete)) {
+    const first = await findFirstSeriesOccurrence(bookingToDelete.recurringEventId as string);
+    seriesIcs = null;
+    if (first?.iCalUID && first.startTime > new Date()) {
+      evt.iCalUID = first.iCalUID;
+      seriesIcs = { startTime: first.startTime.toISOString(), endTime: first.endTime.toISOString() };
+    }
+  }
+
   let unconfirmed = false;
   const notifyCancellation = () => Promise.all(webhooks.map((webhook) =>
     sendPayload(webhook.secret, eventTrigger, new Date().toISOString(), webhook, {
@@ -370,8 +400,14 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
 
   // by cancelling first, and blocking whilst doing so; we can ensure a cancel
   // action always succeeds even if subsequent integrations fail cancellation.
+  // Série criada pela grade com frequência própria: o tipo pode não ter recorrência configurada.
+  const isGridSeries =
+    !!bookingMetadata &&
+    typeof bookingMetadata === "object" &&
+    !Array.isArray(bookingMetadata) &&
+    bookingMetadata.nexusOrigin === "agenda_grid";
   if (
-    bookingToDelete.eventType?.recurringEvent &&
+    (bookingToDelete.eventType?.recurringEvent || isGridSeries) &&
     bookingToDelete.recurringEventId &&
     (allRemainingBookings || cancelSubsequentBookings)
   ) {
@@ -411,7 +447,7 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
         ...(input.ownerGuard ? {
           ...input.ownerGuard,
           userId,
-          status: BookingStatus.ACCEPTED,
+          status: input.ownerGuard.status ?? BookingStatus.ACCEPTED,
           startTime: { gt: new Date() },
           paid: false,
           payment: { none: {} },
@@ -548,7 +584,11 @@ async function handler(input: CancelBookingInput, dependencies?: Dependencies) {
     // TODO: if emails fail try to requeue them
     if (!platformClientId || (platformClientId && arePlatformEmailsEnabled))
       await sendCancelledEmailsAndSMS(
-        seated ? { ...evt, isWholeBookingChange: !seatReferenceUid } : evt,
+        seated
+          ? { ...evt, isWholeBookingChange: !seatReferenceUid }
+          : seriesIcs !== undefined
+            ? { ...evt, nexusSeriesIcs: seriesIcs }
+            : evt,
         { eventName: bookingToDelete?.eventType?.eventName },
         bookingToDelete?.eventType?.metadata as EventTypeMetadata
       );

@@ -58,6 +58,14 @@ export type CreateBookingMeta = {
   forcedSlug?: string;
   noEmail?: boolean;
   traceContext?: TraceContext;
+  /** Repetição escolhida na grade; vale no lugar da configuração do tipo. Só o servidor preenche. */
+  seriesRecurrence?: import("@calcom/types/Calendar").RecurringEvent & {
+    byweekday?: import("rrule").Weekday[];
+  };
+  /** Um único aviso ao contato, enviado depois de gravada a última ocorrência da série interna. */
+  seriesNotify?: boolean;
+  /** Série pedida pela agenda-ia: interna como a da grade, mas sem privilégio de dono. */
+  agentSeries?: boolean;
 } & PlatformParams;
 
 export type BookingHandlerInput = {

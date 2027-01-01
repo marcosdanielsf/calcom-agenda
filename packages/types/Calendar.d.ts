@@ -210,6 +210,10 @@ export interface CalendarEvent {
   hideOrganizerEmail?: boolean;
   disableCancelling?: boolean;
   disableRescheduling?: boolean;
+  /** Série interna sem regra de repetição no convite: o link de cancelar ainda pede todas as restantes. */
+  cancelAllRemaining?: boolean;
+  /** Só série marcada (nexusSeries): horário usado no ICS de cancelamento; null = e-mail sem ICS. */
+  nexusSeriesIcs?: { startTime: string; endTime: string } | null;
 
   // It has responses to all the fields(system + user)
   responses?: CalEventResponses | null;

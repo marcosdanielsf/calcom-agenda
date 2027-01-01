@@ -14,6 +14,8 @@ type Props = {
   /** Índice do dia destacado como hoje (-1 sem destaque) */
   todayIndex?: number;
   accountTimeZone?: string;
+  /** Cabeçalho com o nome de cada pessoa no lugar das datas */
+  resources?: { id: number; name: string }[];
 };
 
 export function DateValues({
@@ -23,6 +25,7 @@ export function DateValues({
   containerNavRef,
   todayIndex = -1,
   accountTimeZone,
+  resources,
 }: Props) {
   const { i18n } = useLocale();
   const timezone = useCalendarStore((state) => state.timezone);
@@ -60,6 +63,34 @@ export function DateValues({
       return timezone.split("/").pop()?.replace(/_/g, " ") || timezone;
     }
   };
+
+  if (resources) {
+    return (
+      <div
+        ref={containerNavRef}
+        className={classNames(
+          "bg-default dark:bg-cal-muted top-(--calendar-dates-sticky-offset,0px) z-80 sticky flex-none border-b",
+          borderColor === "subtle" ? "border-b-subtle" : "border-b-default"
+        )}>
+        <div className="text-subtle flex leading-6">
+          <div className="bg-default dark:bg-cal-muted sticky left-0 z-10 flex w-16 flex-none items-center justify-center">
+            {showTimezone && timezone && (
+              <span className="text-muted text-xs font-medium">{getTimezoneDisplay()}</span>
+            )}
+          </div>
+          {resources.map((resource) => (
+            <div
+              key={resource.id}
+              data-testid="calendar-resource-header"
+              title={resource.name}
+              className="text-emphasis min-w-0 flex-1 truncate px-2 py-3 text-center text-xs font-medium">
+              {resource.name}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

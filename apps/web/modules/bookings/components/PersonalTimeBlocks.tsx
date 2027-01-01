@@ -43,11 +43,14 @@ export function TimeBlockEditor({
   initial,
   timezone,
   close,
+  onSaved,
 }: {
   owner: number;
   initial: Date | Block;
   timezone: string;
   close: () => void;
+  /** Chamado depois de criar ou editar, não ao apagar */
+  onSaved?: () => void;
 }) {
   const { t } = useLocale();
   const queryClient = useQueryClient();
@@ -92,6 +95,7 @@ export function TimeBlockEditor({
             }
       );
       if (!result) throw new Error("disabled");
+      if (!remove) onSaved?.();
       close();
     } catch (e) {
       setError(t(e instanceof Error && e.message === "409" ? "agenda_block_conflict" : "agenda_block_error"));

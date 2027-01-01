@@ -1,6 +1,10 @@
 import { eventTypeMetaDataSchemaWithTypedApps } from "@calcom/app-store/zod-utils";
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
 import { canManageSeatBooking, hasSeatLocationSource } from "@calcom/features/bookings/lib/get-booking";
+import {
+  findNextSeriesOccurrence,
+  isNoticeSeries,
+} from "@calcom/features/bookings/lib/nexusNoticeSeries";
 import getBookingInfo from "@calcom/features/bookings/lib/getBookingInfo";
 import { BookingRepository } from "@calcom/features/bookings/repositories/BookingRepository";
 import { getDefaultEvent } from "@calcom/features/eventtypes/lib/defaultEvents";
@@ -10,6 +14,7 @@ import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import { markdownToSafeHTML } from "@calcom/lib/markdownToSafeHTML";
 import { maybeGetBookingUidFromSeat } from "@calcom/lib/server/maybeGetBookingUidFromSeat";
 import prisma from "@calcom/prisma";
+import { BookingStatus } from "@calcom/prisma/enums";
 import { customInputSchema } from "@calcom/prisma/zod-utils";
 import { meRouter } from "@calcom/trpc/server/routers/viewer/me/_router";
 import type { inferSSRProps } from "@lib/types/inferSSRProps";
@@ -68,6 +73,28 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
   const maybeBookingUidFromSeat = await maybeGetBookingUidFromSeat(prisma, uid);
   if (maybeBookingUidFromSeat.uid) uid = maybeBookingUidFromSeat.uid;
   if (maybeBookingUidFromSeat.seatReferenceUid) seatReferenceUid = maybeBookingUidFromSeat.seatReferenceUid;
+
+  // Link do aviso de série: a página esconde o botão em data passada ou cancelada, então abre a próxima.
+  if (parsedQuery.data.allRemainingBookings && !seatReferenceUid) {
+    const clicked = await prisma.booking.findUnique({
+      where: { uid },
+      select: { recurringEventId: true, metadata: true, status: true, endTime: true },
+    });
+    if (
+      clicked?.recurringEventId &&
+      isNoticeSeries(clicked) &&
+      (clicked.status === BookingStatus.CANCELLED || clicked.endTime < new Date())
+    ) {
+      const next = await findNextSeriesOccurrence(clicked.recurringEventId);
+      if (next) {
+        const query = new URLSearchParams();
+        for (const [key, value] of Object.entries(context.query)) {
+          if (key !== "uid" && typeof value === "string") query.set(key, value);
+        }
+        return { redirect: { destination: `/booking/${next.uid}?${query}`, permanent: false } } as const;
+      }
+    }
+  }
 
   const { bookingInfoRaw, bookingInfo } = await getBookingInfo(uid);
 

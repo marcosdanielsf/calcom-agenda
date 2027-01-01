@@ -12,6 +12,7 @@ export function ManageLink(props: { calEvent: CalendarEvent; attendee: Person })
       type: props.calEvent.type,
       organizer: props.calEvent.organizer,
       recurringEvent: props.calEvent.recurringEvent,
+      cancelAllRemaining: props.calEvent.cancelAllRemaining,
       bookerUrl: props.calEvent.bookerUrl,
       uid: props.calEvent.uid,
       attendeeSeatId: props.calEvent.attendeeSeatId,
