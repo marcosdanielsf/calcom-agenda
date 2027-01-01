@@ -264,7 +264,7 @@ export async function getBookings({
         bookingQueries.push({
           query: kysely.selectFrom("Booking")
             .select(["Booking.id", "Booking.startTime", "Booking.endTime", "Booking.createdAt", "Booking.updatedAt"])
-            .where("Booking.eventTypeId", "in", [...managedEvents]),
+            .where("Booking.eventTypeId", "in", Array.from(managedEvents)),
           tables: ["Booking"],
         });
       }

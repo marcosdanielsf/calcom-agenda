@@ -203,6 +203,7 @@ export class MembershipRepository {
             },
             eventTypes: {
               select: {
+                updatedAt: true,
                 ...eventTypeSelect,
                 hashedLink: true,
                 users: { select: userSelect },
