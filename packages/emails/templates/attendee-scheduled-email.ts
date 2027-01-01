@@ -88,8 +88,12 @@ export default class AttendeeScheduledEmail extends BaseEmail {
         if (!event.seatsPerTimeSlot) {
           // The constructor did not strip this one. Copy, because other emails share the object.
           this.seatFields = event.userFieldsResponses;
+          const { bookingSeat: _seat, phoneNumber: _phone, ...recipient } = this.attendee;
           event = this.calEvent = {
             ...event,
+            attendees: [recipient],
+            cancellationReason: event.isWholeBookingChange ? event.cancellationReason : null,
+            rescheduledBy: undefined,
             location: null,
             description: null,
             additionalNotes: null,
