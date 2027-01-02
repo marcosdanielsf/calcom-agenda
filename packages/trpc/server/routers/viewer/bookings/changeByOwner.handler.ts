@@ -20,6 +20,7 @@ const fields = {
   rescheduled: true,
   paid: true,
   metadata: true,
+  fromReschedule: true,
   payment: { select: { id: true }, take: 1 },
   eventType: { select: { disableCancelling: true, seatsPerTimeSlot: true, description: true } },
 } as const;
@@ -51,7 +52,12 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
   const eventChanged =
     input.action === "edit" && (input.title !== undefined || input.description !== undefined);
   if (input.action === "edit" && !eventChanged && input.internalNote === undefined) refuse();
-  if (input.action === "edit" && anchor.status !== "ACCEPTED") refuse();
+  // A note is written after the meeting and touches neither the calendar nor the guest.
+  const noteOnly = input.action === "edit" && !eventChanged;
+  // Each date has its own note: never replace them in bulk.
+  if (noteOnly && input.scope !== "one") refuse();
+  if (input.action === "edit" && anchor.status !== "ACCEPTED" && !(noteOnly && anchor.status === "PENDING"))
+    refuse();
   if (!active && !inactive) refuse();
   if (input.action === "remove") {
     // Do not cancel a live booking if this server has not yet installed the archive column.
@@ -73,7 +79,7 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
         ...(input.scope === "one" ? { uid: anchor.uid } : {}),
         ...(input.scope === "following"
           ? { startTime: { gte: anchor.startTime } }
-          : !inactive && !hideOnly
+          : !inactive && !hideOnly && !noteOnly
             ? { startTime: { gt: now } }
             : {}),
       },
@@ -91,6 +97,14 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
     for (const row of targets) {
       if (row.rescheduled || row.userId !== owner.id || row.status !== anchor.status) refuse();
       if (inactive || hideOnly) continue;
+      const clinical =
+        !!row.metadata &&
+        typeof row.metadata === "object" &&
+        !Array.isArray(row.metadata) &&
+        ("nexusClinicalReturnCorrelation" in row.metadata || "nexusAppointmentTenant" in row.metadata);
+      // Clinical notes belong in the patient record, not here.
+      if (clinical) refuse();
+      if (noteOnly) continue;
       if (
         !row.eventType ||
         row.eventType.seatsPerTimeSlot ||
@@ -114,13 +128,6 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
         input.description !== undefined &&
         row.metadata !== null &&
         (typeof row.metadata !== "object" || Array.isArray(row.metadata))
-      )
-        refuse();
-      if (
-        row.metadata &&
-        typeof row.metadata === "object" &&
-        !Array.isArray(row.metadata) &&
-        ("nexusClinicalReturnCorrelation" in row.metadata || "nexusAppointmentTenant" in row.metadata)
       )
         refuse();
     }
@@ -170,11 +177,11 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
                 userId: owner.id,
                 recurringEventId: series,
                 eventTypeId: anchor.eventTypeId,
-                status: "ACCEPTED",
+                status: anchor.status,
                 updatedAt: row.updatedAt,
-                startTime: { gt: new Date() },
-                paid: false,
-                payment: { none: {} },
+                ...(noteOnly
+                  ? { rescheduled: row.rescheduled }
+                  : { startTime: { gt: new Date() }, paid: false, payment: { none: {} } }),
               },
               data: {
                 // A note lives in another table: bump the version so a stale dialog cannot overwrite it.
@@ -185,13 +192,14 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
                   : {}),
               },
             });
-            if (result.count === 1 && input.internalNote !== undefined) {
+            if (result.count === 1 && input.internalNote !== undefined && row.id === anchor.id) {
               await tx.bookingInternalNote.deleteMany({
-                where: { bookingId: row.id, createdById: owner.id, notePresetId: null },
+                where: { bookingId: row.id, notePresetId: null },
               });
-              if (input.internalNote) {
+              // After a reschedule an empty row is what keeps the earlier note from coming back.
+              if (input.internalNote || row.fromReschedule) {
                 await tx.bookingInternalNote.create({
-                  data: { bookingId: row.id, createdById: owner.id, text: input.internalNote },
+                  data: { bookingId: row.id, createdById: owner.id, text: input.internalNote ?? "" },
                 });
               }
             }
@@ -233,7 +241,12 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
         logger.error(
           `changeByOwner ${input.action} stopped at booking ${row.uid}: ${failure?.name ?? "Error"} ${
             failure?.statusCode ?? failure?.code ?? ""
-          } ${String(failure?.message ?? error).slice(0, 200)}`
+          } ${
+            // A database error message repeats the query arguments, which would include the note text.
+            input.action === "edit" && input.internalNote !== undefined
+              ? ""
+              : String(failure?.message ?? error).slice(0, 200)
+          }`
         );
         // 502 is handleCancelBooking saying it cancelled but could not confirm the calendar or the notice.
         const cancelledOnly =
@@ -245,19 +258,22 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
   });
 }
 
-/** The organizer's own note on an appointment. Anyone else gets NOT_FOUND. */
+/** The organizer's note on an appointment. Anyone else gets NOT_FOUND. */
 export async function ownerNoteHandler(owner: { id: number }, input: { uid: string }) {
-  const booking = await prisma.booking.findFirst({
-    where: { uid: input.uid, userId: owner.id },
-    select: {
-      internalNote: {
-        where: { createdById: owner.id, notePresetId: null },
-        orderBy: { id: "desc" },
-        take: 1,
-        select: { text: true },
-      },
+  const select = {
+    fromReschedule: true,
+    internalNote: {
+      where: { notePresetId: null },
+      orderBy: { id: "desc" as const },
+      take: 1,
+      select: { text: true },
     },
-  });
+  };
+  let booking = await prisma.booking.findFirst({ where: { uid: input.uid, userId: owner.id }, select });
   if (!booking) throw new TRPCError({ code: "NOT_FOUND" });
-  return { text: booking.internalNote[0]?.text ?? "" };
+  // A reschedule creates a new booking: read the note from the one it replaced, without touching that flow.
+  for (let hop = 0; hop < 10 && booking && !booking.internalNote.length && booking.fromReschedule; hop++) {
+    booking = await prisma.booking.findFirst({ where: { uid: booking.fromReschedule }, select });
+  }
+  return { text: booking?.internalNote[0]?.text ?? "" };
 }

@@ -2,7 +2,7 @@ import { HttpError } from "@calcom/lib/http-error";
 import { Frequency } from "@calcom/prisma/zod-utils";
 import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { changeByOwnerHandler } from "./changeByOwner.handler";
+import { changeByOwnerHandler, ownerNoteHandler } from "./changeByOwner.handler";
 import { changeByOwnerInput } from "./changeByOwner.schema";
 import { createByOwnerHandler, NEXUS_OWNER_BOOKING_ORIGIN } from "./createByOwner.handler";
 import { ZCreateByOwnerInputSchema } from "./createByOwner.schema";
@@ -51,7 +51,10 @@ vi.mock("@calcom/prisma", () => ({
     $executeRaw: (...args: unknown[]) => mockArchive(...args),
     $queryRaw: async () => [{ ready: true }],
     $transaction: (run: (tx: unknown) => unknown) =>
-      run({ booking: { updateMany: (...args: unknown[]) => mockRename(...args) } }),
+      run({
+        booking: { updateMany: (...args: unknown[]) => mockRename(...args) },
+        bookingInternalNote: { deleteMany: async () => ({}), create: async () => ({}) },
+      }),
   },
   default: {},
 }));
@@ -213,6 +216,20 @@ describe("changeByOwnerHandler", () => {
     expect(mockSync).toHaveBeenCalledTimes(1);
     expect(mockSync.mock.calls[0][1].description).toBe("");
     expect(mockSync.mock.calls[0][2]).toBe(true);
+  });
+  it("hides the internal note from anyone but the organizer", async () => {
+    mockSelected.mockResolvedValueOnce(null);
+    await expect(ownerNoteHandler({ id: 7 }, { uid: row.uid })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(mockSelected.mock.calls[0][0].where).toEqual({ uid: row.uid, userId: 7 });
+  });
+  it("refuses a title change on a past appointment", async () => {
+    const past = { ...row, startTime: new Date("2020-05-01T12:00Z") };
+    mockSelected.mockResolvedValueOnce(past);
+    mockFindSeries.mockResolvedValueOnce([past]);
+    await expect(
+      changeByOwnerHandler(owner, { uid: row.uid, action: "edit", scope: "one", title: "X", version: null })
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mockRename).not.toHaveBeenCalled();
   });
   it("refuses a whole series if an occurrence requires payment handling", async () => {
     mockFindSeries.mockResolvedValueOnce([row, { ...row, id: 102, paid: true }]);

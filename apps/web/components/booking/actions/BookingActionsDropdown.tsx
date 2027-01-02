@@ -232,6 +232,12 @@ export function BookingActionsDropdown({
     !hasPayment &&
     !booking.eventType.seatsPerTimeSlot &&
     !booking.rescheduled;
+  // Clinical appointments keep their notes in the patient record.
+  const isClinical = ["nexusClinicalReturnCorrelation", "nexusAppointmentTenant"].some((key) =>
+    Object.keys(Object(booking.metadata)).includes(key)
+  );
+  // Same rule as the server: the note can be written before and after the appointment.
+  const canEditNote = isHost && (isConfirmed || isPending) && !booking.rescheduled && !isClinical;
   const hasStarted = new Date() >= new Date(booking.startTime);
   // Same rule as the server: an upcoming active appointment is cancelled before leaving the list.
   const cancelBeforeRemove = (isConfirmed || isPending) && !hasStarted;
@@ -272,7 +278,7 @@ export function BookingActionsDropdown({
   const [note, setNote] = useState<string | null>(null);
   const savedNote = trpc.viewer.bookings.ownerNote.useQuery(
     { uid: booking.uid },
-    { enabled: operation === "edit", gcTime: 0 }
+    { enabled: operation === "edit" && !isClinical, staleTime: 0, gcTime: 0 }
   );
   const noteChanged = note !== null && note !== savedNote.data?.text;
   const closeChange = async () => {
@@ -521,6 +527,9 @@ export function BookingActionsDropdown({
                   operation === "edit"
                     ? {
                         ...selection,
+                        // A note alone always belongs to the opened date only.
+                        scope:
+                          title !== booking.title || description !== originalDescription ? scope : "one",
                         action: "edit",
                         ...(title !== booking.title ? { title: title.trim() } : {}),
                         ...(description !== originalDescription
@@ -537,7 +546,9 @@ export function BookingActionsDropdown({
                 );
               }}>
               <p className="break-words font-medium">{booking.title}</p>
-              {isRecurring && !(operation === "remove" && hasStarted && (isConfirmed || isPending)) && (
+              {isRecurring &&
+                !(operation === "edit" && !canRename) &&
+                !(operation === "remove" && hasStarted && (isConfirmed || isPending)) && (
                 <fieldset className="space-y-2" disabled={change.isPending}>
                   <legend>{t("agenda_apply_to")}</legend>
                   {(["one", "following", "all"] as const).map((value) => (
@@ -569,7 +580,7 @@ export function BookingActionsDropdown({
                     <input
                       className="mt-1 w-full rounded-md border border-default bg-default p-2"
                       value={title}
-                      disabled={change.isPending}
+                      disabled={change.isPending || !canRename}
                       required
                       maxLength={200}
                       onChange={(event) => setTitle(event.target.value)}
@@ -580,22 +591,26 @@ export function BookingActionsDropdown({
                     <textarea
                       className="mt-1 w-full rounded-md border border-default bg-default p-2"
                       value={description}
-                      disabled={change.isPending}
+                      disabled={change.isPending || !canRename}
                       maxLength={4000}
                       onChange={(event) => setDescription(event.target.value)}
                     />
                   </label>
-                  <label className="block">
-                    {t("agenda_internal_note")}
-                    <textarea
-                      className="mt-1 w-full rounded-md border border-default bg-default p-2"
-                      value={note ?? savedNote.data?.text ?? ""}
-                      disabled={change.isPending || !savedNote.data}
-                      maxLength={4000}
-                      onChange={(event) => setNote(event.target.value)}
-                    />
-                  </label>
-                  {savedNote.isError && <p className="text-error">{t("agenda_internal_note_unavailable")}</p>}
+                  {!isClinical && (
+                    <>
+                    <label className="block">
+                      {t("agenda_internal_note")}
+                      <textarea
+                        className="mt-1 w-full rounded-md border border-default bg-default p-2"
+                        value={note ?? savedNote.data?.text ?? ""}
+                        disabled={change.isPending || savedNote.isFetching || savedNote.isError || !savedNote.data}
+                        maxLength={4000}
+                        onChange={(event) => setNote(event.target.value)}
+                      />
+                    </label>
+                    {savedNote.isError && <p className="text-error">{t("agenda_internal_note_unavailable")}</p>}
+                    </>
+                  )}
                   {isRecurring && scope === "one" && rescheduleOne?.href && (
                     <Button
                       type="button"
@@ -768,6 +783,7 @@ export function BookingActionsDropdown({
     return (
       canRemove ||
       canRename ||
+      canEditNote ||
       hasAvailablePendingAction ||
       hasAvailableEditAction ||
       hasAvailableAfterAction ||
@@ -947,7 +963,7 @@ export function BookingActionsDropdown({
                 </DropdownItem>
               </DropdownMenuItem>
             </Tooltip>
-            {canRename && (
+            {(canRename || canEditNote) && (
               <DropdownMenuItem className="rounded-lg">
                 <DropdownItem
                   type="button"
