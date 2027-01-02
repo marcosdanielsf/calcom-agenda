@@ -3149,6 +3149,7 @@
   "choose_event_type_in_agent_setup": "Escolha um tipo de evento na configuração do agente.",
   "agenda_mark_attended": "Marcar como compareceu",
   "agenda_unmark_attended": "Desmarcar como compareceu",
+  "agenda_change_cancelled_only": "O compromisso foi cancelado, mas não deu para confirmar o calendário conectado ou o aviso. Confira o calendário e use Apagar de novo para tirar da lista.",
   "mark_as_no_show": "Marcar como não compareceu",
   "unmark_as_no_show": "Desmarcar como não compareceu",
   "account_unlinked_success": "Conta vinculada com sucesso",

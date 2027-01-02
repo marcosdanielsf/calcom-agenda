@@ -177,6 +177,7 @@ describe("changeByOwnerHandler", () => {
       completed: 1,
       total: 3,
       uncertain: true,
+      cancelledOnly: false,
     });
     expect(mockFindSeries.mock.calls[0][0].where).toMatchObject({
       userId: 42,

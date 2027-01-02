@@ -3,6 +3,7 @@ import { v4 as uuidv4, v5 as uuidv5 } from "uuid";
 import type { z } from "zod";
 
 import { getCalendar } from "@calcom/app-store/_utils/getCalendar";
+import { getDailyAppKeys } from "@calcom/app-store/dailyvideo/lib/getDailyAppKeys";
 import { FAKE_DAILY_CREDENTIAL } from "@calcom/app-store/dailyvideo/lib/VideoApiAdapter";
 import { appKeysSchema as calVideoKeysSchema } from "@calcom/app-store/dailyvideo/zod";
 import { getLocationFromApp, MeetLocationType, MSTeamsLocationType } from "@calcom/app-store/locations";
@@ -138,6 +139,28 @@ export type EventManagerInitParams = {
 
 // Calendar and conference adapters commonly resolve void on a successful DELETE.
 // The dispatchers return an empty object when an adapter is missing.
+// Leaves out video references with nothing to delete: the meeting was never created (no uid),
+// or it is Cal Video and the app has no API key.
+async function withoutUnreachableMeetings(references: PartialReference[]) {
+  let dailyHasNoKey: boolean | undefined;
+  const kept: PartialReference[] = [];
+  for (const reference of references) {
+    if (reference.type.includes("_video")) {
+      if (!reference.uid) continue;
+      if (reference.type === "daily_video") {
+        dailyHasNoKey ??= await getDailyAppKeys().then(
+          () => false,
+          // Only a missing key. A database error still counts as a deletion we could not confirm.
+          (error: unknown) => error instanceof Error && error.name === "ZodError"
+        );
+        if (dailyHasNoKey) continue;
+      }
+    }
+    kept.push(reference);
+  }
+  return kept;
+}
+
 function deletionAcknowledged(outcome: unknown) {
   if (outcome === undefined || outcome === "" || outcome === true) return true;
   if (!outcome || typeof outcome !== "object") return false;
@@ -825,6 +848,9 @@ export default class EventManager {
       videoReferences = [],
       crmReferences = [],
       allPromises = [];
+
+    // A checked deletion must not wait for a room that cannot exist. Calendars stay checked.
+    if (verifyDeletion) bookingReferences = await withoutUnreachableMeetings(bookingReferences);
 
     for (const reference of bookingReferences) {
       if (reference.type.includes("_calendar") && !reference.type.includes("other_calendar")) {

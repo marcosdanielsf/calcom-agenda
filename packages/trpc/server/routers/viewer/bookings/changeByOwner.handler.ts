@@ -1,5 +1,6 @@
 import { ownerDescription } from "@calcom/features/bookings/lib/ownerDescription";
 import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowError";
+import logger from "@calcom/lib/logger";
 import { prisma } from "@calcom/prisma";
 import { withBookingSeriesLock } from "@calcom/prisma/withBookingSeriesLock";
 import { TRPCError } from "@trpc/server";
@@ -137,7 +138,13 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
                 recurringEventId: series,
                 status: row.status,
               },
-              bookingData: { uid: row.uid, cancelledBy: owner.email, cancellationReason: input.reason },
+              bookingData: {
+                uid: row.uid,
+                cancelledBy: owner.email,
+                cancellationReason: input.reason,
+                // Delete only asks for confirmation; the reason is optional even if "Cancel" requires one.
+                skipCancellationReasonValidation: true,
+              },
             });
             if (!result.success) refuse();
           }
@@ -199,10 +206,19 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
           await updateCalendarEvent(booking, event, true);
         }
         completed++;
-      } catch {
-        return { completed, total: targets.length, uncertain: true };
+      } catch (error) {
+        const failure = error as { name?: string; code?: string; statusCode?: number; message?: string } | null;
+        logger.error(
+          `changeByOwner ${input.action} stopped at booking ${row.uid}: ${failure?.name ?? "Error"} ${
+            failure?.statusCode ?? failure?.code ?? ""
+          } ${String(failure?.message ?? error).slice(0, 200)}`
+        );
+        // 502 is handleCancelBooking saying it cancelled but could not confirm the calendar or the notice.
+        const cancelledOnly =
+          input.action === "remove" && failure?.statusCode === 502;
+        return { completed, total: targets.length, uncertain: true, cancelledOnly };
       }
     }
-    return { completed, total: targets.length, uncertain: false };
+    return { completed, total: targets.length, uncertain: false, cancelledOnly: false };
   });
 }
