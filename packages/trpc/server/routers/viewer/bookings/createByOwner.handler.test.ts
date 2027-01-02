@@ -50,6 +50,8 @@ vi.mock("@calcom/prisma", () => ({
     },
     $executeRaw: (...args: unknown[]) => mockArchive(...args),
     $queryRaw: async () => [{ ready: true }],
+    $transaction: (run: (tx: unknown) => unknown) =>
+      run({ booking: { updateMany: (...args: unknown[]) => mockRename(...args) } }),
   },
   default: {},
 }));
