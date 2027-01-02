@@ -267,7 +267,7 @@ describe("Booking Actions", () => {
       expect(actionIds).toContain("add_members");
     });
 
-    it("should include reassign action for round robin events with no host groups", () => {
+    it("should not offer reassign yet for round robin events with no host groups", () => {
       const context = createMockContext({
         booking: {
           ...createMockContext().booking,
@@ -281,10 +281,10 @@ describe("Booking Actions", () => {
       const actions = getEditEventActions(context);
 
       const reassignAction = actions.find((a) => a.id === "reassign");
-      expect(reassignAction).toBeDefined();
+      expect(reassignAction).toBeUndefined();
     });
 
-    it("should include reassign action for round robin events with one host group", () => {
+    it("should not offer reassign yet for round robin events with one host group", () => {
       const context = createMockContext({
         booking: {
           ...createMockContext().booking,
@@ -298,7 +298,7 @@ describe("Booking Actions", () => {
       const actions = getEditEventActions(context);
 
       const reassignAction = actions.find((a) => a.id === "reassign");
-      expect(reassignAction).toBeDefined();
+      expect(reassignAction).toBeUndefined();
     });
 
     it("should exclude reassign action for round robin events with more than one host groups", () => {
@@ -389,24 +389,6 @@ describe("Booking Actions", () => {
       expect(addMembersAction?.disabled).toBe(true);
     });
 
-    it("should disable reassign for cancelled round robin bookings", () => {
-      const context = createMockContext({
-        isCancelled: true,
-        booking: {
-          ...createMockContext().booking,
-          eventType: {
-            ...createMockContext().booking.eventType,
-            schedulingType: SchedulingType.ROUND_ROBIN,
-            hostGroups: [],
-          },
-        },
-      });
-      const actions = getEditEventActions(context);
-
-      const reassignAction = actions.find((a) => a.id === "reassign");
-      expect(reassignAction?.disabled).toBe(true);
-    });
-
     it("should enable edit actions for upcoming active bookings", () => {
       const context = createMockContext({
         isBookingInPast: false,
@@ -425,11 +407,9 @@ describe("Booking Actions", () => {
 
       const changeLocationAction = actions.find((a) => a.id === "change_location");
       const addMembersAction = actions.find((a) => a.id === "add_members");
-      const reassignAction = actions.find((a) => a.id === "reassign");
 
       expect(changeLocationAction?.disabled).toBe(false);
       expect(addMembersAction?.disabled).toBe(false);
-      expect(reassignAction?.disabled).toBe(false);
     });
   });
 

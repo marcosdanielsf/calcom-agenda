@@ -25,7 +25,6 @@ import { AddGuestsDialog } from "@components/dialog/AddGuestsDialog";
 import { CancelBookingDialog } from "@components/dialog/CancelBookingDialog";
 import { ChargeCardDialog } from "@components/dialog/ChargeCardDialog";
 import { EditLocationDialog } from "@components/dialog/EditLocationDialog";
-import { ReassignDialog } from "@components/dialog/ReassignDialog";
 import { RejectionReasonDialog } from "@components/dialog/RejectionReasonDialog";
 import { ReportBookingDialog } from "@components/dialog/ReportBookingDialog";
 import { RescheduleDialog } from "@components/dialog/RescheduleDialog";
@@ -114,8 +113,6 @@ export function BookingActionsDropdown({
   const setIsNoShowDialogOpen = useBookingActionsStoreContext((state) => state.setIsNoShowDialogOpen);
   const isOpenRescheduleDialog = useBookingActionsStoreContext((state) => state.isOpenRescheduleDialog);
   const setIsOpenRescheduleDialog = useBookingActionsStoreContext((state) => state.setIsOpenRescheduleDialog);
-  const isOpenReassignDialog = useBookingActionsStoreContext((state) => state.isOpenReassignDialog);
-  const setIsOpenReassignDialog = useBookingActionsStoreContext((state) => state.setIsOpenReassignDialog);
   const isOpenSetLocationDialog = useBookingActionsStoreContext((state) => state.isOpenSetLocationDialog);
   const setIsOpenLocationDialog = useBookingActionsStoreContext((state) => state.setIsOpenLocationDialog);
   const isOpenAddGuestsDialog = useBookingActionsStoreContext((state) => state.isOpenAddGuestsDialog);
@@ -379,9 +376,7 @@ export function BookingActionsDropdown({
           ? () => setIsOpenLocationDialog(true)
           : action.id === "add_members"
             ? () => setIsOpenAddGuestsDialog(true)
-            : action.id === "reassign"
-              ? () => setIsOpenReassignDialog(true)
-              : undefined,
+            : undefined,
   })) as ActionType[];
 
   const baseAfterEventActions = getAfterEventActions(actionContext);
@@ -682,15 +677,6 @@ export function BookingActionsDropdown({
         setIsOpenDialog={setIsOpenRescheduleDialog}
         bookingUid={booking.uid}
       />
-      {isOpenReassignDialog && (
-        <ReassignDialog
-          isOpenDialog={isOpenReassignDialog}
-          setIsOpenDialog={setIsOpenReassignDialog}
-          bookingId={booking.id}
-          teamId={booking.eventType?.team?.id || 0}
-          isManagedEvent={booking.eventType?.parentId != null}
-        />
-      )}
       <EditLocationDialog
         booking={booking}
         saveLocation={saveLocation}
