@@ -61,6 +61,7 @@ async function handler(req: NextApiRequest & { userId?: number; traceContext: Tr
       bookingMeta: {
         userId: session?.user?.id || -1,
         hostname: req.headers.host || "",
+        requireNexusForm: true,
         forcedSlug: req.headers["x-cal-force-slug"] as string | undefined,
         traceContext: req.traceContext,
       },

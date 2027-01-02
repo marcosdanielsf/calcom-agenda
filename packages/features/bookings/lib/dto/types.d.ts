@@ -55,6 +55,8 @@ export type CreateBookingMeta = {
   userUuid?: string;
   // These used to come from headers but now we're passing them as params
   hostname?: string;
+  /** Reserva pela página pública: as perguntas obrigatórias do formulário do Nexus valem. Só as rotas públicas marcam. */
+  requireNexusForm?: boolean;
   forcedSlug?: string;
   noEmail?: boolean;
   traceContext?: TraceContext;

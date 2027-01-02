@@ -51,6 +51,7 @@ async function handler(req: NextApiRequest & RequestMeta) {
     bookingData: req.body,
     bookingMeta: {
       userId: session?.user?.id || -1,
+      requireNexusForm: !req.platformClientId,
       platformClientId: req.platformClientId,
       platformCancelUrl: req.platformCancelUrl,
       platformBookingUrl: req.platformBookingUrl,

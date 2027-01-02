@@ -561,8 +561,8 @@ async function handler(
 
   const bookingDataSchema = bookingDataSchemaGetter({
     view: rawBookingData.rescheduleUid ? "reschedule" : "booking",
-    // Só a reserva pública chega com hostname; ver relaxNexusFormFields.
-    bookingFields: hostname ? eventType.bookingFields : relaxNexusFormFields(eventType.bookingFields),
+    // Ver relaxNexusFormFields.
+    bookingFields: input.requireNexusForm ? eventType.bookingFields : relaxNexusFormFields(eventType.bookingFields),
   });
 
   const bookingData = await getBookingData({

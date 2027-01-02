@@ -70,6 +70,7 @@ export const handleNewRecurringBooking = async function (
       bookingData: recurringEventData,
       bookingMeta: {
         hostname: input.hostname || "",
+        requireNexusForm: input.requireNexusForm,
         forcedSlug: input.forcedSlug as string | undefined,
         ...handleBookingMeta,
       },
@@ -113,6 +114,7 @@ export const handleNewRecurringBooking = async function (
       bookingData: recurringEventData,
       bookingMeta: {
         hostname: input.hostname || "",
+        requireNexusForm: input.requireNexusForm,
         forcedSlug: input.forcedSlug as string | undefined,
         ...handleBookingMeta,
       },
