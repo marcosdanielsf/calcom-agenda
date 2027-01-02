@@ -1,3 +1,4 @@
+import { useEmailsOff } from "~/feature-flags/hooks/useFlags";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import { Badge } from "@calcom/ui/components/badge";
 import { CheckIcon } from "@coss/ui/icons";
@@ -28,6 +29,7 @@ export function DecoyBookingSuccessCard({
   location,
 }: DecoyBookingSuccessCardProps) {
   const { t } = useLocale();
+  const emailsOff = useEmailsOff();
 
   return (
     <div className="h-screen">
@@ -51,7 +53,11 @@ export function DecoyBookingSuccessCard({
                   </h3>
 
                   <div className="mt-3">
-                    <p className="text-default">{t("emailed_you_and_any_other_attendees")}</p>
+                    {emailsOff !== undefined && (
+                      <p className="text-default">
+                        {t(emailsOff ? "nexus_booking_confirmed_no_email" : "emailed_you_and_any_other_attendees")}
+                      </p>
+                    )}
                   </div>
 
                   <div className="border-subtle text-default mt-8 grid grid-cols-3 gap-x-4 border-t pt-8 text-left rtl:text-right sm:gap-x-0">
@@ -96,7 +102,7 @@ export function DecoyBookingSuccessCard({
                       )}
                     </div>
 
-                    {location && (
+                    {location && emailsOff === false && (
                       <>
                         <div className="mt-3 font-medium">{t("where")}</div>
                         <div className="col-span-2 mt-3">{t("web_conferencing_details_to_follow")}</div>

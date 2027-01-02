@@ -1,3 +1,4 @@
+import { useEmailsOff } from "~/feature-flags/hooks/useFlags";
 import type { Dispatch, SetStateAction } from "react";
 import { useState } from "react";
 
@@ -19,12 +20,19 @@ interface IRescheduleDialog {
 export const RescheduleDialog = (props: IRescheduleDialog) => {
   const { t } = useLocale();
   const utils = trpc.useUtils();
+  const emailsOff = useEmailsOff();
   const { isOpenDialog, setIsOpenDialog, bookingUid } = props;
   const [rescheduleReason, setRescheduleReason] = useState("");
 
   const { mutate: rescheduleApi, isPending } = trpc.viewer.bookings.requestReschedule.useMutation({
     async onSuccess() {
-      showToast(t("reschedule_request_sent"), "success");
+      const sentKey =
+        emailsOff === false
+          ? "reschedule_request_sent"
+          : emailsOff
+            ? "nexus_reschedule_requested_no_email"
+            : "nexus_reschedule_requested";
+      showToast(t(sentKey), "success");
       setIsOpenDialog(false);
       await utils.viewer.bookings.invalidate();
     },
@@ -43,7 +51,11 @@ export const RescheduleDialog = (props: IRescheduleDialog) => {
           </div>
           <div className="w-full md:pt-1">
             <DialogHeader title={t("send_reschedule_request")} />
-            <p className="text-subtle text-sm">{t("reschedule_modal_description")}</p>
+            {emailsOff !== undefined && (
+              <p className="text-subtle text-sm">
+                {t(emailsOff ? "nexus_reschedule_description_no_email" : "reschedule_modal_description")}
+              </p>
+            )}
             <p className="text-emphasis mb-2 mt-6 text-sm font-bold">
               {t("reason_for_reschedule_request")}
               <span className="text-subtle font-normal"> (Optional)</span>

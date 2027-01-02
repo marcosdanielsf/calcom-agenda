@@ -1,3 +1,4 @@
+import { useEmailsOff } from "~/feature-flags/hooks/useFlags";
 import { ownerDescription } from "@calcom/features/bookings/lib/ownerDescription";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
 import type { bookingMetadataSchema } from "@calcom/prisma/zod-utils";
@@ -75,6 +76,7 @@ export function BookingActionsDropdown({
   const { t } = useLocale();
   const utils = trpc.useUtils();
   const nexus = useNexusShell();
+  const emailsOff = useEmailsOff();
 
   const isRecurring = booking.recurringEventId !== null;
   const isTabRecurring = booking.listingStatus === "recurring";
@@ -598,7 +600,13 @@ export function BookingActionsDropdown({
                 </>
               ) : (
                 <>
-                  <p>{t(cancelBeforeRemove ? "agenda_cancel_remove_info" : "agenda_archive_info")}</p>
+                  <p>{cancelBeforeRemove && emailsOff === undefined ? null : t(
+                    !cancelBeforeRemove
+                      ? "agenda_archive_info"
+                      : emailsOff
+                        ? "nexus_cancel_remove_info_no_email"
+                        : "agenda_cancel_remove_info"
+                  )}</p>
                   {cancelBeforeRemove && (
                     <label className="block">
                       {t("cancellation_reason")}

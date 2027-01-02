@@ -467,7 +467,8 @@ export const getEventLocationValue = (eventLocations: LocationObject[], bookingL
 export function getSuccessPageLocationMessage(
   location: EventLocationType["type"],
   t: TFunction,
-  bookingStatus?: BookingStatus
+  bookingStatus?: BookingStatus,
+  emailsDisabled?: boolean
 ) {
   const eventLocationType = getLocationByType(location);
   let locationToDisplay = location;
@@ -476,6 +477,9 @@ export function getSuccessPageLocationMessage(
 
     if (bookingStatus === BookingStatus.CANCELLED || bookingStatus === BookingStatus.REJECTED) {
       locationToDisplay = t("web_conference");
+    } else if (emailsDisabled) {
+      // No link yet and nothing will be sent: name the provider and promise nothing.
+      locationToDisplay = getHumanReadableLocationValue(location, t);
     } else if (isConfirmed) {
       locationToDisplay = `${getHumanReadableLocationValue(location, t)}: ${t(
         "meeting_url_in_confirmation_email"

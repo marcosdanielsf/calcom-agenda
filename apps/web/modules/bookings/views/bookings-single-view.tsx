@@ -327,6 +327,12 @@ export default function Success(props: PageProps) {
       }
       return t(`needs_to_be_confirmed_or_rejected${titleSuffix}`);
     }
+    if (props.emailsDisabled) {
+      if (bookingInfo.status === BookingStatus.ACCEPTED) return t("nexus_booking_confirmed_no_email");
+      return bookingInfo.status === BookingStatus.PENDING
+        ? t(`needs_to_be_confirmed_or_rejected${titleSuffix}`)
+        : "";
+    }
     if (bookingInfo.user) {
       const isAttendee = bookingInfo.attendees.find((attendee) => attendee.email === session?.user?.email);
       const attendee = bookingInfo.attendees[0]?.name || bookingInfo.attendees[0]?.email || "Nameless";
@@ -364,13 +370,15 @@ export default function Success(props: PageProps) {
   const locationToDisplay = getSuccessPageLocationMessage(
     locationVideoCallUrl ? locationVideoCallUrl : location,
     t,
-    bookingInfo.status
+    bookingInfo.status,
+    props.emailsDisabled
   );
 
   const rescheduleLocationToDisplay = getSuccessPageLocationMessage(
     rescheduleLocation ?? "",
     t,
-    bookingInfo.status
+    bookingInfo.status,
+    props.emailsDisabled
   );
 
   const providerName = guessEventLocationType(location)?.label;
@@ -1099,7 +1107,7 @@ export default function Success(props: PageProps) {
                     </>
                   ))}
               </div>
-              {isGmail && !isFeedbackMode && (
+              {isGmail && !isFeedbackMode && !props.emailsDisabled && (
                 <Alert
                   className="main -mb-20 mt-4 inline-block ltr:text-left rtl:text-right sm:-mt-4 sm:mb-4 sm:w-full sm:max-w-xl sm:align-middle"
                   severity="warning"
