@@ -2,7 +2,7 @@
 // Criado: 2026-10-13 22:5x BRT. "Novo agendamento" como no Google Agenda: clique na célula vazia da grade
 // (ou no botão da barra) abre esta folha com o horário já preenchido; salvar cria a reserva pelo dono.
 
-import { useFlags } from "~/feature-flags/hooks/useFlags";
+import { useEmailsOff } from "~/feature-flags/hooks/useFlags";
 import dayjs from "@calcom/dayjs";
 import { useTimePreferences } from "@calcom/features/bookings/lib/timePreferences";
 import { useLocale } from "@calcom/lib/hooks/useLocale";
@@ -79,7 +79,7 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
   const { timezone } = useTimePreferences();
   const user = useMeQuery().data;
   const utils = trpc.useUtils();
-  const { emails: emailsDisabled } = useFlags();
+  const emailsOff = useEmailsOff();
 
   const eventTypesQuery = trpc.viewer.eventTypes.listWithTeam.useQuery();
   const services = useMemo<ServiceOption[]>(
@@ -466,13 +466,13 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
           {repeatFrequency && service?.firstLocation?.startsWith("integrations:") && (
             <Alert severity="warning" message={t("agenda_series_notice_video")} />
           )}
-          {!emailsDisabled && repeatFrequency && notifyAttendee && service && !service.firstLocation?.startsWith("integrations:") && (
+          {emailsOff === false && repeatFrequency && notifyAttendee && service && !service.firstLocation?.startsWith("integrations:") && (
             <p className="text-subtle text-sm">
               {t(service.firstLocation ? "agenda_series_notice_email" : "agenda_series_notice_maybe")}
             </p>
           )}
-          {emailsDisabled && <p className="text-subtle text-sm">{t("nexus_email_off_notice")}</p>}
-          {!emailsDisabled && !seriesByType && (
+          {emailsOff && <p className="text-subtle text-sm">{t("nexus_email_off_notice")}</p>}
+          {emailsOff === false && !seriesByType && (
             <Switch
               label={t("agenda_new_booking_notify")}
               data-testid="new-booking-notify"

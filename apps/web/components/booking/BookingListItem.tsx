@@ -1,4 +1,4 @@
-import { useFlags } from "~/feature-flags/hooks/useFlags";
+import { useEmailsOff } from "~/feature-flags/hooks/useFlags";
 import { getPaymentAppData } from "@calcom/app-store/_utils/payments/getPaymentAppData";
 import type { getEventLocationValue } from "@calcom/app-store/locations";
 import { getSuccessPageLocationMessage, guessEventLocationType } from "@calcom/app-store/locations";
@@ -190,10 +190,12 @@ function BookingListItem(booking: BookingItemProps & { nexusColumns?: Record<str
     booking.eventType.eventTypeColor &&
     booking.eventType.eventTypeColor[hasDarkTheme ? "darkEventTypeColor" : "lightEventTypeColor"];
 
+  const emailsOff = useEmailsOff();
   const locationToDisplay = getSuccessPageLocationMessage(
     locationVideoCallUrl ? locationVideoCallUrl : location,
     t,
-    booking.status
+    booking.status,
+    emailsOff !== false
   );
   const provider = guessEventLocationType(location);
 
@@ -233,10 +235,9 @@ function BookingListItem(booking: BookingItemProps & { nexusColumns?: Record<str
   } as BookingActionContext;
 
   const RequestSentMessage = () => {
-    const { emails: emailsDisabled } = useFlags();
     return (
       <Badge startIcon="send" size="md" variant="gray" data-testid="request_reschedule_sent">
-        {t(emailsDisabled ? "nexus_reschedule_requested" : "reschedule_request_sent")}
+        {t(emailsOff === false ? "reschedule_request_sent" : "nexus_reschedule_requested")}
       </Badge>
     );
   };

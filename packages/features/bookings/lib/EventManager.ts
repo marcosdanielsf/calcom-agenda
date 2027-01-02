@@ -153,6 +153,7 @@ async function withoutUnreachableMeetings(references: PartialReference[]) {
           // Only a missing key. A database error still counts as a deletion we could not confirm.
           (error: unknown) => error instanceof Error && error.name === "ZodError"
         );
+        if (dailyHasNoKey) log.warn("Skipping Cal Video room deletion: daily-video has no API key");
         if (dailyHasNoKey) continue;
       }
     }

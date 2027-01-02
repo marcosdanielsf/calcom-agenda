@@ -21,6 +21,10 @@ interface UseBookingLocationParams {
    * Booking status (optional)
    */
   bookingStatus?: BookingStatus;
+  /**
+   * When true, the message never refers to an email (optional)
+   */
+  emailsDisabled?: boolean;
 }
 
 interface UseBookingLocationReturn {
@@ -52,13 +56,14 @@ export function useBookingLocation({
   videoCallUrl,
   t,
   bookingStatus,
+  emailsDisabled,
 }: UseBookingLocationParams): UseBookingLocationReturn {
   const locationToDisplay = useMemo(() => {
     if (!location) return null;
 
     const effectiveLocation = videoCallUrl ?? location;
-    return getSuccessPageLocationMessage(effectiveLocation, t, bookingStatus);
-  }, [location, videoCallUrl, t, bookingStatus]);
+    return getSuccessPageLocationMessage(effectiveLocation, t, bookingStatus, emailsDisabled);
+  }, [location, videoCallUrl, t, bookingStatus, emailsDisabled]);
 
   const provider = useMemo(() => {
     if (!location) return null;

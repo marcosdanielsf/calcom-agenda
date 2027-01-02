@@ -30,3 +30,12 @@ export function useFlags(): Partial<AppFlags> {
   const query = trpc.viewer.features.map.useQuery();
   return query.data ?? initialData;
 }
+
+/**
+ * State of the "emails" kill switch: true means nothing is sent. Undefined until loaded, so screens
+ * can hold back any sentence about email instead of flashing a promise (useFlags starts with false).
+ */
+export function useEmailsOff(): boolean | undefined {
+  const flags = trpc.viewer.features.map.useQuery().data;
+  return flags && !!flags.emails;
+}

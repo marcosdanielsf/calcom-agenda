@@ -1,5 +1,6 @@
 "use client";
 
+import { useEmailsOff } from "~/feature-flags/hooks/useFlags";
 import dayjs from "@calcom/dayjs";
 import { useBookingLocation } from "@calcom/features/bookings/hooks";
 import { shouldShowFieldInCustomResponses } from "@calcom/lib/bookings/SystemField";
@@ -649,12 +650,14 @@ function WhereSection({
   meta: BookingMetaData | null;
 }) {
   const { t } = useLocale();
+  const emailsOff = useEmailsOff();
 
   const { locationToDisplay, provider, isLocationURL } = useBookingLocation({
     location: booking.location,
     videoCallUrl: meta?.videoCallUrl,
     t,
     bookingStatus: booking.status,
+    emailsDisabled: emailsOff !== false,
   });
 
   if (booking.rescheduled) {

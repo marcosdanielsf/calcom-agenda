@@ -1,5 +1,6 @@
 "use client";
 
+import { useEmailsOff } from "~/feature-flags/hooks/useFlags";
 import { getPaymentAppData } from "@calcom/app-store/_utils/payments/getPaymentAppData";
 import { getSuccessPageLocationMessage } from "@calcom/app-store/locations";
 import dayjs from "@calcom/dayjs";
@@ -61,6 +62,7 @@ const BtcpayPaymentComponent = dynamic(
 
 const PaymentPage: FC<PaymentPageProps> = (props) => {
   const { t, i18n } = useLocale();
+  const emailsOff = useEmailsOff();
   const [is24h, setIs24h] = useState(isBrowserLocale24h());
   const [date, setDate] = useState(dayjs.utc(props.booking.startTime));
   const [timezone, setTimezone] = useState<string | null>(null);
@@ -134,7 +136,7 @@ const PaymentPage: FC<PaymentPageProps> = (props) => {
                         <>
                           <div className="font-medium">{t("where")}</div>
                           <div className="col-span-2 mb-6">
-                            {getSuccessPageLocationMessage(props.booking.location, t)}
+                            {getSuccessPageLocationMessage(props.booking.location, t, undefined, emailsOff !== false)}
                           </div>
                         </>
                       )}
