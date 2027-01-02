@@ -3156,6 +3156,8 @@
   "nexus_reschedule_requested": "Reagendamento solicitado",
   "nexus_reschedule_requested_no_email": "Reagendamento solicitado. Avise o contato por outro canal.",
   "nexus_reschedule_description_no_email": "Isso cancelará a reunião agendada. Nenhum e-mail será enviado: avise quem agendou e peça que escolha outro horário.",
+  "agenda_internal_note": "Nota interna (só você vê)",
+  "agenda_internal_note_unavailable": "Não foi possível carregar a nota interna. Feche e abra de novo.",
   "mark_as_no_show": "Marcar como não compareceu",
   "unmark_as_no_show": "Desmarcar como não compareceu",
   "account_unlinked_success": "Conta vinculada com sucesso",

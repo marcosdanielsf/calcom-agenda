@@ -271,6 +271,13 @@ export function BookingActionsDropdown({
   const [reason, setReason] = useState("");
   // Shown inside the dialog: a toast alone went unnoticed when a change did not finish.
   const [changeError, setChangeError] = useState<string | null>(null);
+  // null means untouched: the field then shows the saved note and nothing is sent.
+  const [note, setNote] = useState<string | null>(null);
+  const savedNote = trpc.viewer.bookings.ownerNote.useQuery(
+    { uid: booking.uid },
+    { enabled: operation === "edit", gcTime: 0 }
+  );
+  const noteChanged = note !== null && note !== savedNote.data?.text;
   const closeChange = async () => {
     setOperation(null);
     // Refresh only after reading: a refetch can move the row and unmount this dialog.
@@ -288,6 +295,7 @@ export function BookingActionsDropdown({
     setTitle(booking.title);
     setDescription(originalDescription);
     setReason("");
+    setNote(null);
   };
   const change = trpc.viewer.bookings.changeByOwner.useMutation({
     onSuccess: async ({ uncertain, completed, total, cancelledOnly }) => {
@@ -523,6 +531,7 @@ export function BookingActionsDropdown({
                         ...(description !== originalDescription
                           ? { description: description.trim() || null }
                           : {}),
+                        ...(noteChanged ? { internalNote: note.trim() || null } : {}),
                       }
                     : {
                         ...selection,
@@ -581,16 +590,27 @@ export function BookingActionsDropdown({
                       onChange={(event) => setDescription(event.target.value)}
                     />
                   </label>
+                  <label className="block">
+                    {t("agenda_internal_note")}
+                    <textarea
+                      className="mt-1 w-full rounded-md border border-default bg-default p-2"
+                      value={note ?? savedNote.data?.text ?? ""}
+                      disabled={change.isPending || !savedNote.data}
+                      maxLength={4000}
+                      onChange={(event) => setNote(event.target.value)}
+                    />
+                  </label>
+                  {savedNote.isError && <p className="text-error">{t("agenda_internal_note_unavailable")}</p>}
                   {isRecurring && scope === "one" && rescheduleOne?.href && (
                     <Button
                       type="button"
                       color="secondary"
                       disabled={
-                        change.isPending || title !== booking.title || description !== originalDescription
+                        change.isPending || title !== booking.title || description !== originalDescription || noteChanged
                       }
                       data-testid="booking-series-reschedule-one"
                       href={
-                        change.isPending || title !== booking.title || description !== originalDescription
+                        change.isPending || title !== booking.title || description !== originalDescription || noteChanged
                           ? undefined
                           : rescheduleOne.href
                       }>
@@ -641,7 +661,8 @@ export function BookingActionsDropdown({
                   disabled={
                     !!changeError ||
                     (operation === "edit" &&
-                      (!title.trim() || (title === booking.title && description === originalDescription)))
+                      (!title.trim() ||
+                        (title === booking.title && description === originalDescription && !noteChanged)))
                   }>
                   {t(
                     operation === "edit"

@@ -3187,6 +3187,8 @@
   "nexus_reschedule_requested": "Reschedule requested",
   "nexus_reschedule_requested_no_email": "Reschedule requested. Let the contact know through another channel.",
   "nexus_reschedule_description_no_email": "This will cancel the scheduled meeting. No email will be sent: tell the scheduler to pick a new time.",
+  "agenda_internal_note": "Internal note (only you can see it)",
+  "agenda_internal_note_unavailable": "Couldn't load the internal note. Close and open again.",
   "mark_as_no_show": "Mark as no-show",
   "unmark_as_no_show": "Unmark no-show",
   "account_unlinked_success": "Account unlinked successfully",

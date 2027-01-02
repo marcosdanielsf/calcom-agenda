@@ -1,4 +1,5 @@
 import { MembershipRole } from "@calcom/prisma/enums";
+import { z } from "zod";
 import authedProcedure from "../../../procedures/authedProcedure";
 import { createTeamPbacProcedure } from "../../../procedures/pbacProcedures";
 import publicProcedure from "../../../procedures/publicProcedure";
@@ -26,6 +27,13 @@ export const bookingsRouter = router({
     const { changeByOwnerHandler } = await import("./changeByOwner.handler");
     return changeByOwnerHandler(ctx.user, input);
   }),
+
+  ownerNote: authedProcedure
+    .input(z.object({ uid: z.string().min(1).max(128) }))
+    .query(async ({ input, ctx }) => {
+      const { ownerNoteHandler } = await import("./changeByOwner.handler");
+      return ownerNoteHandler(ctx.user, input);
+    }),
 
   get: authedProcedure.input(ZGetInputSchema).query(async ({ input, ctx }) => {
     const { getHandler } = await import("./get.handler");

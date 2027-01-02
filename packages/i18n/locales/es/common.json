@@ -3168,6 +3168,8 @@
   "nexus_reschedule_requested": "Reprogramación solicitada",
   "nexus_reschedule_requested_no_email": "Reprogramación solicitada. Avisa al contacto por otro canal.",
   "nexus_reschedule_description_no_email": "Esto cancelará la reunión programada. No se enviará ningún correo: avisa a quien agendó y pídele que elija otro horario.",
+  "agenda_internal_note": "Nota interna (solo tú la ves)",
+  "agenda_internal_note_unavailable": "No se pudo cargar la nota interna. Cierra y vuelve a abrir.",
   "mark_as_no_show": "Marcar como no presentado",
   "unmark_as_no_show": "Desmarcar como no presentado",
   "account_unlinked_success": "Cuenta desvinculada con éxito",

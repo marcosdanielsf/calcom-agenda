@@ -18,6 +18,8 @@ export const changeByOwnerInput = z.discriminatedUnion("action", [
         .regex(/^[^<>\u0000]*$/)
         .nullable()
         .optional(),
+      // Note only the organizer sees. Never sent to the guest or to the external calendar.
+      internalNote: z.string().trim().max(4000).nullable().optional(),
     })
     .strict(),
   z

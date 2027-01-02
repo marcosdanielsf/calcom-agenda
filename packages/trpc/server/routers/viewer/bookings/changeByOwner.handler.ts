@@ -48,7 +48,9 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
   // A past occurrence is removed one by one: the rest of its series may still need cancelling.
   if (hideOnly && !inactive && input.scope !== "one") refuse();
   if (input.action === "edit" && cancelled) refuse();
-  if (input.action === "edit" && input.title === undefined && input.description === undefined) refuse();
+  const eventChanged =
+    input.action === "edit" && (input.title !== undefined || input.description !== undefined);
+  if (input.action === "edit" && !eventChanged && input.internalNote === undefined) refuse();
   if (input.action === "edit" && anchor.status !== "ACCEPTED") refuse();
   if (!active && !inactive) refuse();
   if (input.action === "remove") {
@@ -161,26 +163,46 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
             row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
               ? row.metadata
               : {};
-          const saved = await prisma.booking.updateMany({
-            where: {
-              id: row.id,
-              userId: owner.id,
-              recurringEventId: series,
-              eventTypeId: anchor.eventTypeId,
-              status: "ACCEPTED",
-              updatedAt: row.updatedAt,
-              startTime: { gt: new Date() },
-              paid: false,
-              payment: { none: {} },
-            },
-            data: {
-              ...(input.title !== undefined ? { title: input.title } : {}),
-              ...(input.description !== undefined
-                ? { metadata: { ...previous, nexusPublicDescription: input.description ?? "" } }
-                : {}),
-            },
+          const saved = await prisma.$transaction(async (tx) => {
+            const result = await tx.booking.updateMany({
+              where: {
+                id: row.id,
+                userId: owner.id,
+                recurringEventId: series,
+                eventTypeId: anchor.eventTypeId,
+                status: "ACCEPTED",
+                updatedAt: row.updatedAt,
+                startTime: { gt: new Date() },
+                paid: false,
+                payment: { none: {} },
+              },
+              data: {
+                // A note lives in another table: bump the version so a stale dialog cannot overwrite it.
+                updatedAt: new Date(),
+                ...(input.title !== undefined ? { title: input.title } : {}),
+                ...(input.description !== undefined
+                  ? { metadata: { ...previous, nexusPublicDescription: input.description ?? "" } }
+                  : {}),
+              },
+            });
+            if (result.count === 1 && input.internalNote !== undefined) {
+              await tx.bookingInternalNote.deleteMany({
+                where: { bookingId: row.id, createdById: owner.id, notePresetId: null },
+              });
+              if (input.internalNote) {
+                await tx.bookingInternalNote.create({
+                  data: { bookingId: row.id, createdById: owner.id, text: input.internalNote },
+                });
+              }
+            }
+            return result;
           });
           if (saved.count !== 1) refuse();
+          // Only title and public description exist in the external calendar.
+          if (!eventChanged) {
+            completed++;
+            continue;
+          }
           const {
             buildCalendarEvent,
             getBooking,
@@ -221,4 +243,21 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
     }
     return { completed, total: targets.length, uncertain: false, cancelledOnly: false };
   });
+}
+
+/** The organizer's own note on an appointment. Anyone else gets NOT_FOUND. */
+export async function ownerNoteHandler(owner: { id: number }, input: { uid: string }) {
+  const booking = await prisma.booking.findFirst({
+    where: { uid: input.uid, userId: owner.id },
+    select: {
+      internalNote: {
+        where: { createdById: owner.id, notePresetId: null },
+        orderBy: { id: "desc" },
+        take: 1,
+        select: { text: true },
+      },
+    },
+  });
+  if (!booking) throw new TRPCError({ code: "NOT_FOUND" });
+  return { text: booking.internalNote[0]?.text ?? "" };
 }
