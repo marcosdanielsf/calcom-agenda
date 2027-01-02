@@ -1,3 +1,4 @@
+import { deleteUserRecord } from "@calcom/features/users/lib/deleteUser";
 import { WEBAPP_URL } from "@calcom/lib/constants";
 import { CreationSource, RedirectType } from "@calcom/prisma/enums";
 import { UserSchema } from "@calcom/prisma/zod/modelSchema/UserSchema";
@@ -140,8 +141,8 @@ export const userAdminRouter = router({
       return { user, message: `User with id: ${user.id} updated successfully` };
     }),
   delete: authedAdminProcedureWithRequestedUser.input(userIdSchema).mutation(async ({ ctx }) => {
-    const { prisma, requestedUser } = ctx;
-    await prisma.user.delete({ where: { id: requestedUser.id } });
+    const { requestedUser } = ctx;
+    await deleteUserRecord(requestedUser.id);
     return { message: `User with id: ${requestedUser.id} deleted successfully` };
   }),
 });
