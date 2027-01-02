@@ -194,7 +194,7 @@ export async function changeByOwnerHandler(owner: { id: number; email: string },
             });
             if (result.count === 1 && input.internalNote !== undefined && row.id === anchor.id) {
               await tx.bookingInternalNote.deleteMany({
-                where: { bookingId: row.id, notePresetId: null },
+                where: { bookingId: row.id, createdById: owner.id, notePresetId: null },
               });
               // After a reschedule an empty row is what keeps the earlier note from coming back.
               if (input.internalNote || row.fromReschedule) {
@@ -263,7 +263,7 @@ export async function ownerNoteHandler(owner: { id: number }, input: { uid: stri
   const select = {
     fromReschedule: true,
     internalNote: {
-      where: { notePresetId: null },
+      where: { createdById: owner.id, notePresetId: null },
       orderBy: { id: "desc" as const },
       take: 1,
       select: { text: true },
