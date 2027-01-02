@@ -472,7 +472,7 @@ function NewBookingForm({ start, contact, onClose }: NewBookingSheetProps & { st
             </p>
           )}
           {emailsOff && <p className="text-subtle text-sm">{t("nexus_email_off_notice")}</p>}
-          {emailsOff === false && !seriesByType && (
+          {emailsOff !== true && !seriesByType && (
             <Switch
               label={t("agenda_new_booking_notify")}
               data-testid="new-booking-notify"
