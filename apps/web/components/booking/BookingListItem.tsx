@@ -1,3 +1,4 @@
+import { useFlags } from "~/feature-flags/hooks/useFlags";
 import { getPaymentAppData } from "@calcom/app-store/_utils/payments/getPaymentAppData";
 import type { getEventLocationValue } from "@calcom/app-store/locations";
 import { getSuccessPageLocationMessage, guessEventLocationType } from "@calcom/app-store/locations";
@@ -232,9 +233,10 @@ function BookingListItem(booking: BookingItemProps & { nexusColumns?: Record<str
   } as BookingActionContext;
 
   const RequestSentMessage = () => {
+    const { emails: emailsDisabled } = useFlags();
     return (
       <Badge startIcon="send" size="md" variant="gray" data-testid="request_reschedule_sent">
-        {t("reschedule_request_sent")}
+        {t(emailsDisabled ? "nexus_reschedule_requested" : "reschedule_request_sent")}
       </Badge>
     );
   };

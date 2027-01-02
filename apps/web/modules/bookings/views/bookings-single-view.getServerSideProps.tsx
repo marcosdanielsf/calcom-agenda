@@ -13,6 +13,7 @@ import { shouldHideBrandingForEvent } from "@calcom/features/profile/lib/hideBra
 import { parseRecurringEvent } from "@calcom/lib/isRecurringEvent";
 import { markdownToSafeHTML } from "@calcom/lib/markdownToSafeHTML";
 import { maybeGetBookingUidFromSeat } from "@calcom/lib/server/maybeGetBookingUidFromSeat";
+import { FeaturesRepository } from "@calcom/features/flags/features.repository";
 import prisma from "@calcom/prisma";
 import { BookingStatus } from "@calcom/prisma/enums";
 import { customInputSchema } from "@calcom/prisma/zod-utils";
@@ -314,6 +315,8 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
       isLoggedInUserHost,
       canViewHiddenData,
       internalNotePresets: internalNotes,
+      // The "emails" flag is cal.com's kill switch: enabled means nothing is sent.
+      emailsDisabled: await new FeaturesRepository(prisma).checkIfFeatureIsEnabledGlobally("emails"),
     },
   };
 }
