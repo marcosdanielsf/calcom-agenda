@@ -35,6 +35,26 @@ export const bookingsRouter = router({
       return ownerNoteHandler(ctx.user, input);
     }),
 
+  reassignOptions: authedProcedure
+    .input(z.object({ uid: z.string().min(1).max(128) }))
+    .query(async ({ input, ctx }) => {
+      const { reassignOptionsHandler } = await import("./changeByOwner.handler");
+      return reassignOptionsHandler(ctx.user, input);
+    }),
+
+  reassignByOwner: authedProcedure
+    .input(
+      z.object({
+        uid: z.string().min(1).max(128),
+        hostId: z.number().int().positive(),
+        version: z.string().datetime().nullable(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const { reassignByOwnerHandler } = await import("./changeByOwner.handler");
+      return reassignByOwnerHandler(ctx.user, input);
+    }),
+
   get: authedProcedure.input(ZGetInputSchema).query(async ({ input, ctx }) => {
     const { getHandler } = await import("./get.handler");
 

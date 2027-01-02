@@ -1,5 +1,5 @@
 import { isWithinMinimumRescheduleNotice } from "@calcom/features/bookings/lib/reschedule/isWithinMinimumRescheduleNotice";
-import { BookingStatus } from "@calcom/prisma/enums";
+import { BookingStatus, SchedulingType } from "@calcom/prisma/enums";
 import type { ActionType } from "@calcom/ui/components/table";
 
 import type { BookingItemProps } from "../types";
@@ -105,6 +105,11 @@ export function getEditEventActions(context: BookingActionContext): ActionType[]
   } = context;
   const seatReferenceUid = getSeatReferenceUid();
 
+  // Only team rotation calendars have someone else to hand the appointment to.
+  const isReassignable =
+    booking.eventType.schedulingType === SchedulingType.ROUND_ROBIN &&
+    (!booking.eventType.hostGroups || booking.eventType.hostGroups.length <= 1);
+
   const actions: (ActionType | null)[] = [
     {
       id: "reschedule",
@@ -149,6 +154,14 @@ export function getEditEventActions(context: BookingActionContext): ActionType[]
           icon: "user-plus",
           disabled: isActionDisabled("add_members", context),
         },
+    isReassignable
+      ? {
+          id: "reassign",
+          label: t("reassign"),
+          icon: "users",
+          disabled: isActionDisabled("reassign", context),
+        }
+      : null,
   ];
 
   return actions.filter(Boolean) as ActionType[];

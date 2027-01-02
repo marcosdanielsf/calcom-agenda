@@ -27,6 +27,7 @@ import { ChargeCardDialog } from "@components/dialog/ChargeCardDialog";
 import { EditLocationDialog } from "@components/dialog/EditLocationDialog";
 import { RejectionReasonDialog } from "@components/dialog/RejectionReasonDialog";
 import { ReportBookingDialog } from "@components/dialog/ReportBookingDialog";
+import { ReassignDialog } from "@components/dialog/ReassignDialog";
 import { RescheduleDialog } from "@components/dialog/RescheduleDialog";
 import { WrongAssignmentDialog } from "@components/dialog/WrongAssignmentDialog";
 import { useState } from "react";
@@ -111,6 +112,8 @@ export function BookingActionsDropdown({
   );
   const isNoShowDialogOpen = useBookingActionsStoreContext((state) => state.isNoShowDialogOpen);
   const setIsNoShowDialogOpen = useBookingActionsStoreContext((state) => state.setIsNoShowDialogOpen);
+  const isOpenReassignDialog = useBookingActionsStoreContext((state) => state.isOpenReassignDialog);
+  const setIsOpenReassignDialog = useBookingActionsStoreContext((state) => state.setIsOpenReassignDialog);
   const isOpenRescheduleDialog = useBookingActionsStoreContext((state) => state.isOpenRescheduleDialog);
   const setIsOpenRescheduleDialog = useBookingActionsStoreContext((state) => state.setIsOpenRescheduleDialog);
   const isOpenSetLocationDialog = useBookingActionsStoreContext((state) => state.isOpenSetLocationDialog);
@@ -376,7 +379,9 @@ export function BookingActionsDropdown({
           ? () => setIsOpenLocationDialog(true)
           : action.id === "add_members"
             ? () => setIsOpenAddGuestsDialog(true)
-            : undefined,
+            : action.id === "reassign"
+              ? () => setIsOpenReassignDialog(true)
+              : undefined,
   })) as ActionType[];
 
   const baseAfterEventActions = getAfterEventActions(actionContext);
@@ -677,6 +682,14 @@ export function BookingActionsDropdown({
         setIsOpenDialog={setIsOpenRescheduleDialog}
         bookingUid={booking.uid}
       />
+      {isOpenReassignDialog && (
+        <ReassignDialog
+          isOpenDialog={isOpenReassignDialog}
+          setIsOpenDialog={setIsOpenReassignDialog}
+          bookingUid={booking.uid}
+          onChanged={onOwnerChange}
+        />
+      )}
       <EditLocationDialog
         booking={booking}
         saveLocation={saveLocation}

@@ -3,6 +3,7 @@ import { checkRateLimitAndThrowError } from "@calcom/lib/checkRateLimitAndThrowE
 import logger from "@calcom/lib/logger";
 import { prisma } from "@calcom/prisma";
 import { withBookingSeriesLock } from "@calcom/prisma/withBookingSeriesLock";
+import { MembershipRole, SchedulingType } from "@calcom/prisma/enums";
 import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 import type { changeByOwnerInput } from "./changeByOwner.schema";
@@ -260,4 +261,278 @@ export async function ownerNoteHandler(owner: { id: number }, input: { uid: stri
   });
   if (!booking) throw new TRPCError({ code: "NOT_FOUND" });
   return { text: booking.internalNote[0]?.text ?? "" };
+}
+
+type Actor = { id: number };
+
+function stop(message: string, code: "PRECONDITION_FAILED" | "CONFLICT" | "NOT_FOUND" = "PRECONDITION_FAILED"): never {
+  throw new TRPCError({ code, message });
+}
+
+const hostUser = {
+  id: true,
+  name: true,
+  username: true,
+  email: true,
+  destinationCalendar: true,
+} as const;
+
+/** Who the appointment can move to. Only rotation team calendars, only hosts of that same event type. */
+async function reassignContext(actor: Actor, uid: string) {
+  const booking = await prisma.booking.findUnique({
+    where: { uid },
+    select: {
+      id: true,
+      uid: true,
+      userId: true,
+      eventTypeId: true,
+      recurringEventId: true,
+      status: true,
+      startTime: true,
+      endTime: true,
+      updatedAt: true,
+      rescheduled: true,
+      paid: true,
+      location: true,
+      metadata: true,
+      payment: { select: { id: true }, take: 1 },
+      references: {
+        where: { deleted: null },
+        select: {
+          id: true,
+          type: true,
+          uid: true,
+          meetingId: true,
+          meetingPassword: true,
+          meetingUrl: true,
+          externalCalendarId: true,
+          thirdPartyRecurringEventId: true,
+          credentialId: true,
+          delegationCredentialId: true,
+        },
+      },
+      eventType: {
+        select: {
+          teamId: true,
+          schedulingType: true,
+          seatsPerTimeSlot: true,
+          destinationCalendar: { select: { id: true } },
+          hosts: {
+            select: {
+              isFixed: true,
+              groupId: true,
+              user: { select: hostUser },
+              member: { select: { teamId: true, userId: true, accepted: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+  const type = booking?.eventType;
+  if (!booking?.userId || !type?.teamId) stop("agenda_reassign_unavailable", "NOT_FOUND");
+  if (booking.userId !== actor.id) {
+    const admin = await prisma.membership.findFirst({
+      where: {
+        userId: actor.id,
+        teamId: type.teamId,
+        accepted: true,
+        role: { in: [MembershipRole.OWNER, MembershipRole.ADMIN] },
+      },
+      select: { id: true },
+    });
+    if (!admin) stop("agenda_reassign_unavailable", "NOT_FOUND");
+  }
+  const metadata =
+    booking.metadata && typeof booking.metadata === "object" && !Array.isArray(booking.metadata)
+      ? booking.metadata
+      : {};
+  if (
+    type.schedulingType !== SchedulingType.ROUND_ROBIN ||
+    type.seatsPerTimeSlot ||
+    type.hosts.some((host) => host.isFixed || host.groupId) ||
+    booking.status !== "ACCEPTED" ||
+    booking.startTime <= new Date() ||
+    booking.recurringEventId ||
+    booking.rescheduled ||
+    booking.paid ||
+    booking.payment.length ||
+    metadata.requiresBookingPayment === true ||
+    "nexusClinicalReturnCorrelation" in metadata ||
+    "nexusAppointmentTenant" in metadata
+  )
+    stop("agenda_reassign_unavailable");
+  // A generated meeting link dies with the old event and the guest is not told about a new one.
+  // Only Google Calendar is known not to e-mail the guest when an event is created or deleted.
+  if (
+    booking.location?.startsWith("integrations:") ||
+    "videoCallUrl" in metadata ||
+    type.destinationCalendar ||
+    booking.references.some((reference) => reference.type !== "google_calendar" || reference.meetingUrl)
+  )
+    stop("agenda_reassign_unsupported");
+  const hosts = type.hosts
+    .filter(
+      ({ user, member }) => member?.accepted && member.teamId === type.teamId && member.userId === user.id
+    )
+    .map(({ user }) => user);
+  return { booking, hosts };
+}
+
+export async function reassignOptionsHandler(actor: Actor, input: { uid: string }) {
+  const { booking, hosts } = await reassignContext(actor, input.uid);
+  return {
+    version: booking.updatedAt?.toISOString() ?? null,
+    hosts: hosts
+      .filter((host) => host.id !== booking.userId)
+      .map((host) => ({ id: host.id, name: host.name || host.username || host.email })),
+  };
+}
+
+export async function reassignByOwnerHandler(
+  actor: Actor,
+  input: { uid: string; hostId: number; version: string | null }
+) {
+  await checkRateLimitAndThrowError({ rateLimitingType: "core", identifier: `reassignByOwner:${actor.id}` });
+  return withBookingSeriesLock(`booking:${input.uid}`, async (acquired) => {
+    if (!acquired) throw new TRPCError({ code: "CONFLICT" });
+    const { withProfessionalBookingLock, hasProfessionalBookingConflict } = await import(
+      "@calcom/features/bookings/lib/professionalBookingLock"
+    );
+    return withProfessionalBookingLock(input.hostId, async () => {
+      const { booking, hosts } = await reassignContext(actor, input.uid);
+      if ((booking.updatedAt?.toISOString() ?? null) !== input.version) stop("agenda_reassign_stale");
+      const next = hosts.find((host) => host.id === input.hostId && host.id !== booking.userId);
+      const previousId = booking.userId as number;
+      if (!next) stop("agenda_reassign_unavailable");
+      if (
+        await hasProfessionalBookingConflict({
+          ownerId: next.id,
+          start: booking.startTime,
+          end: booking.endTime,
+          eventTypeId: booking.eventTypeId ?? undefined,
+          excludeUid: booking.uid,
+        })
+      )
+        stop("agenda_reassign_conflict", "CONFLICT");
+
+      const { getUsersCredentialsIncludeServiceAccountKey } = await import(
+        "@calcom/app-store/delegationCredential"
+      );
+      const { getBusyCalendarTimes } = await import("@calcom/features/calendars/lib/CalendarManager");
+      const { default: EventManager } = await import("@calcom/features/bookings/lib/EventManager");
+      const { buildCalendarEvent, getBooking, getOrganizerData, prepareAttendeesList } = await import(
+        "./addGuests.handler"
+      );
+      const credentials = (await getUsersCredentialsIncludeServiceAccountKey(next)).filter(
+        (credential) => credential.type === "google_calendar"
+      );
+      const destination = next.destinationCalendar;
+      if (destination && destination.integration !== "google_calendar") stop("agenda_reassign_unsupported");
+      const hadEvent = booking.references.length > 0;
+      if (hadEvent && !credentials.length) stop("agenda_reassign_no_calendar");
+      if (credentials.length) {
+        const busy = await getBusyCalendarTimes(
+          credentials,
+          booking.startTime.toISOString(),
+          booking.endTime.toISOString(),
+          await prisma.selectedCalendar.findMany({ where: { userId: next.id } }),
+          "booking"
+        );
+        if (!busy.success) stop("agenda_reassign_calendar_failed");
+        if (
+          busy.data.some(
+            (time) => new Date(time.start) < booking.endTime && new Date(time.end) > booking.startTime
+          )
+        )
+          stop("agenda_reassign_conflict", "CONFLICT");
+      }
+
+      const current = await getBooking(booking.id);
+      const event = await buildCalendarEvent(
+        { ...current, userPrimaryEmail: next.email, destinationCalendar: destination },
+        await getOrganizerData(next.id),
+        await prepareAttendeesList(current.attendees)
+      );
+      event.destinationCalendar = destination ? [destination] : [];
+      event.iCalUID = undefined;
+      const newManager = new EventManager({ ...next, credentials });
+
+      // 1. Create in the new person's calendar. Nothing has changed yet if this fails.
+      let created: Awaited<ReturnType<typeof newManager.create>>["referencesToCreate"] = [];
+      let iCalUID: string | undefined;
+      const undoCreated = async () => {
+        if (!created.length) return;
+        await newManager.deleteEventsAndMeetings({ event, bookingReferences: created, verifyDeletion: true });
+      };
+      if (credentials.length) {
+        const result = await newManager.create(event);
+        created = result.referencesToCreate.filter((reference) => reference.uid);
+        iCalUID = result.results.find((item) => item.success)?.iCalUID ?? undefined;
+        if (!result.results.length || result.results.some((item) => !item.success) || !created.length) {
+          try {
+            await undoCreated();
+          } catch (error) {
+            logger.error(`reassignByOwner left an event behind for ${booking.uid}: ${String(error).slice(0, 200)}`);
+            stop("agenda_reassign_leftover");
+          }
+          stop("agenda_reassign_calendar_failed");
+        }
+      }
+
+      // 2. Move the appointment. On failure take the new event back.
+      try {
+        await prisma.$transaction(async (tx) => {
+          const moved = await tx.booking.updateMany({
+            where: { id: booking.id, userId: previousId, status: "ACCEPTED", updatedAt: booking.updatedAt },
+            data: {
+              userId: next.id,
+              userPrimaryEmail: next.email,
+              destinationCalendarId: destination?.id ?? null,
+              updatedAt: new Date(),
+              ...(iCalUID ? { iCalUID } : {}),
+            },
+          });
+          if (moved.count !== 1) stop("agenda_reassign_stale");
+          await tx.bookingReference.updateMany({ where: { bookingId: booking.id }, data: { deleted: true } });
+          if (created.length) {
+            await tx.bookingReference.createMany({
+              data: created.map((reference) => ({ ...reference, bookingId: booking.id })),
+            });
+          }
+        });
+      } catch (error) {
+        logger.error(`reassignByOwner could not save ${booking.uid}: ${String(error).slice(0, 200)}`);
+        try {
+          await undoCreated();
+        } catch (undoError) {
+          logger.error(`reassignByOwner left an event behind for ${booking.uid}: ${String(undoError).slice(0, 200)}`);
+          stop("agenda_reassign_leftover");
+        }
+        stop("agenda_reassign_not_saved");
+      }
+
+      // 3. Remove the old event. The change is already saved, so a failure is reported, never hidden.
+      if (!hadEvent) return { oldEventRemoved: true };
+      try {
+        const previous = await prisma.user.findUniqueOrThrow({ where: { id: previousId }, select: hostUser });
+        const oldManager = new EventManager({
+          ...previous,
+          credentials: await getUsersCredentialsIncludeServiceAccountKey(previous),
+        });
+        await oldManager.deleteEventsAndMeetings({
+          event: {
+            ...event,
+            destinationCalendar: current.destinationCalendar ? [current.destinationCalendar] : [],
+          },
+          bookingReferences: booking.references,
+          verifyDeletion: true,
+        });
+        return { oldEventRemoved: true };
+      } catch (error) {
+        logger.error(`reassignByOwner kept the old event of ${booking.uid}: ${String(error).slice(0, 200)}`);
+        return { oldEventRemoved: false };
+      }
+    });
+  });
 }
