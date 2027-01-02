@@ -24,7 +24,8 @@ import { importNexusPublicKey } from "@lib/nexus-sso/verifyToken";
 import { type NextRequest, NextResponse } from "next/server";
 
 const log = logger.getSubLogger({ prefix: ["nexus-event-types"] });
-const MAX_BODY_BYTES = 16 * 1024;
+// Cabe o formulário do Nexus (até 60 perguntas com opções).
+const MAX_BODY_BYTES = 64 * 1024;
 
 const reply = (body: Record<string, unknown>, status: number) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });

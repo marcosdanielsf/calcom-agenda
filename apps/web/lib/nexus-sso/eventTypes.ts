@@ -6,6 +6,7 @@ import { seatAllowedLocations } from "@calcom/app-store/locations";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import process from "node:process";
 import { MAX_SERVICE_BUFFER_MINUTES } from "@calcom/features/eventtypes/lib/getDefinedBufferTimes";
+import { NEXUS_FORM_PREFIX } from "@calcom/features/bookings/lib/nexusFormFields";
 import { MAX_EVENT_DURATION_MINUTES, MIN_EVENT_DURATION_MINUTES } from "@calcom/lib/constants";
 import slugify from "@calcom/lib/slugify";
 import prisma from "@calcom/prisma";
@@ -102,6 +103,23 @@ export const nexusEventTypeInputSchema = z
     // Atendimento em domicilio: true garante a pergunta obrigatoria de endereco na reserva, false
     // tira essa pergunta, ausente = nao mexe nas perguntas (Nexus antigo).
     requireServiceAddress: z.boolean().optional(),
+    // Perguntas do formulario do Nexus. Ausente = nao mexe; lista vazia = tira as que o Nexus criou.
+    nexusFormFields: z
+      .array(
+        z
+          .object({
+            id: z.string().uuid(),
+            type: z.enum(["text", "textarea", "radio", "checkbox", "select"]),
+            label: z.string().trim().min(1).max(300),
+            required: z.boolean(),
+            placeholder: z.string().max(200).optional(),
+            options: z.array(z.string().min(1).max(200)).min(1).max(101).optional(),
+          })
+          .strict()
+          .refine((f) => (f.type === "text" || f.type === "textarea") !== Boolean(f.options))
+      )
+      .max(60)
+      .optional(),
     // Ausente preserva o comportamento de integracoes antigas; presente vira autoridade do motor.
     requiresBookingPayment: z.boolean().optional(),
     // Conta (tenant + subconta) da pagina que criou o servico. Quando vem, a reserva do tipo avisa o
@@ -399,6 +417,36 @@ export function bookingFieldsWithServiceAddress(
   return next as Prisma.InputJsonObject[];
 }
 
+type NexusFormField = NonNullable<NexusEventTypeInput["nexusFormFields"]>[number];
+
+/**
+ * Troca so as perguntas que o Nexus criou (prefixo no nome): as do dono e as de sistema ficam.
+ * Devolve null quando nao ha nada do Nexus para gravar nem para tirar.
+ */
+export function bookingFieldsWithNexusForm(
+  current: unknown,
+  form: NexusFormField[]
+): Prisma.InputJsonObject[] | null {
+  const fields: BookingFieldItem[] = Array.isArray(current)
+    ? current.filter((f): f is BookingFieldItem => typeof f === "object" && f !== null)
+    : [];
+  const others = fields.filter((f) => !String(f.name).startsWith(NEXUS_FORM_PREFIX));
+  if (!form.length && others.length === fields.length) return null;
+  const ours = form.map((field) => ({
+    name: NEXUS_FORM_PREFIX + field.id,
+    type: field.type,
+    label: field.label,
+    required: field.required,
+    hidden: false,
+    editable: "user",
+    sources: [{ id: "nexus-form", type: "user", label: "Nexus", fieldRequired: field.required }],
+    ...(field.placeholder ? { placeholder: field.placeholder } : {}),
+    // O valor gravado no compromisso e o proprio texto da opcao.
+    ...(field.options ? { options: field.options.map((label) => ({ label, value: label })) } : {}),
+  }));
+  return [...others, ...ours] as Prisma.InputJsonObject[];
+}
+
 function isUniqueViolation(e: unknown): boolean {
   return typeof e === "object" && e !== null && (e as { code?: unknown }).code === "P2002";
 }
@@ -446,10 +494,15 @@ export async function upsertNexusEventType(
           }),
   };
   // Ausente = nao toca nas perguntas (compatibilidade com o Nexus que nao manda o campo).
-  const bookingFields =
+  const addressFields =
     input.requireServiceAddress === undefined
       ? null
       : bookingFieldsWithServiceAddress(existing?.bookingFields ?? null, input.requireServiceAddress);
+  const formFields =
+    input.nexusFormFields === undefined
+      ? null
+      : bookingFieldsWithNexusForm(addressFields ?? existing?.bookingFields ?? null, input.nexusFormFields);
+  const bookingFields = formFields ?? addressFields;
   // Turning a type into a class drops the locations a participant would fill in.
   const stored = input.seatsPerTimeSlot && Array.isArray(existing?.locations) ? existing.locations : null;
   const allowed = stored ? seatAllowedLocations(stored as { type: string }[]) : null;

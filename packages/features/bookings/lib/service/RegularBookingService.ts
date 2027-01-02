@@ -87,6 +87,7 @@ import { getAllCredentialsIncludeServiceAccountKey } from "../getAllCredentialsF
 import { refreshCredentials } from "../getAllCredentialsForUsersOnEvent/refreshCredentials";
 import { legacyLocationSeats, sharedSeatFields } from "../get-booking";
 import getBookingDataSchema from "../getBookingDataSchema";
+import { relaxNexusFormFields } from "../nexusFormFields";
 import type { LuckyUserService } from "../getLuckyUser";
 import { checkActiveBookingsLimitForBooker } from "../handleNewBooking/checkActiveBookingsLimitForBooker";
 import { checkIfBookerEmailIsBlocked } from "../handleNewBooking/checkIfBookerEmailIsBlocked";
@@ -560,7 +561,8 @@ async function handler(
 
   const bookingDataSchema = bookingDataSchemaGetter({
     view: rawBookingData.rescheduleUid ? "reschedule" : "booking",
-    bookingFields: eventType.bookingFields,
+    // Só a reserva pública chega com hostname; ver relaxNexusFormFields.
+    bookingFields: hostname ? eventType.bookingFields : relaxNexusFormFields(eventType.bookingFields),
   });
 
   const bookingData = await getBookingData({
